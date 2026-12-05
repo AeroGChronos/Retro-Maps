@@ -8,7 +8,7 @@ permissions:
 jobs:
   unit:
     name: Unit tests (offline)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,7 +21,7 @@ jobs:
           NO_LIVE: "1"   # skip the checks that call the real Wikipedia
   e2e:
     name: Browser tests (headless Chromium)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true   # advisory: depends on a Playwright browser download
     steps:
       - uses: actions/checkout@v4
