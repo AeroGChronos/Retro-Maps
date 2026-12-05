@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="p" cx="45%" cy="40%" r="75%"><stop offset="0" stop-color="#f7ecd0"/><stop offset=".75" stop-color="#e6cf9b"/><stop offset="1" stop-color="#c9a768"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="#5b3a1e"/>
+  <rect x="40" y="40" width="432" height="432" rx="60" fill="url(#p)" stroke="#b8862b" stroke-width="10"/>
+  <g stroke="#8a6a3a" stroke-width="3" opacity=".55">
+    <path d="M40 148H472M40 256H472M40 364H472M148 40V472M256 40V472M364 40V472"/>
+  </g>
+  <path d="M120 420 C 170 330, 200 300, 250 270 S 330 200, 360 110" fill="none" stroke="#3b2a1a" stroke-width="22" stroke-linecap="round"/>
+  <path d="M120 420 C 170 330, 200 300, 250 270 S 330 200, 360 110" fill="none" stroke="#f3e7c9" stroke-width="10" stroke-dasharray="18 14" stroke-linecap="butt"/>
+  <circle cx="250" cy="270" r="26" fill="#9c2a1b" stroke="#3b2a1a" stroke-width="8"/>
+  <g transform="translate(392 392)">
+    <circle r="54" fill="#f3e7c9" stroke="#3b2a1a" stroke-width="7"/>
+    <path d="M0 -44 L13 0 L0 44 L-13 0Z" fill="#3b2a1a"/><path d="M0 -44 L13 0 L-13 0Z" fill="#9c2a1b"/>
+    <text y="-56" text-anchor="middle" font-family="Georgia,serif" font-size="30" font-weight="bold" fill="#3b2a1a" dy="-4">N</text>
+  </g>
+</svg>

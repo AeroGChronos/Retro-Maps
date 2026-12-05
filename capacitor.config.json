@@ -1,0 +1,7 @@
+{
+  "appId": "com.aerogenin.retroindiamaps",
+  "appName": "Retro India Maps",
+  "webDir": "www",
+  "android": { "allowMixedContent": false, "backgroundColor": "#5b3a1e" },
+  "plugins": { "CapacitorHttp": { "enabled": false } }
+}

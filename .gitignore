@@ -1,0 +1,36 @@
+# dependencies & toolchains
+node_modules/
+toolchain/
+# caches used to (re)build the catalogue and gazetteer
+tools/zcache/
+tools/gazcache/
+tools/icon-1024.png
+# Android build outputs and local config
+android/build/
+android/app/build/
+android/.gradle/
+android/**/build/
+.gradle/
+android/local.properties
+android/keystore.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+# signing keys and packages
+*.jks
+*.keystore
+keystore.properties
+*.apk
+*.aab
+apk-out/
+# test output
+test/screens/
+# downloaded map scans
+*.tif
+scans/
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.log
