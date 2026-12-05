@@ -1,11 +1,11 @@
-/* Retro India Maps — storage: downloaded sheets, settings, alignment (MIT) */
+/* Retro India Maps — storage: saved sheets, saved places, Wikipedia cache, settings (MIT) */
 (function (G) {
   'use strict';
   const Cap = G.Capacitor, native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   // native plugin proxies (Capacitor core is loaded from vendor/capacitor/capacitor.js)
   const plugin = name => native ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
-  const APP_UA = 'RetroIndiaMaps/1.0.1 (Android; open-source historical map viewer)';
+  const APP_UA = 'RetroIndiaMaps/1.1 (Android; open-source historical map viewer)';
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
 
@@ -154,8 +154,34 @@
       LS.set('rim.viewcache', keep.slice(0, 6));
       const r = await FS.getUri({path, directory: 'CACHE'}); return Cap.convertFileSrc(r.uri);
     },
-    align: id => LS.get('rim.align', {})[id],
-    setAlign(id, v) { const a = LS.get('rim.align', {}); if (v) a[id] = v; else delete a[id]; LS.set('rim.align', a); },
+    // ---- saved places (bookmarks; their Wikipedia summaries are kept for offline use)
+    savedPlaces: () => LS.get('rim.places', []),
+    isPlaceSaved: key => S.savedPlaces().some(p => p.key === key),
+    savePlace(p) { const a = S.savedPlaces().filter(x => x.key !== p.key); a.unshift(Object.assign({at: new Date().toISOString()}, p)); LS.set('rim.places', a); },
+    unsavePlace(key) { LS.set('rim.places', S.savedPlaces().filter(x => x.key !== key)); },
+    // ---- Wikipedia cache: recent summaries (text only, newest 80) + everything saved places pinned
+    wikiCache: {
+      get: k => (LS.get('rim.wiki', {})[k]) || null,
+      set(k, v) {
+        const m = LS.get('rim.wiki', {}); delete m[k]; m[k] = v;
+        const pinned = new Set(LS.get('rim.wikipin', []));
+        const keys = Object.keys(m).filter(x => !pinned.has(x));
+        for (const old of keys.slice(0, Math.max(0, keys.length - 80))) delete m[old];
+        try { LS.set('rim.wiki', m); } catch (e) { for (const old of keys.slice(0, 40)) delete m[old]; try { LS.set('rim.wiki', m); } catch (e2) {} }
+      },
+      pin(keys) { LS.set('rim.wikipin', Array.from(new Set(LS.get('rim.wikipin', []).concat(keys)))); },
+      unpin(keys) { const s = new Set(keys); LS.set('rim.wikipin', LS.get('rim.wikipin', []).filter(k => !s.has(k))); },
+    },
+    thumb: url => LS.get('rim.thumbs', {})[url] || null,
+    async saveThumb(url) {   // keep the (small) article picture as a data URL so saved places show it offline
+      if (!url || S.thumb(url)) return;
+      try {
+        const r = await fetch(url); if (!r.ok) return; const b = await r.blob(); if (b.size > 250000) return;
+        const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
+        const t = LS.get('rim.thumbs', {}); t[url] = data; LS.set('rim.thumbs', t);
+      } catch (e) {}
+    },
+    dropThumbs(urls) { const t = LS.get('rim.thumbs', {}); urls.forEach(u => delete t[u]); LS.set('rim.thumbs', t); },
     get: LS.get, set: LS.set, plugin,
   };
   G.RIM_STORE = S;

@@ -11,59 +11,34 @@
 </head>
 <body>
 <header id="top">
-  <img src="img/icon.svg" alt="" class="logo">
-  <form id="searchForm" autocomplete="off">
-    <input id="q" type="search" placeholder="Place, station, sheet (78 B/6) or 26.71, 88.43" aria-label="Search">
+  <button id="btnBack" class="ib hidden" aria-label="Back">‹</button>
+  <img src="img/icon.svg" alt="" class="logo" id="logo">
+  <form id="searchForm" autocomplete="off" role="search">
+    <input id="q" type="search" placeholder="Search places, stations, sheets…" aria-label="Search">
   </form>
-  <button id="btnMenu" class="ib" aria-label="Menu">☰</button>
+  <button id="btnNear" class="ib" aria-label="Sheets near my location" title="Near me">◎</button>
 </header>
-<div id="suggest" class="card hidden"></div>
-<div id="map"></div>
-<div id="netBadge" class="hidden">Offline</div>
-<div id="fabs">
-  <button id="btnLocate" class="fab" title="My location" aria-label="My location">◎</button>
-  <button id="btnLayers" class="fab" title="Sources & filters" aria-label="Sources">▤</button>
-</div>
-
-<!-- overlay control bar -->
-<div id="ovBar" class="card hidden">
-  <div class="ovTitle"><span id="ovName"></span><button id="ovClose" class="ib sm" aria-label="Close overlay">✕</button></div>
-  <div class="ovRow">
-    <label>Opacity <input id="ovOpacity" type="range" min="0" max="100" value="80"></label>
-    <button id="ovSwipe" class="chip">Swipe</button>
-    <button id="ovAlign" class="chip">Align</button>
-    <button id="ovView" class="chip">Full image</button>
-  </div>
-  <div id="alignHelp" class="hint hidden">Drag the 4 brass pins onto the sheet's neatline corners. <button id="alignSave" class="chip">Save</button> <button id="alignReset" class="chip">Reset</button></div>
-</div>
-<div id="swipeBar" class="hidden"><div class="knob">⇆</div></div>
-
-<!-- bottom drawer -->
-<section id="drawer" class="hidden">
-  <div class="grab"></div>
-  <div class="dHead"><h2 id="dTitle"></h2><button id="dClose" class="ib sm" aria-label="Close">✕</button></div>
-  <div id="dBody"></div>
-</section>
-
-<!-- full-screen pages -->
-<section id="page" class="hidden">
-  <div class="pHead"><button id="pBack" class="ib" aria-label="Back">‹</button><h2 id="pTitle"></h2></div>
-  <div id="pBody"></div>
-</section>
-
-<!-- image viewer -->
+<main id="screen"></main>
+<nav id="tabs" aria-label="Sections">
+  <a href="#/maps" data-tab="maps"><i>▤</i>Maps</a>
+  <a href="#/places" data-tab="places"><i>⌂</i>Places</a>
+  <a href="#/stations" data-tab="stations"><i>⇌</i>Stations</a>
+  <a href="#/saved" data-tab="saved"><i>⬇</i>Saved</a>
+  <a href="#/about" data-tab="about"><i>ⓘ</i>About</a>
+</nav>
 <section id="viewer" class="hidden">
-  <div class="pHead"><button id="vBack" class="ib" aria-label="Back">‹</button><h2 id="vTitle"></h2></div>
+  <div class="vHead"><button id="vBack" class="ib" aria-label="Back">‹</button><h2 id="vTitle"></h2><button id="vSave" class="chip">⬇ Save</button></div>
   <div id="vMap"></div>
-  <div id="vMsg" class="hint"></div>
+  <div id="vMsg" class="vmsg"></div>
 </section>
 <div id="toast" class="hidden"></div>
-
 <script src="vendor/capacitor/capacitor.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="js/geo.js"></script>
 <script src="js/store.js"></script>
 <script src="js/image.js"></script>
+<script src="js/data.js"></script>
+<script src="js/wiki.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

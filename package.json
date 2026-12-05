@@ -1,7 +1,7 @@
 {
   "name": "retro-india-maps",
-  "version": "1.0.1",
-  "description": "Retro India Maps: browse colonial-era and mid-century topographic maps of India (Survey of India, US Army Map Service) on a modern map. Android app (Capacitor) + offline-capable web app.",
+  "version": "1.1.0",
+  "description": "Retro India Maps: a directory of old Survey of India and US Army Map Service sheets, places and railway stations of India, with Wikipedia summaries. Android app (Capacitor) + web app.",
   "scripts": {
     "vendor": "node tools/copy_vendor.mjs",
     "catalog:fetch": "python3 tools/fetch_zenodo.py",
@@ -10,10 +10,12 @@
     "gazetteer": "python3 tools/build_gazetteer.py",
     "icons": "node tools/make_icons.mjs",
     "serve": "python3 tools/serve.py",
-    "test": "node test/native-fs.test.mjs && node test/e2e.mjs test/screens",
+    "test": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs && node test/e2e.mjs test/screens",
     "android:sync": "npx cap sync android",
     "apk": "bash tools/build_apk.sh",
-    "test:unit": "node test/native-fs.test.mjs"
+    "test:unit": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs",
+    "wiki:verify": "python3 tools/verify_wiki.py",
+    "screens": "node test/screens.mjs docs/screens"
   },
   "keywords": [
     "maps",

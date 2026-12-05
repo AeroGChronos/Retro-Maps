@@ -9,7 +9,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CACHE = os.path.join(HERE, 'zcache')
 IAC = {int(k): v for k, v in json.load(open(os.path.join(HERE, 'ref', 'iac_degree_sheets.json'))).items()}  # n -> [south, west]
-CORNERS = json.load(open(os.path.join(HERE, 'ref', 'neatline_corners.json')))
 
 def deg(n):
     s, w = IAC[n]; return [s, w, s + 4, w + 4]
@@ -81,12 +80,12 @@ def main():
         sid = 'ams:' + x['id']
         sheets.append({'id': sid, 'src': 'ams', 'no': x['sheet'] + (' (verso)' if x.get('verso') else ''),
                        'name': x['name'], 'y': 1955, 'sc': '1:250,000', 'b': [x['south'], x['west'], x['north'], x['east']],
-                       'u': x['url'], 'mb': x.get('listed_mb'), **({'c': CORNERS[sid]} if sid in CORNERS else {})})
+                       'u': x['url'], 'mb': x.get('listed_mb')})
         n_ams += 1
     sources.append({'id': 'ams', 'title': 'U.S. Army Map Service, India and Pakistan 1:250,000 (Series U502, 1955–)',
         'holder': 'Perry-Castañeda Library Map Collection, University of Texas at Austin', 'url': ams['source'],
-        'licence': 'Public domain (U.S. Government work); PCL asks for credit "Courtesy of the University of Texas Libraries, The University of Texas at Austin."',
-        'count': n_ams, 'fetch': 'native'})
+        'licence': 'Public domain (U.S. Government work)', 'credit': 'Courtesy of the University of Texas Libraries, The University of Texas at Austin.', 'group': 'ams',
+        'count': n_ams, 'fetch': 'native', 'scale': '1:250,000', 'blurb': '1° × 1.5° sheets of the IMW grid (NG 45-7)'})
     # ---- Zenodo SoI series
     for series, (rid, sk, title, short, size) in SERIES.items():
         idx = json.load(open(os.path.join(CACHE, rid + '.json')))
@@ -112,11 +111,10 @@ def main():
             sheets.append({'id': sid, 'src': sk, 'no': lab, 'name': title_rest or base, 'y': y, 'sc': sc, 'b': b,
                            'u': f'https://zenodo.org/records/{rec}/files/{urllib.parse.quote(name)}?download=1',
                            'mb': round(size_b / 1048576, 1) if size_b else None, 'rec': rec,
-                           **({'c': CORNERS[sid]} if sid in CORNERS else {}),
                            **({'pub': 'Survey of Pakistan'} if ' SoP' in name else {})})
             cnt += 1
         sources.append({'id': sk, 'title': title, 'short': short, 'holder': 'John Brown (curator), Zenodo community "classicsouthasiamaps"',
-            'url': f'https://zenodo.org/records/{rid}', 'licence': 'CC BY 4.0', 'count': cnt, 'fetch': 'native'})
+            'url': f'https://zenodo.org/records/{rid}', 'licence': 'CC BY 4.0', 'credit': 'Survey of India map, scan by John Brown, Zenodo (CC BY 4.0)', 'group': 'soi', 'scale': {'253k': '1:253,440 / 1:250,000', '126k': '1:126,720', '63k': '1:63,360 / 1:50,000', '1000k': '1:1,000,000'}[series], 'blurb': {'253k': 'Quarter-inch degree sheets (letters A–P)', '126k': 'Half-inch sheets (NE/NW/SE/SW of a degree sheet)', '63k': 'One-inch sheets (/1–/16)', '1000k': 'Million-scale sheets (4° × 4°)'}[series], 'count': cnt, 'fetch': 'native'})
     out = {'built': __import__('datetime').date.today().isoformat(), 'sources': sources, 'sheets': sheets}
     os.makedirs(os.path.join(ROOT, 'www', 'data'), exist_ok=True)
     json.dump(out, open(os.path.join(ROOT, 'www', 'data', 'catalog.json'), 'w'), ensure_ascii=False, separators=(',', ':'))

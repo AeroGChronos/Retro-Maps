@@ -11,9 +11,12 @@ The MIT licence in `LICENSE` covers this project's own code. Everything below ke
 `www/data/catalog.json` contains only metadata (file names, sizes, links, computed footprints) taken from those collections' public listings and the Zenodo REST API.
 
 ## Base map and places
-* Base map tiles © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL, served by the OSM Foundation under its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) (no bulk prefetching; the app never pre-downloads tiles).
+* Locator-map tiles © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL, served by the OSM Foundation under its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) (no bulk prefetching; the app never pre-downloads tiles).
 * `www/data/gazetteer.json`: [GeoNames](https://www.geonames.org/) (CC BY 4.0), towns ≥ 5,000 people plus railway stations (`RSTN`/`RSTP`/`RJCT`) for India, Bangladesh, Nepal and Bhutan, plus `tools/ref/historic_places.json` (hand-made, approximate).
 * `tools/ref/iac_degree_sheets.json`: 4°×4° "India and Adjacent Countries" sheet bounds, derived from the KMZ published at <https://www.deeppradhan.heliohost.org/gis/map-numbering/iac.htm> and checked against known sheets.
+
+## Wikipedia
+Summaries, descriptions and thumbnails come live from the Wikipedia REST API (`en`, `bn`, `hi`) and are cached on the device. Text © Wikipedia contributors, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); each picture carries its own Wikimedia Commons licence, reachable from the linked article. The app shows the attribution and an "Open on Wikipedia" link with every summary.
 
 ## Software
 * [Leaflet](https://leafletjs.com) 1.9.4, BSD-2-Clause (`www/vendor/leaflet/LICENSE`)

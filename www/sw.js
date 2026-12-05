@@ -1,6 +1,6 @@
 /* App-shell cache for the web/PWA build (the Android APK bundles these files already). */
-const V = 'rim-shell-v3';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/geo.js', 'js/store.js', 'js/image.js', 'js/app.js', 'img/icon.svg', 'vendor/capacitor/capacitor.js',
+const V = 'rim-shell-v4';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/geo.js', 'js/store.js', 'js/image.js', 'js/data.js', 'js/wiki.js', 'js/app.js', 'img/icon.svg', 'vendor/capacitor/capacitor.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/marker-icon.png', 'data/catalog.json', 'data/gazetteer.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
