@@ -1,7 +1,7 @@
 /* Retro India Maps — main app (MIT licence). Leaflet + plain JS, no build step. */
 (function () {
   'use strict';
-  const GEO = window.RIM_GEO, ST = window.RIM_STORE, $ = s => document.querySelector(s);
+  const GEO = window.RIM_GEO, ST = window.RIM_STORE, IMG = window.RIM_IMAGE || {}, $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const SRC_ORDER = ['soi-1', 'soi-h', 'soi-q', 'ams', 'soi-m', 'dsal'];
   let CAT = null, SHEETS = [], SRC = {}, GAZ = [], byId = {};
@@ -97,7 +97,7 @@
       await ST.download(s, (got, tot) => { if (btn) btn.textContent = tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + 'M'; });
       toast(`Saved ${s.no} (${s.y}) for offline use`);
     } catch (err) {
-      toast('Download failed: ' + err.message, 6000);
+      toast('Download failed: ' + ST.errText(err), 7000);
     }
     if (row && row.isConnected) refreshRow(row, s);
     drawDownloaded();
@@ -132,16 +132,28 @@
     anim(e) { this.transform(ll => this._map._latLngToNewLayerPoint(ll, e.zoom, e.center)); },
     setOpacity(o) { this.opacity = o; if (this.img) this.img.style.opacity = o; },
   });
+  async function prepare(url) {
+    if (!url || !IMG.displayUrl) return url;
+    try { return await IMG.displayUrl(url); } catch (e) { return url; }
+  }
   async function sheetUrl(s) {
-    const local = await ST.localUrl(s.id); if (local) return local;
+    const local = await ST.localUrl(s.id);
+    if (local) return prepare(local);
     if (!state.online) return null;
-    if (!ST.native) return s.u;
+    if (!ST.native) return prepare(s.u);
     toast(`Fetching ${s.no} (${fmtMB(s.mb) || 'sheet'})…`, 60000);
-    try { const u = await ST.fetchTemp(s, (got, tot) => toast(`Fetching ${s.no}: ${tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB'}`, 60000)); $('#toast').classList.add('hidden'); return u; }
-    catch (e) { toast('Could not fetch the sheet: ' + e.message, 7000); return false; }
+    try {
+      const u = await ST.fetchTemp(s, (got, tot) => toast(`Fetching ${s.no}: ${tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB'}`, 60000));
+      $('#toast').classList.add('hidden');
+      return prepare(u);
+    } catch (e) {
+      toast('Could not fetch the sheet: ' + ST.errText(e), 8000);
+      return false;
+    }
   }
   async function openOverlay(s) {
     closeOverlay();
+    if (state.overlay && state.overlay._display && IMG.release) IMG.release(state.overlay._display);
     const url = await sheetUrl(s); if (url === false) return; if (!url) return toast('Not downloaded, and you are offline');
     const local = ST.isDownloaded(s.id) || ST.native;
     const w = state.overlay = new Warp(url, s);
@@ -150,11 +162,11 @@
     toast(local ? 'Opening from device…' : `Loading ${fmtMB(s.mb) || 'sheet'} from ${s.src === 'ams' ? 'UT Austin' : 'Zenodo'}…`, 2500);
     w.on('load', () => { toast(s.c ? 'Aligned with measured neatline corners' : 'Placed by sheet number. Use Align to fine-tune.', 2600); });
     w.on('error', () => toast(s.src === 'ams' && !local ? 'UT Austin shows a bot-check page to in-app image loads. Tap ⬇ to download this sheet to the device, then open it.' : 'Could not load the sheet image', 7000));
-    w.addTo(map); document.body.dataset.overlay = s.id;
+    w._display = url; w.addTo(map); document.body.dataset.overlay = s.id;
     map.fitBounds([[s.b[0], s.b[1]], [s.b[2], s.b[3]]], {padding: [10, 10], maxZoom: 13});
   }
   function closeOverlay() {
-    if (state.overlay) { state.overlay.remove(); state.overlay = null; }
+    if (state.overlay) { if (state.overlay._display && IMG.release) IMG.release(state.overlay._display); state.overlay.remove(); state.overlay = null; }
     setSwipe(false); setAlign(false); $('#ovBar').classList.add('hidden'); delete document.body.dataset.overlay;
   }
   $('#ovClose').onclick = closeOverlay;
@@ -208,7 +220,9 @@
   let vmap = null;
   async function openViewer(s) {
     const url = await sheetUrl(s); if (url === false) return; if (!url) return toast('Not downloaded, and you are offline');
+    if (openViewer._url && IMG.release) { IMG.release(openViewer._url); openViewer._url = null; }
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''}`; $('#vMsg').textContent = 'Loading…';
+    openViewer._url = url;
     if (vmap) { vmap.remove(); vmap = null; }
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
     const img = new Image();
@@ -218,7 +232,7 @@
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-app image loading with a bot check. Download the sheet (⬇) first.' : 'Could not load image.'; };
     img.src = url;
   }
-  $('#vBack').onclick = () => { $('#viewer').classList.add('hidden'); if (vmap) { vmap.remove(); vmap = null; } };
+  $('#vBack').onclick = () => { $('#viewer').classList.add('hidden'); if (vmap) { vmap.remove(); vmap = null; } if (openViewer._url && IMG.release) { IMG.release(openViewer._url); openViewer._url = null; } };
 
   /* ---------------- GPS ---------------- */
   let meMarker = null, meCircle = null, watch = null;
@@ -236,13 +250,18 @@
     const Geo = ST.plugin('Geolocation');
     try {
       if (Geo) {
-        const p = await Geo.checkPermissions().catch(() => ({location: 'prompt'}));
-        if (p.location !== 'granted') { const r = await Geo.requestPermissions(); if (r.location !== 'granted' && r.coarseLocation !== 'granted') throw new Error('Location permission denied'); }
-        watch = {native: await Geo.watchPosition({enableHighAccuracy: true}, (pos, err) => { if (pos) got(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy); else if (err) toast('GPS: ' + err.message); })};
+        const granted = p => p && (p.location === 'granted' || p.coarseLocation === 'granted');
+        let p = await Geo.checkPermissions().catch(() => ({location: 'prompt'}));
+        if (!granted(p)) {
+          p = await Geo.requestPermissions();
+          if (!granted(p)) throw new Error('Location permission denied. Enable it in Settings → Apps → Retro India Maps → Permissions.');
+        }
+        const high = p.location === 'granted';
+        watch = {native: await Geo.watchPosition({enableHighAccuracy: high}, (pos, err) => { if (pos) got(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy || (high ? 20 : 200)); else if (err) toast('GPS: ' + ST.errText(err)); })};
       } else {
-        watch = {web: navigator.geolocation.watchPosition(p => got(p.coords.latitude, p.coords.longitude, p.coords.accuracy), e => toast('GPS: ' + e.message), {enableHighAccuracy: true})};
+        watch = {web: navigator.geolocation.watchPosition(p => got(p.coords.latitude, p.coords.longitude, p.coords.accuracy), e => toast('GPS: ' + (e && e.message ? e.message : e)), {enableHighAccuracy: true})};
       }
-    } catch (e) { toast('GPS: ' + e.message); $('#btnLocate').classList.remove('on'); }
+    } catch (e) { toast('GPS: ' + ST.errText(e)); $('#btnLocate').classList.remove('on'); }
   }
   function stopWatch() {
     if (watch) { if (watch.native) ST.plugin('Geolocation').clearWatch({id: watch.native}); if (watch.web != null) navigator.geolocation.clearWatch(watch.web); watch = null; }
@@ -374,5 +393,5 @@
     AppP.exitApp();
   });
   if ('serviceWorker' in navigator && !ST.native && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  load().catch(e => { console.error(e); toast('Failed to load catalogue: ' + e.message, 8000); });
+  load().catch(e => { console.error(e); toast('Failed to load catalogue: ' + ST.errText(e), 8000); });
 })();

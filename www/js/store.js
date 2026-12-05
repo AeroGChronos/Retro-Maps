@@ -5,10 +5,96 @@
   // native plugin proxies (Capacitor core is loaded from vendor/capacitor/capacitor.js)
   const plugin = name => native ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
-  const APP_UA = 'RetroIndiaMaps/1.0 (Android; open-source historical map viewer)';
+  const APP_UA = 'RetroIndiaMaps/1.0.1 (Android; open-source historical map viewer)';
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
-  const fname = id => 's_' + Array.from(id).reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(16) + '_' + id.replace(/[^A-Za-z0-9]+/g, '_').slice(-60) + '.jpg';
+
+  // Safe single-path component: letters, digits, '_' and '-' only. The hash keeps names unique
+  // after truncation. Zenodo ids contain spaces, ']', parentheses and colons.
+  function fname(id) {
+    let h = 7;
+    const s = String(id || '');
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0;
+    const safe = s.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(-48);
+    const name = 's_' + h.toString(16) + (safe ? '_' + safe : '') + '.jpg';
+    if (/[^\w.\-]/.test(name) || name.includes('/') || name.includes('\\')) {
+      return 's_' + h.toString(16) + '.jpg';
+    }
+    return name;
+  }
+  function parentDir(path) {
+    const n = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const i = n.lastIndexOf('/');
+    return i <= 0 ? '' : n.slice(0, i);
+  }
+  function errText(e) {
+    if (e == null) return 'unknown error';
+    if (typeof e === 'string') return e;
+    const parts = [];
+    const push = v => { const t = v == null ? '' : String(v).trim(); if (t && !parts.includes(t)) parts.push(t); };
+    push(e.message); push(e.errorMessage); push(e.code);
+    if (e.error) push(e.error.message || e.error);
+    if (e.cause) push(e.cause.message || e.cause);
+    return parts.join(' — ') || String(e);
+  }
+  function isExistsErr(e) { return /exist/i.test(errText(e)); }
+
+  // Capacitor Filesystem.mkdir throws if the directory already exists; ignore that.
+  // Always call this before downloadFile: @capacitor/filesystem 6.0.x opens the
+  // destination with FileOutputStream and never creates parent folders, even when
+  // recursive: true is passed (that flag is only honoured by writeFile/mkdir).
+  async function ensureDir(dirPath, directory) {
+    if (!dirPath || !FS) return;
+    try {
+      await FS.mkdir({path: dirPath, directory, recursive: true});
+    } catch (e) {
+      if (!isExistsErr(e)) throw e;
+    }
+  }
+
+  async function nativePut(url, path, directory, onProgress) {
+    await ensureDir(parentDir(path), directory);
+    let firstErr = null;
+    try {
+      let h = null;
+      if (onProgress && FS.addListener) h = await FS.addListener('progress', p => onProgress(p.bytes, p.contentLength));
+      try {
+        await FS.downloadFile({
+          url, path, directory, recursive: true, progress: !!onProgress,
+          headers: {'User-Agent': APP_UA, 'Accept': 'image/jpeg,image/*'},
+          connectTimeout: 120000, readTimeout: 300000,
+        });
+      } finally { if (h && h.remove) h.remove(); }
+    } catch (e) {
+      firstErr = e;
+      const Http = plugin('CapacitorHttp');
+      if (!Http || !Http.request) throw e;
+      try {
+        const r = await Http.request({
+          url, method: 'GET',
+          headers: {'User-Agent': APP_UA, 'Accept': 'image/jpeg,image/*'},
+          responseType: 'arraybuffer',
+          connectTimeout: 120000, readTimeout: 300000,
+        });
+        const status = r && r.status;
+        if (status && status >= 400) throw new Error('HTTP ' + status);
+        let data = r && r.data;
+        if (typeof data !== 'string' || !data) throw new Error('HTTP fallback returned no data');
+        if (data.slice(0, 5) === 'data:') data = data.slice(data.indexOf(',') + 1);
+        await ensureDir(parentDir(path), directory);
+        await FS.writeFile({path, directory, data, recursive: true});
+      } catch (e2) {
+        throw new Error(errText(firstErr) + ' | HTTP fallback: ' + errText(e2));
+      }
+    }
+    const st = await FS.stat({path, directory});
+    if (!st || st.size < 100000) {
+      await FS.deleteFile({path, directory}).catch(() => {});
+      throw new Error('Server did not return a map image (' + ((st && st.size) || 0) + ' bytes). The source may be blocking automated downloads.');
+    }
+    return st.size;
+  }
+
   // ---- IndexedDB (web build / browser testing)
   let dbp = null;
   function db() {
@@ -21,23 +107,14 @@
   const urlCache = {};
   const S = {
     native,
+    fname, parentDir, errText, ensureDir, APP_UA,
     downloads: () => LS.get('rim.downloads', {}),
     isDownloaded: id => !!S.downloads()[id],
     async download(sheet, onProgress) {
       const name = fname(sheet.id);
       let bytes = 0;
       if (native) {
-        let h = null;
-        if (onProgress && FS.addListener) h = await FS.addListener('progress', p => onProgress(p.bytes, p.contentLength));
-        try {
-          const r = await FS.downloadFile({url: sheet.u, path: 'sheets/' + name, directory: 'DATA', recursive: true, progress: !!onProgress,
-            headers: {'User-Agent': APP_UA, 'Accept': 'image/jpeg,image/*'}});
-          const st = await FS.stat({path: 'sheets/' + name, directory: 'DATA'});
-          bytes = st.size;
-          // reject HTML error/challenge pages saved instead of an image (real sheets are MBs; challenge pages are a few KB)
-          if (bytes < 100000) { await FS.deleteFile({path: 'sheets/' + name, directory: 'DATA'}).catch(() => {});
-            throw new Error('Server did not return a map image (' + bytes + ' bytes). The source may be blocking automated downloads.'); }
-        } finally { if (h) h.remove(); }
+        bytes = await nativePut(sheet.u, 'sheets/' + name, 'DATA', onProgress);
       } else {
         const resp = await fetch(sheet.u, {mode: 'cors'});
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -61,7 +138,7 @@
     async remove(id) {
       const d = S.downloads(), e = d[id]; if (!e) return;
       if (native) await FS.deleteFile({path: 'sheets/' + e.f, directory: 'DATA'}).catch(() => {});
-      else await idb('readwrite', s => s.delete(e.f));
+      else await idb('readwrite', s => s.delete(e.f)).catch(() => {});
       if (urlCache[id] && !native) URL.revokeObjectURL(urlCache[id]); delete urlCache[id];
       delete d[id]; LS.set('rim.downloads', d);
     },
@@ -71,16 +148,9 @@
       if (!native) return sheet.u;
       const name = fname(sheet.id), path = 'view/' + name, recent = LS.get('rim.viewcache', []);
       const have = await FS.stat({path, directory: 'CACHE'}).then(st => st.size > 100000).catch(() => false);
-      if (!have) {
-        let h = null;
-        if (onProgress && FS.addListener) h = await FS.addListener('progress', p => onProgress(p.bytes, p.contentLength));
-        try { await FS.downloadFile({url: sheet.u, path, directory: 'CACHE', recursive: true, progress: !!onProgress, headers: {'User-Agent': APP_UA}}); }
-        finally { if (h) h.remove(); }
-        const st = await FS.stat({path, directory: 'CACHE'});
-        if (st.size < 100000) { await FS.deleteFile({path, directory: 'CACHE'}).catch(() => {}); throw new Error('Server did not return a map image (' + st.size + ' bytes)'); }
-      }
+      if (!have) await nativePut(sheet.u, path, 'CACHE', onProgress);
       const keep = [path].concat(recent.filter(x => x !== path));
-      for (const old of keep.slice(6)) await FS.deleteFile({path: old, directory: 'CACHE'}).catch(() => {});   // keep the 6 most recent
+      for (const old of keep.slice(6)) await FS.deleteFile({path: old, directory: 'CACHE'}).catch(() => {});
       LS.set('rim.viewcache', keep.slice(0, 6));
       const r = await FS.getUri({path, directory: 'CACHE'}); return Cap.convertFileSrc(r.uri);
     },
@@ -89,4 +159,4 @@
     get: LS.get, set: LS.set, plugin,
   };
   G.RIM_STORE = S;
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

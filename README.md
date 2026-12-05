@@ -12,6 +12,11 @@ Tap anywhere and it lists every old sheet that covers that spot, grouped by seri
 |---|---|---|---|
 | ![](docs/screens/08-fullscreen-viewer.jpg) | ![](docs/screens/09-downloaded-list.jpg) | ![](docs/screens/10-offline-overlay-78B-1943.jpg) | ![](docs/screens/13-ams-ng45-7-sw-corner-from-device.jpg) |
 
+## Changelog
+
+### 1.0.1
+Fix for a crash when opening a sheet on a real phone: `@capacitor/filesystem` 6.0.x `downloadFile` never creates parent folders (it ignores `recursive: true`), so the first fetch into `cache/view/` failed with `ENOENT`. The app now `mkdir`s the parent (and ignores "already exists"), keeps `recursive: true` where the API documents it, sanitises file names so Zenodo titles with spaces and `]` cannot sneak a slash into the path, and falls back to `CapacitorHttp` + `writeFile` if `downloadFile` still fails. Toasts show the underlying error. Huge scans are downsampled to 3072 px on the long edge before display, to reduce WebView memory use. GPS now accepts a coarse-only grant and points you to system Settings if permission is denied.
+
 ## Features
 * OpenStreetMap base map with an optional old-paper tint, plus GPS "my location".
 * About **18,900 catalogued sheets** from five series, each placed by its footprint:
