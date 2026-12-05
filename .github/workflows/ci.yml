@@ -1,0 +1,36 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    name: Unit tests (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run test:unit
+        env:
+          NO_LIVE: "1"   # skip the checks that call the real Wikipedia
+  e2e:
+    name: Browser tests (headless Chromium)
+    runs-on: ubuntu-latest
+    continue-on-error: true   # advisory: depends on a Playwright browser download
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: node test/e2e.mjs test/screens
+        env:
+          NO_LIVE: "1"

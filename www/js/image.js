@@ -44,18 +44,35 @@
     if (url && owned.has(url)) { try { URL.revokeObjectURL(url); } catch (e) {} owned.delete(url); }
   }
 
+  // Header bytes inspected to find the image size. Scans can carry large EXIF/ICC/thumbnail blocks before the
+  // frame header, so 64 KiB (the old limit) was not always enough.
+  const HEAD_BYTES = 4 * 1024 * 1024;
+
+  // Returns a URL that is safe to hand to the WebView: the original when the scan is small enough, otherwise a
+  // downscaled JPEG blob. With opts.failClosed (the Android app) it never falls back to the full-size original:
+  // if the size cannot be read or the downscale fails it throws, because decoding an 8000x10000 scan can kill the WebView.
   async function displayUrl(url, opts) {
-    const maxEdge = (opts && opts.maxEdge) || DEFAULT_MAX;
+    const maxEdge = (opts && opts.maxEdge) || DEFAULT_MAX, closed = !!(opts && opts.failClosed);
     if (!url) return url;
+    let blob;
     try {
       const resp = await fetch(url);
-      if (!resp.ok) return url;
-      const blob = await resp.blob();
-      const head = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
-      const sz = imageSize(head);
-      const w = sz && sz.width, h = sz && sz.height;
-      if (!w || !h || Math.max(w, h) <= maxEdge) return url;
-      const t = scaleToMax(w, h, maxEdge);
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      blob = await resp.blob();
+    } catch (e) {
+      if (closed) throw new Error('could not read the scan (' + (e && e.message || e) + ')');
+      return url;   // web build: a cross-origin scan we cannot read is left to the <img> tag
+    }
+    const head = new Uint8Array(await blob.slice(0, HEAD_BYTES).arrayBuffer());
+    const sz = imageSize(head);
+    const w = sz && sz.width, h = sz && sz.height;
+    if (!w || !h) {
+      if (closed) throw new Error('could not read the image size, so it was not opened (it could be too large for this device)');
+      return url;
+    }
+    if (Math.max(w, h) <= maxEdge) return url;
+    const t = scaleToMax(w, h, maxEdge);
+    try {
       // Resize during decode so the full bitmap never sits in memory at native size.
       const bmp = await createImageBitmap(blob, {resizeWidth: t.width, resizeHeight: t.height, resizeQuality: 'high'});
       const c = document.createElement('canvas');
@@ -67,9 +84,10 @@
       owned.add(u);
       return u;
     } catch (e) {
+      if (closed) throw new Error('could not shrink the scan for display (' + (e && e.message || e) + ')');
       return url;
     }
   }
 
-  G.RIM_IMAGE = {imageSize, jpegSize, pngSize, scaleToMax, displayUrl, release, DEFAULT_MAX};
+  G.RIM_IMAGE = {imageSize, jpegSize, pngSize, scaleToMax, displayUrl, release, DEFAULT_MAX, HEAD_BYTES};
 })(typeof window !== 'undefined' ? window : globalThis);

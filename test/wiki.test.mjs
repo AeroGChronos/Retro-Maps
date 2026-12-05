@@ -1,4 +1,4 @@
-// Wikipedia resolution logic with a mocked network, plus one live check of the real REST API. Run: node test/wiki.test.mjs
+// Wikipedia resolution logic with a mocked network, plus live checks of the real REST API (NO_LIVE=1 skips them). Run: node test/wiki.test.mjs
 import '../www/js/geo.js'; import '../www/js/wiki.js'; import { ok, done } from './_t.mjs';
 const W = globalThis.RIM_WIKI;
 const page = (title, o = {}) => ({ title, type: 'standard', extract: title + ' is a place.', description: 'desc', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/' + title.replace(/ /g, '_') } }, ...o });
@@ -53,8 +53,18 @@ const rest = t => new RegExp('rest_v1/page/summary/' + t);
   const r2 = await w.load({ ...town, name: 'Other', lat: 1, lon: 1 }, 'en'); ok('offline and never loaded → status offline', r2.status === 'offline'); }
 // 10. network failure → error status (not an exception), cache fallback
 { const w = W.create({ fetch: async () => { throw new Error('boom'); }, cache: mem() }); const r = await w.load(town, 'en'); ok('network error → status error with message', r.status === 'error' && /boom/.test(r.error)); }
+// 10b. a stalled connection ends in an error message, not an endless spinner
+{ let aborted = false;
+  const hang = (u, o) => new Promise((_, rej) => { if (o && o.signal) o.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); }); });
+  const w = W.create({ fetch: hang, cache: mem(), timeoutMs: 80 }); const t0 = Date.now(); const r = await w.load(town, 'en');
+  ok('stalled request times out into status error', r.status === 'error' && /in time/.test(r.error) && Date.now() - t0 < 2000, r.error);
+  ok('the stalled request is aborted', aborted); }
+// 10c. only en/bn/hi hosts are ever used, whatever is stored for the language
+{ const log = []; const w = W.create({ fetch: mock([[rest('Siliguri$'), () => page('Siliguri')]], log), cache: mem() });
+  await w.load({ ...town, wiki: ['Siliguri'] }, 'evil.example.com/x?');
+  ok('unknown language falls back to en.wikipedia.org', log.length > 0 && log.every(u => u.startsWith('https://en.wikipedia.org/')), log[0]); }
 // 11. live check: real REST summary with thumbnail and extract; and one real place resolution
-try {
+if (process.env.NO_LIVE) console.log('SKIP live Wikipedia checks (NO_LIVE=1)'); else try {
   const live = W.create({ cache: mem() });
   const s = await live.summary('en', 'Darjeeling Himalayan Railway');
   ok('LIVE REST summary: Darjeeling Himalayan Railway', s.extract.length > 200 && /railway/i.test(s.extract) && !!s.url, s.extract.slice(0, 70) + '…');

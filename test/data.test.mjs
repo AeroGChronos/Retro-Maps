@@ -4,6 +4,7 @@ const cat = JSON.parse(fs.readFileSync('www/data/catalog.json')), gaz = JSON.par
 const D = globalThis.RIM_DATA.init(cat, gaz);
 ok('catalogue has ~19k sheets in 5 series', cat.sheets.length > 18000 && cat.sources.length === 5, cat.sheets.length + ' sheets');
 ok('every sheet has id, number, name, scale, bounds and url', cat.sheets.every(s => s.id && s.no && s.sc && s.u && s.b && s.b.length === 4 && s.b[2] > s.b[0] && s.b[3] > s.b[1]));
+ok('every sheet year is empty or plausible (1800-2030)', cat.sheets.every(s => s.y == null || (s.y >= 1800 && s.y <= 2030)), cat.sheets.filter(s => s.y != null && (s.y < 1800 || s.y > 2030)).map(s => s.y).join());
 ok('sheet ids are unique', new Set(cat.sheets.map(s => s.id)).size === cat.sheets.length);
 ok('no overlay plumbing left (no measured corners)', cat.sheets.every(s => !('c' in s)));
 ok('every source has licence, credit and url', cat.sources.every(s => s.licence && s.credit && s.url && s.holder && s.group));

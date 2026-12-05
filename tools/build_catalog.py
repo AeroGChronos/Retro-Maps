@@ -25,7 +25,10 @@ def quad(n, L, q):
 def union(bs):
     return [min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)]
 def year(name):
-    m = re.findall(r'\((\d{4})', name); return int(m[-1]) if m else None
+    """Last '(dddd' in the file name, accepted only if it is a plausible survey year (some Zenodo names have typos such as '(9179)')."""
+    m = re.findall(r'\((\d{4})', name)
+    y = int(m[-1]) if m else None
+    return y if y and 1800 <= y <= 2030 else None
 
 def parse(series, name):
     """Return (sheet label, bbox) or None."""

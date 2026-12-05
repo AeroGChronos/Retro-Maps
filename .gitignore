@@ -34,3 +34,11 @@ scans/
 .idea/
 .vscode/
 *.log
+
+# more secrets / signing safety net
+.env
+.env.*
+*.p12
+*.pem
+google-services.json
+android/app/google-services.json

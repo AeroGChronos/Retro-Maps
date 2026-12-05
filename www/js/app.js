@@ -1,18 +1,21 @@
 /* Retro India Maps — a directory of old Indian survey sheets, places and stations (MIT). Plain JS, no build step. */
 (function () {
   'use strict';
-  const GEO = window.RIM_GEO, ST = window.RIM_STORE, IMG = window.RIM_IMAGE || {}, VERSION = '1.1';
+  const GEO = window.RIM_GEO, ST = window.RIM_STORE, IMG = window.RIM_IMAGE || {}, VERSION = ST.VERSION;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const enc = encodeURIComponent;
-  const state = {online: navigator.onLine, lang: ST.get('rim.lang', 'en'), q: ''};
+  const LANGS = {en: 1, bn: 1, hi: 1};
+  const state = {online: navigator.onLine, lang: LANGS[ST.get('rim.lang', 'en')] ? ST.get('rim.lang', 'en') : 'en', q: ''};
+  const safeUrl = u => /^https:\/\//i.test(String(u == null ? '' : u)) ? String(u) : '#';   // only https links are ever rendered as hrefs
+  const safeImg = u => /^(https:\/\/|data:image\/)/i.test(String(u == null ? '' : u)) ? String(u) : '';
   let D = null, WIKI = null, cleanup = null;
   const toast = (m, ms = 3200) => { const t = $('#toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms); };
   const fmtMB = mb => mb == null ? '' : (mb >= 1 ? mb.toFixed(mb < 10 ? 1 : 0) + ' MB' : Math.round(mb * 1024) + ' KB');
   const fmtBytes = b => fmtMB(b / 1048576);
   const n0 = n => Number(n).toLocaleString('en-US');
   // External links: in the Android WebView a plain href (no target) is handed to the system browser.
-  const ext = (url, text) => `<a href="${esc(url)}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
+  const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
   /* ---------------- tiny view helpers ---------------- */
   const row = o => `<div class="row" data-href="${esc(o.href)}">${o.ic ? `<div class="ic ${o.icc || ''}">${esc(o.ic)}</div>` : ''}<div class="tx"><b>${esc(o.title)}</b>${o.sub ? `<small${o.wrap ? ' class="wrap"' : ''}>${o.subHtml ? o.sub : esc(o.sub)}</small>` : ''}${o.html || ''}</div>${o.right ? `<span class="cnt">${esc(o.right)}</span>` : ''}<span class="go">›</span></div>`;
@@ -22,6 +25,8 @@
   const placeRow = (p, extra) => { const [ic, icc] = placeIc(p); return row({href: '#/place/' + p.i, title: p.name, sub: placeSub(p) + (extra ? ' · ' + extra : ''), ic, icc}); };
   const page = (html, opts) => { const s = $('#screen'); s.innerHTML = html; if (!(opts && opts.keepScroll)) s.scrollTop = 0; };
   const scrollMem = {};
+  // Hide a Wikipedia picture that fails to load. Capture phase because 'error' does not bubble; no inline handlers (see the CSP in index.html).
+  document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.wikibox')) t.style.display = 'none'; }, true);
 
   /* ---------------- router ---------------- */
   const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', saved: 'saved', about: 'about'};
@@ -126,6 +131,7 @@
     page(`<h1>${esc(s.no)} · ${s.y || ''}</h1><p class="sub">${esc(s.name)}</p>
       <div class="btns"><button class="chip pri" data-act="view">🔍 View map</button><button class="chip" id="saveBtn" data-act="save"></button></div>
       <div id="saveProg"></div>
+      ${s.y && s.y >= 1966 ? `<div class="card hint"><b>Copyright note.</b> “${esc(S.licence)}” is the scan uploader's label. This map was published in ${s.y}, so the underlying Survey of India / Government of India copyright may still apply. For personal and research use; any reuse is your own responsibility.</div>` : ''}
       <div class="card"><table class="kv">
         <tr><td>Collection</td><td>${esc(S.holder)}</td></tr><tr><td>Series</td><td>${esc(S.title)}</td></tr>
         <tr><td>Scale</td><td>${esc(s.sc)}</td></tr><tr><td>Year</td><td>${s.y || 'not stated'}</td></tr><tr><td>Sheet</td><td>${esc(s.no)} — ${esc(s.name)}</td></tr>
@@ -154,7 +160,8 @@
   }
 
   /* ---------------- sheet image source (native download path from 1.0.1; web loads directly) ---------------- */
-  async function prepare(url, maxEdge) { if (!url || !IMG.displayUrl) return url; try { return await IMG.displayUrl(url, {maxEdge}); } catch (e) { return url; } }
+  // Downscales big scans for display. On Android a scan whose size cannot be read is refused (throws) rather than decoded at full size.
+  async function prepare(url, maxEdge) { if (!url || !IMG.displayUrl) return url; return IMG.displayUrl(url, {maxEdge, failClosed: ST.native}); }
   async function sheetUrl(s, maxEdge) {
     const local = await ST.localUrl(s.id); if (local) return prepare(local, maxEdge);
     if (!state.online) return null;
@@ -176,7 +183,10 @@
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s);
     const mine = {dead: false}; cleanup = () => { mine.dead = true; if (vmap) { vmap.remove(); vmap = null; } if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; $('#viewer').classList.add('hidden'); };
-    const url = await sheetUrl(s, VIEW_MAX); if (mine.dead) return;
+    let url;
+    try { url = await sheetUrl(s, VIEW_MAX); }
+    catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not display this scan: ' + ST.errText(e); return; }
+    if (mine.dead) { if (IMG.release) IMG.release(url); return; }   // left the page while it loaded: free the downscaled copy
     if (url === false) { $('#vMsg').textContent = 'Could not fetch the sheet.'; return; }
     if (!url) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
     vUrl = url;
@@ -235,6 +245,12 @@
   /* ---------------- place page ---------------- */
   function vPlace(parts) { const p = D.places[+parts[1]]; if (!p) return go('#/places'); placePage(p, p.lat, p.lon); }
   function vAt(parts) { const c = (parts[1] || '').split(',').map(Number); if (c.length !== 2 || c.some(isNaN)) return go('#/maps'); placePage(null, c[0], c[1]); }
+  // picture URLs held in the Wikipedia cache for a place (all languages)
+  function thumbsOf(p) {
+    const out = [];
+    ['en', 'bn', 'hi'].forEach(l => { const c = ST.wikiCache.get(WIKI.key(p, l)); if (c) [c.summary, c.english].forEach(x => { if (x && x.thumb) out.push(x.thumb); }); });
+    return out;
+  }
   function placePage(p, lat, lon) {
     const key = p ? D.placeKey(p) : null, title = p ? p.name : GEO.fmtLL(lat, lon);
     const covering = D.sheetsAt(lat, lon), near = D.nearby(lat, lon, p ? 8 : 10, p ? p.i : -1, 40);
@@ -255,12 +271,17 @@
     cleanup = () => { m.remove(); $('#screen').onclick = null; };
     $('#copyLL').onclick = () => { const t = lat.toFixed(5) + ', ' + lon.toFixed(5); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied ' + t), () => toast(t)); };
     if (!p) return;
-    const wk = {lang: state.lang, title: null, res: null};
+    const wk = {title: null, res: null};
     const sp = $('#savePlace');
     const paintSave = () => { const on = ST.isPlaceSaved(key); sp.textContent = on ? '✓ Saved · tap to remove' : '☆ Save place'; sp.classList.toggle('ok', on); };
     paintSave();
     sp.onclick = async () => {
-      if (ST.isPlaceSaved(key)) { ST.unsavePlace(key); ST.wikiCache.unpin(['en', 'bn', 'hi'].map(l => WIKI.key(p, l))); paintSave(); return toast('Removed from Saved'); }
+      if (ST.isPlaceSaved(key)) {
+        const mine = thumbsOf(p); ST.unsavePlace(key); ST.wikiCache.unpin(['en', 'bn', 'hi'].map(l => WIKI.key(p, l)));
+        const keep = new Set(); ST.savedPlaces().forEach(q => thumbsOf(q).forEach(u => keep.add(u)));
+        ST.dropThumbs(mine.filter(u => !keep.has(u)));   // free the offline picture unless another saved place uses the same one
+        paintSave(); return toast('Removed from Saved');
+      }
       ST.savePlace({key, name: p.name, lat: p.lat, lon: p.lon, kind: p.kind, state: p.state, district: p.district}); paintSave();
       if (!state.online) return toast('Saved. Wikipedia text is only kept if the place is saved while online.');
       const en = await WIKI.load(p, 'en'); const keys = [WIKI.key(p, 'en')];
@@ -270,19 +291,20 @@
     };
     const wikiHtml = (r) => {
       const L = WIKI.LANGS, langs = `<div class="langs">${Object.keys(L).map(k => `<button class="chip${k === state.lang ? ' on' : ''}" data-lang="${k}">${k === 'en' ? 'EN' : k === 'bn' ? 'বাং' : 'हिं'}</button>`).join('')}</div>`;
-      const box = s => `<div class="wikibox">${s.thumb ? `<img src="${esc(ST.thumb(s.thumb) || s.thumb)}" alt="" onerror="this.style.display='none'">` : ''}<div class="t"><h3>${esc(s.title)}</h3>${s.description ? `<div class="d">${esc(s.description)}</div>` : ''}<p>${esc(s.extract)}</p><a class="chip" href="${esc(s.url)}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>Open on Wikipedia ↗</a></div></div>`;
+      const box = s => `<div class="wikibox">${s.thumb && safeImg(ST.thumb(s.thumb) || s.thumb) ? `<img src="${esc(safeImg(ST.thumb(s.thumb) || s.thumb))}" alt="">` : ''}<div class="t"><h3>${esc(s.title)}</h3>${s.description ? `<div class="d">${esc(s.description)}</div>` : ''}<p>${esc(s.extract)}</p><a class="chip" href="${esc(safeUrl(s.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>Open on Wikipedia ↗</a>${s.thumb ? '<div class="hint">Picture: Wikimedia Commons, via the article (author and licence are listed there).</div>' : ''}</div></div>`;
       let h = langs;
       if (r.status === 'ok') h += box(r.summary) + `<p class="hint">Text from Wikipedia (${esc(r.summary.lang)}), CC BY-SA 4.0${r.fromCache ? ' · cached copy' : ''}${r.via === 'curated' ? '' : ' · matched by ' + (r.via === 'near' ? 'coordinates' : 'name search')}</p>`;
       else if (r.status === 'lang-missing') h += `<p class="hint">No ${esc(L[r.lang])} article for this place. English:</p>` + box(r.english) + '<p class="hint">Text from Wikipedia, CC BY-SA 4.0</p>';
-      else if (r.status === 'none') h += `<div class="empty">No matching Wikipedia article found for “${esc(p.name)}”.<br>${ext('https://' + state.lang + '.wikipedia.org/w/index.php?search=' + enc(WIKI.cleanName(p.name) + (p.state ? ' ' + p.state : '')), 'Search Wikipedia')}</div>`;
+      else if (r.status === 'none') h += `<div class="empty">No matching Wikipedia article found for “${esc(p.name)}”.<br>${ext('https://' + (LANGS[state.lang] ? state.lang : 'en') + '.wikipedia.org/w/index.php?search=' + enc(WIKI.cleanName(p.name) + (p.state ? ' ' + p.state : '')), 'Search Wikipedia')}</div>`;
       else if (r.status === 'offline') h += '<div class="empty">Offline, and no saved Wikipedia text for this place.<br><span class="hint">Save the place while online to keep its summary.</span></div>';
       else h += `<div class="empty">Could not reach Wikipedia (${esc(r.error || 'error')}).<br><button class="chip" data-retry="1">Retry</button></div>`;
       if (r.related && r.related.length) h += `<div class="hint" style="margin-top:8px">Related: ${[p.wiki[0]].concat(r.related).map(t => `<a class="yr${t === (wk.title || p.wiki[0]) ? ' on' : ''}" data-title="${esc(t)}">${esc(t)}</a>`).join('')}</div>`;
       return h;
     };
+    let wseq = 0;   // only the newest request may paint (a slow English answer must not overwrite a later Bengali one)
     const loadWiki = async () => {
-      const box = $('#wiki'); if (!box) return; box.innerHTML = '<div class="empty">Loading…</div>';
-      const r = await WIKI.load(p, state.lang, wk.title); if (!$('#wiki')) return; wk.res = r; box.innerHTML = wikiHtml(r); box.dataset.status = r.status;
+      const box = $('#wiki'); if (!box) return; const my = ++wseq; box.innerHTML = '<div class="empty">Loading…</div>';
+      const r = await WIKI.load(p, state.lang, wk.title); if (my !== wseq || !$('#wiki')) return; wk.res = r; box.innerHTML = wikiHtml(r); box.dataset.status = r.status;
     };
     $('#screen').onclick = e => {
       const l = e.target.closest('[data-lang]'); if (l) { state.lang = l.dataset.lang; ST.set('rim.lang', state.lang); loadWiki(); return; }
@@ -313,18 +335,20 @@
   document.addEventListener('click', e => { const a = e.target.closest('[data-q]'); if (a) { state.q = a.dataset.q; $('#q').value = state.q; runSearch(); } });
 
   /* ---------------- near me (GPS) ---------------- */
+  // Approximate location only: "near me" just finds which sheets and places cover a point (the smallest sheet is ~28 km wide).
+  // The fix is never stored; it is rounded to 0.01 degrees (~1 km) before it goes into the page address.
   async function locate() {
     const Geo = ST.plugin('Geolocation');
     try {
       let pos;
-      if (Geo) {
-        const granted = p => p && (p.location === 'granted' || p.coarseLocation === 'granted');
-        let p = await Geo.checkPermissions().catch(() => ({location: 'prompt'}));
-        if (!granted(p)) { p = await Geo.requestPermissions(); if (!granted(p)) throw new Error('Location permission denied. Enable it in Settings → Apps → Retro India Maps → Permissions.'); }
-        pos = await Geo.getCurrentPosition({enableHighAccuracy: p.location === 'granted', timeout: 20000});
-      } else pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, {enableHighAccuracy: true, timeout: 20000}));
-      go(`#/at/${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`);
-    } catch (e) { toast('GPS: ' + ST.errText(e && e.message ? e : (e && e.code ? {message: 'position unavailable'} : e)), 6000); }
+      // getCurrentPosition asks for the permission itself (coarse alias on Android 12+), so no separate permission call is needed.
+      if (Geo) pos = await Geo.getCurrentPosition({enableHighAccuracy: false, timeout: 20000, maximumAge: 300000});
+      else pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, {enableHighAccuracy: false, timeout: 20000, maximumAge: 300000}));
+      go(`#/at/${pos.coords.latitude.toFixed(2)},${pos.coords.longitude.toFixed(2)}`);
+    } catch (e) {
+      const t = ST.errText(e && e.message ? e : (e && e.code ? {message: 'position unavailable'} : e));
+      toast('GPS: ' + (/denied|permission/i.test(t) ? 'Location permission denied. Enable it in Settings → Apps → Retro India Maps → Permissions.' : t), 6000);
+    }
   }
   $('#btnNear').onclick = locate;
 
@@ -350,16 +374,16 @@
       <h2>Map collections</h2><div class="card"><table class="kv">${D.cat.sources.map(s => `<tr><td>${n0(s.count)}</td><td><b>${esc(s.title)}</b><br>${esc(s.holder)}<br>${ext(s.url)}<br><small>${esc(s.licence)} · ${esc(s.credit)}</small></td></tr>`).join('')}</table></div>
       <h2>Places &amp; Wikipedia</h2><p>Towns and railway stations: ${ext('https://www.geonames.org/', 'GeoNames')} (CC BY 4.0), plus a hand-made list of historic DHR sites with approximate positions. Summaries and pictures: ${ext('https://www.wikipedia.org/', 'Wikipedia')} contributors, CC BY-SA 4.0, fetched live and cached. Locator maps © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors.</p>
       <h2>How sheets are found</h2><p>No scan is georeferenced. Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
-      <h2>Software</h2><p>Open source, MIT. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2) and ${ext('https://capacitorjs.com', 'Capacitor')} (MIT).</p>`);
+      <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
+      <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
+      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location. Licence details are in NOTICE.md in the repository.</p>`);
   }
 
   /* ---------------- boot ---------------- */
   window.addEventListener('online', () => { state.online = true; }); window.addEventListener('offline', () => { state.online = false; });
-  ST.sheetUrlFor = sheetUrl;
   const AppP = ST.plugin('App');
   if (ST.native && AppP) AppP.addListener('backButton', ev => { if ((ev && ev.canGoBack) || history.length > 1 && !ROOTS.has(document.body.dataset.route)) history.back(); else AppP.exitApp(); });
   if ('serviceWorker' in navigator && !ST.native && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  document.body.classList.toggle('oldlook', ST.get('rim.sepia', true));
   async function boot() {
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);

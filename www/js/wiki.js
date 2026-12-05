@@ -8,14 +8,28 @@
   const LANGS = {en: 'English', bn: 'বাংলা', hi: 'हिन्दी'};
   const fold = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const km = (G.RIM_GEO && G.RIM_GEO.km) || ((a, b, c, d) => Math.hypot(a - c, b - d) * 111);
+  // 'Siliguri Jn. (old)' -> 'Siliguri Junction'
+  const cleanName = n => String(n).replace(/\(.*?\)/g, '').replace(/\bJn\.?\b/gi, 'Junction').replace(/\bR\.?\s?S\.?\b/g, '').replace(/\s+/g, ' ').trim();
   const NOISE = /(railway|station|constituency|district|block|assembly|school|college|university|airport|temple|church|\bcd\b)/i;
 
   function create(opts) {
     const f = (opts && opts.fetch) || G.fetch.bind(G);
     const store = (opts && opts.cache) || {get: () => null, set: () => {}};
     const online = () => (opts && opts.online ? opts.online() : true);
-    const host = lang => `https://${lang}.wikipedia.org`;
-    const j = async url => { const r = await f(url, {headers: {'Accept': 'application/json'}}); if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; } return r.json(); };
+    const timeoutMs = (opts && opts.timeoutMs) || 12000;
+    const host = lang => `https://${Object.prototype.hasOwnProperty.call(LANGS, lang) ? lang : 'en'}.wikipedia.org`;   // only en/bn/hi, whatever is in storage
+    // Every request has a timeout, so a stalled connection ends in an error message instead of "Loading…" forever.
+    const j = async url => {
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timer, timedOut = false;
+      const limit = new Promise((_, rej) => { timer = setTimeout(() => { timedOut = true; if (ctl) ctl.abort(); rej(new Error('Wikipedia did not answer in time')); }, timeoutMs); });
+      try {
+        const r = await Promise.race([f(url, {headers: {'Accept': 'application/json'}, signal: ctl ? ctl.signal : undefined}), limit]);
+        if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+        return await Promise.race([r.json(), limit]);
+      } catch (e) { if (timedOut) throw new Error('Wikipedia did not answer in time'); throw e; }
+      finally { clearTimeout(timer); limit.catch(() => {}); }
+    };
     const api = (lang, q) => j(host(lang) + '/w/api.php?format=json&origin=*&' + q);
 
     function norm(d, lang) {
@@ -34,7 +48,6 @@
       const ll = pg && pg.langlinks && pg.langlinks[0];
       return ll ? (ll['*'] || ll.title) : null;
     }
-    const cleanName = n => String(n).replace(/\(.*?\)/g, '').replace(/\bJn\.?\b/gi, 'Junction').replace(/\bR\.?\s?S\.?\b/g, '').replace(/\s+/g, ' ').trim();
     const okSummary = s => s && s.type !== 'disambiguation' && s.extract;
 
     // Find the best English article for a place. Returns {summary, via} or null.
@@ -101,5 +114,5 @@
     }
     return {load, find, summary, langTitle, cleanName, LANGS, key: (place, lang) => 'w|' + (lang || 'en') + '|' + place.name + '|' + place.lat + '|' + place.lon};
   }
-  G.RIM_WIKI = {create, LANGS, cleanName: n => String(n).replace(/\(.*?\)/g, '').replace(/\bJn\.?\b/gi, 'Junction').replace(/\bR\.?\s?S\.?\b/g, '').replace(/\s+/g, ' ').trim()};
+  G.RIM_WIKI = {create, LANGS, cleanName};
 })(typeof window !== 'undefined' ? window : globalThis);

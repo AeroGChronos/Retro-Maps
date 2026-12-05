@@ -1,0 +1,29 @@
+# Privacy
+
+**Retro India Maps collects nothing.** There are no accounts, no analytics, no advertising and no crash-reporting libraries, and the developer runs no server that the app talks to. This document says what the app does on your device and which outside services it contacts.
+
+## On your device
+* **Saved sheets, saved places and cached Wikipedia text** are stored in the app's private storage on your phone. They never leave it. Uninstalling the app deletes them. Android's cloud backup is switched off for the app (`allowBackup="false"`).
+* **Location** (optional, only when you tap the ◎ "near me" button): the app asks for *approximate* location only. It uses the position once, on the device, to find the old sheets and places that cover it. It is **not stored and not sent anywhere**; only a position rounded to about 1 km appears in the page address inside the app while you look at the result. Android 8–11 shows its single "Location" permission; from Android 12 you get the approximate-location prompt.
+
+## Outside services the app contacts
+The app only contacts these when the matching feature is used. Each of them sees your IP address and the request itself, and (for requests made by the Android WebView) the standard WebView User-Agent, which includes your Android version and device model.
+
+| Service | When | What it receives |
+|---|---|---|
+| OpenStreetMap tile servers (`tile.openstreetmap.org`) | A place or location page is opened (the small locator map) | The map tiles around that place or position. Using "near me" therefore reveals to OpenStreetMap, as a map tile, roughly where you are. See the [OSMF privacy policy](https://osmfoundation.org/wiki/Privacy_Policy). |
+| Wikipedia and Wikimedia (`en`, `bn`, `hi` `.wikipedia.org`, `upload.wikimedia.org`) | A place or station page is opened | The name and coordinates of the **catalogued place** being shown (never your own GPS position), the language you picked, and the picture request. See the [Wikimedia privacy policy](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). |
+| Zenodo (`zenodo.org`) | You open or save a Survey of India sheet | The file you asked for, with the User-Agent `RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`. |
+| UT Austin Libraries (`maps.lib.utexas.edu`) | You open or save a U.S. Army Map Service sheet | The same as above. |
+| GitHub (`github.com`) | You tap a link to the source or to this page | Whatever a normal browser visit sends. |
+
+Links to Wikipedia articles and the original scan pages open in your browser, which then follows that site's own privacy rules.
+
+## Permissions
+`INTERNET` (to reach the services above) and `ACCESS_COARSE_LOCATION` (the optional "near me" button; on Android 8–11 the legacy `ACCESS_FINE_LOCATION` entry is also declared because of how the Capacitor location plugin names its permission, and it is not declared on Android 12 and later). Nothing else.
+
+## Children, sharing, retention
+The app does not collect data, so there is nothing to share, sell or retain.
+
+## Contact and changes
+Questions or concerns: open an issue at <https://github.com/AeroGChronos/Retro-Maps/issues>. Changes to this policy are made in this file and visible in its Git history.

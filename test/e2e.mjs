@@ -77,6 +77,7 @@ await page.click('#screen .shr:first-of-type .info'); await hashIs(page, /#\/she
   ok('sheet page: source, series, scale, year, licence, credit, original URL', /Collection/.test(t) && /Series/.test(t) && /1:63,360/.test(t) && /Licence/.test(t) && /Credit/.test(t) && /zenodo\.org/.test(t), t.split('\n').slice(0, 3).join(' | '));
   ok('sheet page: places on this sheet', /Places on this sheet/.test(t) && /Siliguri/.test(t));
   ok('sheet page: View map + Save offline buttons', /View map/.test(t) && /Save offline/.test(t));
+  ok('sheet page: no copyright caveat for a pre-1966 sheet', !/Copyright note/.test(t));
   await shot(page, '04-sheet-page'); }
 /* viewer: full-screen, downsampled (the fixture is 7000×5200) */
 await page.click('button:has-text("View map")'); await hashIs(page, /#\/view\//);
@@ -162,8 +163,8 @@ ok('search by coordinates → location page with covering sheets and nearby plac
 
 /* ---------- 10. GPS near me ---------- */
 await page.evaluate(() => location.hash = '#/maps'); await settle(page);
-await page.click('#btnNear'); await hashIs(page, /#\/at\/26\.711/); await settle(page);
-ok('Near me opens the location page for the GPS fix', /26\.7112°N 88\.4261°E/.test(await text(page)));
+await page.click('#btnNear'); await hashIs(page, /#\/at\/26\.71,88\.43$/); await settle(page);
+ok('Near me opens the location page for the GPS fix', /26\.7100°N 88\.4300°E/.test(await text(page)));
 
 /* ---------- 11. saved list; offline reload ---------- */
 await page.click('#tabs a[data-tab=saved]'); await settle(page);
@@ -188,6 +189,14 @@ await ctx.setOffline(false); await page.evaluate(() => dispatchEvent(new Event('
 await page.evaluate(() => location.hash = '#/saved'); await settle(page);
 await page.click('[data-del]'); await settle(page, 600);
 ok('delete removes the saved sheet', await page.evaluate(() => Object.keys(RIM.ST.downloads()).length === 0));
+/* ---------- 12b. copyright caveat, privacy note, CSP ---------- */
+await page.evaluate(() => location.hash = '#/sheet/' + encodeURIComponent(RIM.D.sheets.find(s => s.src === 'soi-1' && s.y >= 1966).id)); await settle(page);
+{ const t = await text(page); ok('sheet dated 1966+ shows the copyright caveat', /Copyright note/.test(t) && /Government of India/.test(t) && /your own responsibility/.test(t)); }
+await page.evaluate(() => location.hash = '#/about'); await settle(page);
+{ const t = await text(page); ok('About page has the copyright note and the privacy note', /Copyright note/.test(t) && /Privacy/.test(t) && /nothing collected by the developer/.test(t) && /PRIVACY\.md/.test(t)); }
+ok('page declares a Content-Security-Policy and uses no inline event attributes', await page.evaluate(() => !!document.querySelector('meta[http-equiv="Content-Security-Policy"]') && document.querySelectorAll('[onerror],[onclick],[onload]').length === 0));
+await page.evaluate(() => location.hash = '#/place/' + RIM.D.places.find(p => p.name === 'Siliguri' && p.kind === 'town').i); await page.waitForSelector('#wiki[data-status]');
+ok('Wikipedia picture has no inline handler (CSP-safe)', await page.evaluate(() => document.querySelectorAll('.wikibox img[onerror]').length === 0 && document.querySelectorAll('.wikibox img').length >= 1));
 ok('no page errors during the whole run', page.errs.length === 0, page.errs.slice(0, 3).join(' | '));
 ok('scans were fetched through the mocked network only', net.scans >= 2, 'scan requests: ' + net.scans);
 await ctx.close();

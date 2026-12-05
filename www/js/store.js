@@ -5,7 +5,9 @@
   // native plugin proxies (Capacitor core is loaded from vendor/capacitor/capacitor.js)
   const plugin = name => native ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
-  const APP_UA = 'RetroIndiaMaps/1.1 (Android; open-source historical map viewer)';
+  const VERSION = '1.1.1';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
+  const APP_UA = `RetroIndiaMaps/${VERSION} (Android; open-source historical map viewer; +${REPO_URL})`;
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
 
@@ -52,6 +54,24 @@
     }
   }
 
+  // A saved scan must be a complete JPEG, not an HTML block page or a truncated file. Reads only the first bytes and
+  // the last KB through the local file server (a blob slice, so the whole file is never copied into JS memory).
+  // If the file cannot be read back at all we do not block the save; only a readable-but-wrong file is rejected.
+  async function checkJpeg(path, directory) {
+    let blob;
+    try {
+      const r = await FS.getUri({path, directory});
+      const resp = await fetch(Cap.convertFileSrc(r.uri));
+      if (!resp.ok) return null;
+      blob = await resp.blob();
+    } catch (e) { return null; }
+    const head = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
+    if (!(head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF)) return 'it is not a JPEG image (the server may have sent an error or bot-check page)';
+    const tail = new Uint8Array(await blob.slice(Math.max(0, blob.size - 1024)).arrayBuffer());
+    for (let i = tail.length - 2; i >= 0; i--) if (tail[i] === 0xFF && tail[i + 1] === 0xD9) return null;
+    return 'the JPEG is incomplete (download cut short)';
+  }
+
   async function nativePut(url, path, directory, onProgress) {
     await ensureDir(parentDir(path), directory);
     let firstErr = null;
@@ -92,8 +112,15 @@
       await FS.deleteFile({path, directory}).catch(() => {});
       throw new Error('Server did not return a map image (' + ((st && st.size) || 0) + ' bytes). The source may be blocking automated downloads.');
     }
+    const bad = await checkJpeg(path, directory);
+    if (bad) {
+      await FS.deleteFile({path, directory}).catch(() => {});
+      throw new Error('Downloaded file rejected: ' + bad + '.');
+    }
     return st.size;
   }
+  const inflight = new Map();   // id -> promise: a second tap on the same sheet joins the running download instead of reading a half-written file
+  const once = (key, fn) => { if (inflight.has(key)) return inflight.get(key); const p = fn().finally(() => inflight.delete(key)); inflight.set(key, p); return p; };
 
   // ---- IndexedDB (web build / browser testing)
   let dbp = null;
@@ -107,10 +134,11 @@
   const urlCache = {};
   const S = {
     native,
-    fname, parentDir, errText, ensureDir, APP_UA,
+    VERSION, REPO_URL, fname, parentDir, errText, ensureDir, APP_UA,
     downloads: () => LS.get('rim.downloads', {}),
     isDownloaded: id => !!S.downloads()[id],
-    async download(sheet, onProgress) {
+    download(sheet, onProgress) { return once('dl:' + sheet.id, () => S._download(sheet, onProgress)); },
+    async _download(sheet, onProgress) {
       const name = fname(sheet.id);
       let bytes = 0;
       if (native) {
@@ -126,7 +154,12 @@
         await idb('readwrite', s => s.put(blob, name));
       }
       const d = S.downloads(); d[sheet.id] = {f: name, bytes, at: new Date().toISOString(), no: sheet.no, name: sheet.name, y: sheet.y, src: sheet.src};
-      LS.set('rim.downloads', d); return d[sheet.id];
+      try { LS.set('rim.downloads', d); }
+      catch (e) {   // storage full: do not leave an unlisted file behind
+        if (native) await FS.deleteFile({path: 'sheets/' + name, directory: 'DATA'}).catch(() => {}); else await idb('readwrite', s => s.delete(name)).catch(() => {});
+        throw new Error('Could not record the saved sheet (device storage is full?)');
+      }
+      return d[sheet.id];
     },
     async localUrl(id) {
       const d = S.downloads()[id]; if (!d) return null;
@@ -144,7 +177,8 @@
     },
     // Native only: fetch a sheet into the cache folder for viewing without saving it as an offline download.
     // The WebView never loads remote scans itself (UT Austin and, on some networks, Zenodo refuse browser user agents).
-    async fetchTemp(sheet, onProgress) {
+    fetchTemp(sheet, onProgress) { return once('view:' + sheet.id, () => S._fetchTemp(sheet, onProgress)); },
+    async _fetchTemp(sheet, onProgress) {
       if (!native) return sheet.u;
       const name = fname(sheet.id), path = 'view/' + name, recent = LS.get('rim.viewcache', []);
       const have = await FS.stat({path, directory: 'CACHE'}).then(st => st.size > 100000).catch(() => false);
@@ -178,10 +212,10 @@
       try {
         const r = await fetch(url); if (!r.ok) return; const b = await r.blob(); if (b.size > 250000) return;
         const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
-        const t = LS.get('rim.thumbs', {}); t[url] = data; LS.set('rim.thumbs', t);
+        const t = LS.get('rim.thumbs', {}); t[url] = data; LS.set('rim.thumbs', t);   // quota errors land in the catch below
       } catch (e) {}
     },
-    dropThumbs(urls) { const t = LS.get('rim.thumbs', {}); urls.forEach(u => delete t[u]); LS.set('rim.thumbs', t); },
+    dropThumbs(urls) { const t = LS.get('rim.thumbs', {}); urls.forEach(u => delete t[u]); try { LS.set('rim.thumbs', t); } catch (e) {} },
     get: LS.get, set: LS.set, plugin,
   };
   G.RIM_STORE = S;

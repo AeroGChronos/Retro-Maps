@@ -22,6 +22,17 @@ function mockLocalStorage() {
   };
 }
 
+// Bytes of a file as it would sit on the phone after a download.
+function contentBytes(kind) {
+  const b = new Uint8Array(300000);
+  if (kind === 'html') { b.set(Buffer.from('<!doctype html><html><body>Making sure you are not a bot!</body></html>')); return b; }
+  b.set([0xFF, 0xD8, 0xFF, 0xE0]);
+  if (kind === 'jpeg') b.set([0xFF, 0xD9], b.length - 2);   // 'truncated' leaves the end marker off
+  return b;
+}
+// Valid JPEG as base64, for the CapacitorHttp fallback (which hands the data over as a string).
+const jpegB64 = () => Buffer.from(contentBytes('jpeg')).toString('base64');
+
 // Capacitor Filesystem 6.0.x on Android: FileOutputStream(file) throws if the parent is missing,
 // even when the JS caller passed recursive: true.
 class MockFS {
@@ -31,6 +42,7 @@ class MockFS {
     this.log = [];
     this.failDownload = !!opts.failDownload;
     this.failWrite = !!opts.failWrite;
+    this.content = opts.content || 'jpeg';   // what downloadFile saves: a whole JPEG, an HTML page or a truncated JPEG
   }
   key(directory, path) { return directory + ':' + path; }
   parent(path) {
@@ -58,7 +70,7 @@ class MockFS {
       throw new Error(`Error downloading file: /data/user/0/com.aerogenin.retroindiamaps/cache/${path} open failed: ENOENT (No such file or directory)`);
     }
     if (this.failDownload) throw new Error('Error downloading file: Software caused connection abort');
-    this.files.set(this.key(directory, path), {size: 250000, data: 'ffd8', url});
+    this.files.set(this.key(directory, path), {size: 250000, bytes: contentBytes(this.content), url});
     return {path: `/data/user/0/com.aerogenin.retroindiamaps/${directory.toLowerCase()}/${path}`};
   }
   async writeFile({path, directory, data, recursive}) {
@@ -70,7 +82,7 @@ class MockFS {
       else throw new Error('ENOENT');
     }
     const bytes = Math.floor((data || '').length * 0.75);
-    this.files.set(this.key(directory, path), {size: Math.max(bytes, 200000), data});
+    this.files.set(this.key(directory, path), {size: Math.max(bytes, 200000), bytes: Uint8Array.from(Buffer.from(data || '', 'base64'))});
   }
   async stat({path, directory}) {
     const f = this.files.get(this.key(directory, path));
@@ -102,7 +114,15 @@ function loadStore(fs, http) {
     Blob: class Blob { constructor(p) { this._p = p; } },
     URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
     indexedDB: {},
-    fetch: async () => { throw new Error('fetch should not be used on native'); },
+    // Only the local file server may be fetched on native (to check a saved file's first and last bytes).
+    fetch: async url => {
+      const m = /^https:\/\/localhost\/_capacitor_file_\/data\/user\/0\/com\.aerogenin\.retroindiamaps\/(\w+)\/(.+)$/.exec(url);
+      if (!m) throw new Error('fetch should not be used on native: ' + url);
+      const f = fs.files.get(fs.key(m[1].toUpperCase(), m[2]));
+      if (!f) return {ok: false, status: 404};
+      const bytes = f.bytes;
+      return {ok: true, status: 200, blob: async () => ({size: bytes.length, slice: (a, b) => ({arrayBuffer: async () => bytes.slice(a, b).buffer})})};
+    },
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
@@ -190,7 +210,7 @@ const ZENODO_ID = 'soi-1:8388147:72 N]16 Purnea District (1938).jpg';
       assert.equal(opts.method, 'GET');
       assert.equal(opts.responseType, 'arraybuffer');
       assert.match(opts.headers['User-Agent'], /RetroIndiaMaps/);
-      return {status: 200, data: 'A'.repeat(200000)};
+      return {status: 200, data: jpegB64()};
     },
   };
   const {store} = loadStore(fs, http);
@@ -202,7 +222,7 @@ const ZENODO_ID = 'soi-1:8388147:72 N]16 Purnea District (1938).jpg';
 // ---- both downloadFile and HTTP fallback fail: toast sees both errors
 {
   const fs = new MockFS({failDownload: true, failWrite: true});
-  const http = {request: async () => ({status: 200, data: 'A'.repeat(200000)})};
+  const http = {request: async () => ({status: 200, data: jpegB64()})};
   const {store} = loadStore(fs, http);
   let err = '';
   try { await store.fetchTemp(SHEET); } catch (e) { err = store.errText(e); }
@@ -217,6 +237,62 @@ const ZENODO_ID = 'soi-1:8388147:72 N]16 Purnea District (1938).jpg';
   let err = '';
   try { await store.download(SHEET); } catch (e) { err = store.errText(e); }
   ok('HTTP 403 appears in the fallback error', /HTTP 403/.test(err), err);
+}
+
+// ---- a saved file must be a complete JPEG: HTML block pages and truncated files are rejected and removed
+{
+  const fs = new MockFS({content: 'html'});
+  const {store} = loadStore(fs);
+  let err = '';
+  try { await store.download(SHEET); } catch (e) { err = store.errText(e); }
+  ok('an HTML page saved as .jpg is rejected', /not a JPEG/.test(err), err);
+  ok('the rejected file is deleted and not listed', !store.isDownloaded(SHEET.id) && fs.files.size === 0, [...fs.files.keys()].join(','));
+}
+{
+  const fs = new MockFS({content: 'truncated'});
+  const {store} = loadStore(fs);
+  let err = '';
+  try { await store.fetchTemp(SHEET); } catch (e) { err = store.errText(e); }
+  ok('a truncated JPEG is rejected (view cache too)', /incomplete/.test(err) && fs.files.size === 0, err);
+}
+{
+  const fs = new MockFS();
+  const {store} = loadStore(fs);
+  await store.download(SHEET);
+  ok('a complete JPEG passes the check', store.isDownloaded(SHEET.id));
+}
+
+// ---- storage full while recording a download: no orphan file is left
+{
+  const fs = new MockFS();
+  const {store, ls} = loadStore(fs);
+  const real = ls.setItem; ls.setItem = (k, v) => { if (k === 'rim.downloads') throw new Error('QuotaExceededError'); return real(k, v); };
+  let err = '';
+  try { await store.download(SHEET); } catch (e) { err = store.errText(e); }
+  ok('quota error is reported and the file is removed', /storage is full/.test(err) && fs.files.size === 0 && !store.isDownloaded(SHEET.id), err);
+}
+
+// ---- two taps on one sheet share a single download
+{
+  const fs = new MockFS();
+  const {store} = loadStore(fs);
+  await Promise.all([store.fetchTemp(SHEET), store.fetchTemp(SHEET)]);
+  ok('concurrent fetchTemp for one sheet downloads once', fs.log.filter(x => x[0] === 'downloadFile').length === 1);
+}
+
+// ---- User-Agent names the app, its version and the repository
+{
+  const {store} = loadStore(new MockFS());
+  ok('APP_UA has app, version and contact URL', /^RetroIndiaMaps\/\d+\.\d+\.\d+ \(.*\+https:\/\/github\.com\/AeroGChronos\/Retro-Maps\)$/.test(store.APP_UA), store.APP_UA);
+}
+
+// ---- thumbnails: dropThumbs frees them
+{
+  const {store, ls} = loadStore(new MockFS());
+  ls.setItem('rim.thumbs', JSON.stringify({a: 'data:image/png;base64,AA', b: 'data:image/png;base64,BB'}));
+  store.dropThumbs(['a']);
+  const t = JSON.parse(ls.getItem('rim.thumbs'));
+  ok('dropThumbs removes only the named pictures', !('a' in t) && ('b' in t));
 }
 
 // ---- image size helpers

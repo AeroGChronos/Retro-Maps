@@ -10,7 +10,31 @@ An open-source Android app (and web app) that works as a **directory of old maps
 |---|---|---|---|
 | ![](docs/screens/06-sheet-page.jpg) | ![](docs/screens/07-viewer.jpg) | ![](docs/screens/08-search.jpg) | ![](docs/screens/09-historic-stations-list.jpg) |
 
+## Verify the APK
+Download only from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page. Every release is signed with the same key:
+
+```
+SHA-256 of the signing certificate:
+01fb70f11c85f51395e79b32eb22579443562fb3abd6f7e518b8d98008e529af
+```
+Check it with `apksigner verify --print-certs RetroIndiaMaps-<version>.apk` (Android SDK build-tools) and compare the file with its `.sha256` from the release. If the certificate differs, don't install the file.
+
+## Copyright and privacy
+* **Maps.** The "CC BY 4.0" label on the Survey of India scans is the scan uploader's. The underlying map may still be under Government of India / Survey of India copyright, especially sheets published **in 1966 or later** (the app flags these on their sheet page). The maps are for personal and research use; reuse is your own responsibility. Details in [`NOTICE.md`](NOTICE.md).
+* **Privacy.** The app collects nothing. See [`PRIVACY.md`](PRIVACY.md) for the outside services it contacts and how location is used. Security reports: [`SECURITY.md`](SECURITY.md).
+
 ## Changelog
+
+### 1.1.1: security and robustness fixes (from a code audit)
+* **Security.** Added a Content-Security-Policy and removed the inline event handler; only `https:` links are rendered; the Wikipedia language is checked against `en`/`bn`/`hi`; Android cloud backup is off, cleartext traffic is explicitly off, and the FileProvider no longer shares all of external storage.
+* **Privacy.** "Near me" now asks for *approximate* location only (precise location is no longer requested on Android 12+), does not store the fix and rounds it to about 1 km. `ACCESS_NETWORK_STATE` is gone. New [`PRIVACY.md`](PRIVACY.md) and an About-page privacy note. The User-Agent now includes the repository URL.
+* **Big scans.** The size check now reads up to 4 MB of header (a 64 KB window missed JPEGs with large embedded metadata), and on Android a scan that cannot be sized or shrunk is refused instead of being decoded at full size, which could crash the WebView.
+* **Downloads.** A saved file must be a complete JPEG (HTML block pages and truncated files are rejected and removed); a full device no longer leaves an unlisted file behind; two taps on one sheet share one download.
+* **Wikipedia.** Requests time out after 12 s with an error message; a slow answer can no longer overwrite a newer language choice; pictures carry a Wikimedia Commons credit and are removed from offline storage when a place is un-saved.
+* **Licensing.** Sheets dated 1966 or later show a copyright note; `NOTICE.md` now lists the Apache-2.0 libraries and Google Play services in the APK. The LICENSE holder is now "AeroGChronos and Retro India Maps contributors".
+* **Data.** One sheet with a typo in its Zenodo file name (`(9179)`) no longer gets the year 9179.
+* **Housekeeping.** Removed dead code, the unused google-services plugin and the Capacitor template tests that asserted the wrong package; one version constant checked by a test; `SECURITY.md`; GitHub Actions CI; larger `.gitignore`.
+* **Not changed yet (planned for 1.2).** The Capacitor 6 / Android target SDK 34 platform. Google Play now requires target API 36, so the move to Capacitor 8 or 9 is needed before any Play Store listing; sideloaded APKs are unaffected. Also pending: R8 shrinking, keyboard/TalkBack access to list rows, search debouncing, download cancel and a tiled viewer for full-resolution zoom.
 
 ### 1.1: a directory, not an overlay map
 * **Removed** the georeferenced overlay, opacity slider, swipe/compare and Align mode, along with the neatline/corner measurements behind them. Sheets are no longer warped onto a map. Footprints are kept only to work out which sheets cover a place.
@@ -95,6 +119,8 @@ www/                 the app (plain HTML/CSS/JS, no bundler)
 android/             Capacitor 6 Android project (minSdk 26 = Android 8.0, target/compile 34)
 tools/               catalogue, gazetteer, wiki-link check, icon and APK build scripts; tools/ref = small reference data
 test/                unit, integrity and end-to-end tests; screens.mjs makes the README screenshots
+.github/workflows/   CI: unit tests (offline) and the browser tests
+PRIVACY.md  SECURITY.md  NOTICE.md  LICENSE
 ```
 
 ## Build
@@ -136,18 +162,19 @@ The Zenodo index records used are 14027144 (quarter-inch), 14027327 (half-inch),
 ### Test
 ```bash
 npx playwright install chromium   # or set CHROME=/path/to/chrome
-npm test                          # unit + data + wiki (incl. one live Wikipedia call) + end-to-end
+npm test                          # unit + data + wiki (incl. live Wikipedia calls) + image + version + end-to-end
+NO_LIVE=1 npm run test:unit       # offline: skips the live Wikipedia checks
 node test/screens.mjs docs/screens   # re-take the README screenshots (live Wikipedia and tiles; LOCAL_SCANS=dir to reuse scans)
 ```
-`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part).
+`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock, including the JPEG check), `test/image.test.mjs` (size reading and downscaling, including big-metadata JPEGs), `test/version.test.mjs` (one version everywhere, manifest settings), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part).
 
 ## Known limitations
-* **UT Austin (AMS) and browsers.** maps.lib.utexas.edu shows an Anubis proof-of-work page to anything with a browser User-Agent, including the Android WebView. The APK therefore never loads scans in the WebView. It downloads them natively with an honest app User-Agent (`RetroIndiaMaps/1.1 …`), which the site serves, then displays the local file. In a plain browser build, AMS sheets can't be opened. The app says so; it does not try to get around the bot check.
+* **UT Austin (AMS) and browsers.** maps.lib.utexas.edu shows an Anubis proof-of-work page to anything with a browser User-Agent, including the Android WebView. The APK therefore never loads scans in the WebView. It downloads them natively with an honest app User-Agent (`RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`), which the site serves, then displays the local file. In a plain browser build, AMS sheets can't be opened. The app says so; it does not try to get around the bot check.
 * **Zenodo and browser User-Agents.** Zenodo sometimes refuses browser User-Agents from data-centre networks, so the APK uses the same native-download path for its scans. Zenodo also sends no CORS headers, so the web build can show Zenodo scans but can't save them for offline use. Android has no such restriction.
 * **Sheet footprints are approximate.** They come from sheet numbers, not from the printed neatlines, so a sheet may cover a few hundred metres more or less than listed.
 * **Wikipedia matches are best-effort.** A town can get no article, or a neighbouring one; some DHR halts have no article at all.
 * **Offline base map.** OpenStreetMap tiles aren't downloaded in bulk (tile policy), so the locator map is blank offline.
-* **Large scans.** Big scans (5,000–8,000 px, 3–40 MB) are reduced to 4096 px for display; the saved file is untouched.
+* **Large scans.** Big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched. On Android a scan whose size can't be read is refused rather than risked.
 * **Gazetteer positions.** Historic-site positions such as Siliguri Road and Kishanganj City are approximate, and marked as such.
 
 ## Credits & licences
