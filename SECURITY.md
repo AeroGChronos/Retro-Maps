@@ -10,6 +10,7 @@ Please **do not open a public issue** for a security problem. Use GitHub's priva
 Releases are signed with a single key. Check the APK before installing:
 * `sha256sum RetroIndiaMaps-<version>.apk` must equal the value in the release's `.sha256` file.
 * `apksigner verify --print-certs RetroIndiaMaps-<version>.apk` must show the certificate SHA-256 digest listed in the README (`01fb70f1…e529af`). If the certificate differs, do not install the file.
+* Linux AppImage and .deb files: `sha256sum -c SHA256SUMS --ignore-missing` against the release's `SHA256SUMS` file. They are not code-signed.
 
 ## Scope notes
-The app has no server. It ships a Content-Security-Policy, escapes all text before showing it, opens external links in the system browser, and downloads only over HTTPS. Updating the Capacitor platform (and with it the Android target SDK) is planned for 1.2; see the README changelog.
+The app has no server. It ships a Content-Security-Policy, escapes all text before showing it, opens external links in the system browser, and downloads only over HTTPS. The Linux desktop app runs the page with context isolation and the Chromium sandbox, with no Node.js in the page, and checks every request from the page again in the main process. Updating the Capacitor platform (and with it the Android target SDK) is planned for 1.2; see the README changelog.

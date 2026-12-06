@@ -1,6 +1,6 @@
 # Retro India Maps
 
-An open-source Android app (and web app) that works as a **directory of old maps, places and railway stations of India**. Look up a town or station, see every colonial-era and mid-century survey sheet that covers it, read what Wikipedia says about it, and open the scans in a full-screen zoomable viewer or save them to the phone for offline use. It was built for railway history: finding defunct stations and abandoned branch lines such as the Darjeeling Himalayan Railway's Kishanganj branch and Teesta Valley line.
+An open-source Android and Linux desktop app (and web app) that works as a **directory of old maps, places and railway stations of India**. Look up a town or station, see every colonial-era and mid-century survey sheet that covers it, read what Wikipedia says about it, and open the scans in a full-screen zoomable viewer or save them to your phone or computer for offline use. It was built for railway history: finding defunct stations and abandoned branch lines such as the Darjeeling Himalayan Railway's Kishanganj branch and Teesta Valley line.
 
 | Browse | Place page | Old sheets covering it | Historic DHR site |
 |---|---|---|---|
@@ -19,11 +19,48 @@ SHA-256 of the signing certificate:
 ```
 Check it with `apksigner verify --print-certs RetroIndiaMaps-<version>.apk` (Android SDK build-tools) and compare the file with its `.sha256` from the release. If the certificate differs, don't install the file.
 
+## Linux desktop
+The same app runs on Linux as a desktop program (Electron). Each [release](https://github.com/AeroGChronos/Retro-Maps/releases) has an **AppImage** (runs on most distributions with nothing to install) and a **.deb** (Debian, Ubuntu, Mint, Pop!_OS…), for x64 (`x86_64` / `amd64`) and 64-bit ARM (`arm64`).
+
+| Home | Place page with Wikipedia | Saved sheet in the viewer |
+|---|---|---|
+| ![](docs/screens-linux/01-home.png) | ![](docs/screens-linux/02-place.png) | ![](docs/screens-linux/03-viewer.png) |
+
+**AppImage**
+```bash
+chmod +x RetroIndiaMaps-1.1.2-x86_64.AppImage
+./RetroIndiaMaps-1.1.2-x86_64.AppImage
+```
+* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.1.2-x86_64.AppImage --appimage-extract-and-run`.
+* On Ubuntu 24.04 and later, AppArmor blocks the user namespaces that Chromium's sandbox uses, so an AppImage may exit with a *"SUID sandbox helper"* error. The simplest fix is the .deb, which installs the needed AppArmor profile. Don't run the app with `--no-sandbox`.
+
+**.deb**
+```bash
+sudo apt install ./RetroIndiaMaps-1.1.2-amd64.deb
+```
+It installs to `/opt/Retro India Maps`, adds *Retro India Maps* to the applications menu (Education / Geography) and can be removed with `sudo apt remove retro-india-maps`.
+
+**Check the download.** Compare `sha256sum <file>` with the release's `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`). The Linux packages are not code-signed.
+
+**How the desktop app differs from the Android app**
+* Saved sheets go to `~/.config/Retro India Maps/sheets/` (the AppImage and the .deb share it). Saved places and the Wikipedia cache live in the same folder.
+* Scans are downloaded by the app itself with its own User-Agent, as on Android, so UT Austin and Zenodo sheets both open and save. The app does not try to get past any bot check.
+* **"Near me"** needs a location service, which most Linux desktops don't give to Electron apps. When there's no position, the app says so and puts the cursor in the search box: type a town, station or coordinates (`26.71, 88.43`).
+* Links (Wikipedia, sources, GitHub) open in your normal browser. Only `https://` links to the sites the app uses are allowed, and the app window never navigates away from the app.
+* Zoom the viewer with the mouse wheel or a double-click. The window can be resized, and **Ctrl + / Ctrl −** zoom the whole interface.
+
 ## Copyright and privacy
 * **Maps.** The "CC BY 4.0" label on the Survey of India scans is the scan uploader's. The underlying map may still be under Government of India / Survey of India copyright, especially sheets published **in 1966 or later** (the app flags these on their sheet page). The maps are for personal and research use; reuse is your own responsibility. Details in [`NOTICE.md`](NOTICE.md).
 * **Privacy.** The app collects nothing. See [`PRIVACY.md`](PRIVACY.md) for the outside services it contacts and how location is used. Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## Changelog
+
+### 1.1.2: Linux desktop app
+* **New: Linux desktop build** (Electron 45) as an AppImage and a .deb for x64 and arm64, with an app icon and a menu entry (Education; Geography). It runs the same `www/` app. See [Linux desktop](#linux-desktop).
+* Desktop versions of what the Android plugins do: the main process downloads scans from UT Austin and Zenodo with the app's own User-Agent, saves them to `~/.config/Retro India Maps/sheets/`, and applies the same checks (complete JPEG, at least 100 KB, no partial files). Big scans are reduced for display as on Android. "Near me" falls back to "type a place" when there's no location service, and links open in the system browser through an https-only allowlist.
+* Desktop security: context isolation and the Chromium sandbox on, no Node.js in the page, a small preload API whose every call is checked again in the main process (download hosts, file names, folders, sender), the same Content-Security-Policy (also sent as a header), navigation and new windows blocked, permission requests other than location refused, and Electron fuses that stop the binary being run as Node.js.
+* Android: no functional change. versionCode 5, same signing key.
+* Tests: `test/desktop-policy.test.mjs` (allowlists, path checks, the store.js desktop adapter, Electron settings) and `test/desktop.e2e.mjs` (the real app under Xvfb: launch, browse, search, a place page with Wikipedia, saving a sheet from a fixture server, refusing a bot-check page, offline restart, external-link blocking). CI builds the Linux packages as artifacts.
 
 ### 1.1.1: security and robustness fixes (from a code audit)
 * **Security.** Added a Content-Security-Policy and removed the inline event handler; only `https:` links are rendered; the Wikipedia language is checked against `en`/`bn`/`hi`; Android cloud backup is off, cleartext traffic is explicitly off, and the FileProvider no longer shares all of external storage.
@@ -111,15 +148,16 @@ www/                 the app (plain HTML/CSS/JS, no bundler)
   js/data.js         in-memory directory: sheets, places, browse tree, search
   js/wiki.js         Wikipedia article matching, summaries, languages, cache logic
   js/geo.js          footprints, coordinate parsing, distance
-  js/store.js        downloads (Filesystem on Android, IndexedDB in browsers), saved places, wiki cache
+  js/store.js        downloads (Filesystem on Android, the Electron main process on Linux, IndexedDB in browsers), saved places, wiki cache
   js/image.js        downsampling for huge scans
   data/catalog.json  generated sheet catalogue (bundled)
   data/gazetteer.json generated places/stations with state and district (bundled)
   vendor/            Leaflet + Capacitor core (copied from node_modules by tools/copy_vendor.mjs)
+desktop/             Linux desktop app (Electron): main.cjs, preload.cjs, policy.cjs, icons, electron-builder config
 android/             Capacitor 6 Android project (minSdk 26 = Android 8.0, target/compile 34)
 tools/               catalogue, gazetteer, wiki-link check, icon and APK build scripts; tools/ref = small reference data
 test/                unit, integrity and end-to-end tests; screens.mjs makes the README screenshots
-.github/workflows/   CI: unit tests (offline) and the browser tests
+.github/workflows/   CI: unit tests (offline), the browser tests, and the Linux desktop tests and packages
 PRIVACY.md  SECURITY.md  NOTICE.md  LICENSE
 ```
 
@@ -149,6 +187,15 @@ keyPassword=…
 ```
 You can make a key with `keytool -genkeypair -keystore release.jks -alias retroindiamaps -keyalg RSA -keysize 2048 -validity 10000`.
 
+### Linux desktop (AppImage and .deb)
+Requirements: Node 18+ on Linux x64; `xz-utils` for the .deb.
+```bash
+npm ci
+npm run desktop               # run the app from the checkout (electron .)
+npm run desktop:build         # stage desktop/stage → electron-builder → desktop/dist/*.AppImage, *.deb (x64 + arm64)
+```
+`desktop/stage.mjs` copies `www/` unchanged next to `desktop/main.cjs`, `preload.cjs` and `policy.cjs`, and takes the version from `package.json`, so Android and desktop always carry the same version. Icons are made from `www/img/icon.svg` with `npm run desktop:icons`.
+
 ### Refresh the catalogue and gazetteer
 ```bash
 npm run catalog:fetch     # python3 tools/fetch_zenodo.py: index records + every linked file record → tools/zcache/
@@ -165,8 +212,9 @@ npx playwright install chromium   # or set CHROME=/path/to/chrome
 npm test                          # unit + data + wiki (incl. live Wikipedia calls) + image + version + end-to-end
 NO_LIVE=1 npm run test:unit       # offline: skips the live Wikipedia checks
 node test/screens.mjs docs/screens   # re-take the README screenshots (live Wikipedia and tiles; LOCAL_SCANS=dir to reuse scans)
+xvfb-run -a npm run test:desktop     # Linux desktop: policy unit tests + the Electron app end to end (NO_LIVE=1 skips live Wikipedia)
 ```
-`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock, including the JPEG check), `test/image.test.mjs` (size reading and downscaling, including big-metadata JPEGs), `test/version.test.mjs` (one version everywhere, manifest settings), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part).
+`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock, including the JPEG check), `test/image.test.mjs` (size reading and downscaling, including big-metadata JPEGs), `test/version.test.mjs` (one version everywhere, manifest settings), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part). `npm test` also runs `test/desktop-policy.test.mjs`. `test/desktop.e2e.mjs` drives the real Electron app through Playwright under Xvfb.
 
 ## Known limitations
 * **UT Austin (AMS) and browsers.** maps.lib.utexas.edu shows an Anubis proof-of-work page to anything with a browser User-Agent, including the Android WebView. The APK therefore never loads scans in the WebView. It downloads them natively with an honest app User-Agent (`RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`), which the site serves, then displays the local file. In a plain browser build, AMS sheets can't be opened. The app says so; it does not try to get around the bot check.
@@ -175,6 +223,7 @@ node test/screens.mjs docs/screens   # re-take the README screenshots (live Wiki
 * **Wikipedia matches are best-effort.** A town can get no article, or a neighbouring one; some DHR halts have no article at all.
 * **Offline base map.** OpenStreetMap tiles aren't downloaded in bulk (tile policy), so the locator map is blank offline.
 * **Large scans.** Big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched. On Android a scan whose size can't be read is refused rather than risked.
+* **Location on Linux.** Electron has no location service on most Linux desktops, so "near me" usually asks you to type a place instead.
 * **Gazetteer positions.** Historic-site positions such as Siliguri Road and Kishanganj City are approximate, and marked as such.
 
 ## Credits & licences

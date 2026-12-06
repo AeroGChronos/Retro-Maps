@@ -32,3 +32,13 @@ Summaries, descriptions and thumbnails come live from the Wikipedia REST API (`e
 | Google Play services Location (pulled in by `@capacitor/geolocation` 6) | Google proprietary terms (Android SDK / Play services terms) | Not open source. It makes the app non-free for F-Droid. It is used only for the "near me" button. |
 
 Apache-2.0 licence text: <https://www.apache.org/licenses/LICENSE-2.0>. A full third-party list can be produced with `./gradlew :app:dependencies` and `npm ls --all` from a checkout.
+
+## Software shipped inside the Linux desktop app
+| Component | Licence | Notes |
+|---|---|---|
+| [Electron](https://www.electronjs.org) 45 | MIT | `LICENSE.electron.txt` next to the program (`/opt/Retro India Maps/` for the .deb) |
+| [Chromium](https://www.chromium.org) (inside Electron) and its third-party components (FFmpeg, ICU, libjpeg-turbo, FreeType, SwiftShader and others) | BSD-3-Clause and the licences listed in `LICENSES.chromium.html` | `LICENSES.chromium.html` next to the program |
+| [Node.js](https://nodejs.org) (inside Electron, main process only) | MIT | Included in `LICENSES.chromium.html` |
+| [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE` inside `resources/app.asar` |
+
+The desktop app contains no Google Play services and no Capacitor native code (only the unused Capacitor web core script that `www/index.html` loads). It was packaged with [electron-builder](https://www.electron.build) (MIT), which is not shipped.

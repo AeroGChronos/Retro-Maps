@@ -42,3 +42,7 @@ scans/
 *.pem
 google-services.json
 android/app/google-services.json
+# Linux desktop build output
+desktop/stage/
+desktop/dist/
+test/screens-desktop/

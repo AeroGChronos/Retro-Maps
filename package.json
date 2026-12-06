@@ -1,7 +1,8 @@
 {
   "name": "retro-india-maps",
-  "version": "1.1.1",
-  "description": "Retro India Maps: a directory of old Survey of India and US Army Map Service sheets, places and railway stations of India, with Wikipedia summaries. Android app (Capacitor) + web app.",
+  "version": "1.1.2",
+  "description": "Retro India Maps: a directory of old Survey of India and US Army Map Service sheets, places and railway stations of India, with Wikipedia summaries. Android app (Capacitor), Linux desktop app (Electron) and web app.",
+  "main": "desktop/main.cjs",
   "scripts": {
     "vendor": "node tools/copy_vendor.mjs",
     "catalog:fetch": "python3 tools/fetch_zenodo.py",
@@ -10,12 +11,17 @@
     "gazetteer": "python3 tools/build_gazetteer.py",
     "icons": "node tools/make_icons.mjs",
     "serve": "python3 tools/serve.py",
-    "test": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs && node test/image.test.mjs && node test/version.test.mjs && node test/e2e.mjs test/screens",
+    "test": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs && node test/image.test.mjs && node test/version.test.mjs && node test/e2e.mjs test/screens && node test/desktop-policy.test.mjs",
     "android:sync": "npx cap sync android",
     "apk": "bash tools/build_apk.sh",
-    "test:unit": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs && node test/image.test.mjs && node test/version.test.mjs",
+    "test:unit": "node test/native-fs.test.mjs && node test/data.test.mjs && node test/wiki.test.mjs && node test/image.test.mjs && node test/version.test.mjs && node test/desktop-policy.test.mjs",
     "wiki:verify": "python3 tools/verify_wiki.py",
-    "screens": "node test/screens.mjs docs/screens"
+    "screens": "node test/screens.mjs docs/screens",
+    "desktop": "electron .",
+    "desktop:stage": "node desktop/stage.mjs",
+    "desktop:build": "node desktop/stage.mjs && electron-builder --config desktop/electron-builder.config.cjs --linux --publish never",
+    "desktop:icons": "node tools/make_desktop_icons.mjs",
+    "test:desktop": "node test/desktop-policy.test.mjs && node test/desktop.e2e.mjs test/screens-desktop"
   },
   "keywords": [
     "maps",
@@ -24,7 +30,8 @@
     "historical-maps",
     "railway",
     "leaflet",
-    "capacitor"
+    "capacitor",
+    "electron"
   ],
   "author": "AeroGChronos",
   "license": "MIT",
@@ -39,6 +46,8 @@
   },
   "devDependencies": {
     "@capacitor/cli": "6.2.4",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "playwright": "1.57.0"
   },
   "private": true,

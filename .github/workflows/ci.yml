@@ -34,3 +34,31 @@ jobs:
       - run: node test/e2e.mjs test/screens
         env:
           NO_LIVE: "1"
+  desktop:
+    name: Linux desktop (tests + AppImage/deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js   # the Electron binary (install scripts are skipped above)
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor, which Chromium's sandbox needs.
+      # Allow them on this throwaway runner instead of turning the sandbox off.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node test/desktop-policy.test.mjs
+      - run: xvfb-run -a node test/desktop.e2e.mjs test/screens-desktop
+        env:
+          NO_LIVE: "1"
+      - run: npm run desktop:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro-india-maps-linux
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+          if-no-files-found: error
+          retention-days: 14

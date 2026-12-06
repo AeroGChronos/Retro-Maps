@@ -14,7 +14,8 @@
   const fmtMB = mb => mb == null ? '' : (mb >= 1 ? mb.toFixed(mb < 10 ? 1 : 0) + ' MB' : Math.round(mb * 1024) + ' KB');
   const fmtBytes = b => fmtMB(b / 1048576);
   const n0 = n => Number(n).toLocaleString('en-US');
-  // External links: in the Android WebView a plain href (no target) is handed to the system browser.
+  // External links: in the Android WebView a plain href (no target) is handed to the system browser; on the Linux desktop
+  // the Electron main process blocks the navigation and opens allow-listed https links in the system browser.
   const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
   /* ---------------- tiny view helpers ---------------- */
@@ -67,7 +68,7 @@
       <h2>Also</h2>
       ${row({href: '#/places', title: 'Places by state', sub: n0(D.placesOf(['town']).length) + ' towns and cities', ic: '⌂'})}
       ${row({href: '#/stations', title: 'Railway stations', sub: n0(D.placesOf(['station']).length) + ' stations, plus the historic DHR sites', ic: '⇌'})}
-      <p class="hint">Every sheet opens in a full-screen viewer you can pinch to zoom, and can be saved to the phone for offline use.</p>`);
+      <p class="hint">Every sheet opens in a full-screen viewer you can ${ST.desktop ? 'zoom with the mouse wheel' : 'pinch to zoom'}, and can be saved to the ${ST.desktop ? 'computer' : 'phone'} for offline use.</p>`);
   }
   function vSrc(parts) {
     const g = D.groups.find(x => x.id === parts[1]) || D.groups[0];
@@ -194,7 +195,7 @@
     const img = new Image();
     img.onload = () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
       L.imageOverlay(url, b).addTo(vmap); vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5)); document.body.dataset.viewer = w + 'x' + h;
-      $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · pinch or double-tap to zoom`; };
+      $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
   }
@@ -347,6 +348,10 @@
       go(`#/at/${pos.coords.latitude.toFixed(2)},${pos.coords.longitude.toFixed(2)}`);
     } catch (e) {
       const t = ST.errText(e && e.message ? e : (e && e.code ? {message: 'position unavailable'} : e));
+      if (ST.desktop) {   // most desktop builds have no location service: fall back to typing a place
+        toast((/denied|permission/i.test(t) ? 'Location permission denied.' : 'Your location is not available on this computer.') + ' Type a place, station or coordinates (e.g. 26.71, 88.43) in the search box instead.', 7000);
+        $('#q').focus(); return;
+      }
       toast('GPS: ' + (/denied|permission/i.test(t) ? 'Location permission denied. Enable it in Settings → Apps → Retro India Maps → Permissions.' : t), 6000);
     }
   }
@@ -376,7 +381,7 @@
       <h2>How sheets are found</h2><p>No scan is georeferenced. Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
       <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
       <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
-      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location. Licence details are in NOTICE.md in the repository.</p>`);
+      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://www.electronjs.org', 'Electron')} (MIT) with Chromium (BSD-3 and others)` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
   }
 
   /* ---------------- boot ---------------- */

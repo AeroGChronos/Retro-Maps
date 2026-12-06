@@ -1,13 +1,36 @@
 /* Retro India Maps — storage: saved sheets, saved places, Wikipedia cache, settings (MIT) */
 (function (G) {
   'use strict';
-  const Cap = G.Capacitor, native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  // Linux desktop (Electron): desktop/preload.cjs exposes RIM_DESKTOP; the main process does the downloads and file storage.
+  const DK = G.RIM_DESKTOP && typeof G.RIM_DESKTOP.download === 'function' ? G.RIM_DESKTOP : null;
+  const Cap = G.Capacitor, capNative = !DK && !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform()), native = capNative || !!DK;
+  // Desktop stand-ins for the two Capacitor plugins the app uses, with the same call shapes.
+  const DESKTOP_PLUGINS = DK ? {
+    Filesystem: {
+      mkdir: async () => {},   // the main process creates its folders itself
+      addListener: async (ev, cb) => ({remove: ev === 'progress' ? DK.onProgress(cb) : () => {}}),
+      downloadFile: o => DK.download(o.url, o.directory, o.path),
+      stat: o => DK.stat(o.directory, o.path),
+      deleteFile: o => DK.remove(o.directory, o.path),
+      getUri: async o => ({uri: await DK.fileUrl(o.directory, o.path)}),
+    },
+    // Chromium's network location service is usually unavailable in desktop Electron builds; app.js then suggests typing a place.
+    Geolocation: {
+      getCurrentPosition: opts => new Promise((res, rej) => {
+        if (!G.navigator || !G.navigator.geolocation) return rej(new Error('position unavailable'));
+        G.navigator.geolocation.getCurrentPosition(res, e => rej(new Error(e && e.code === 1 ? 'permission denied' : 'position unavailable')),
+          {enableHighAccuracy: false, timeout: Math.min((opts && opts.timeout) || 10000, 10000), maximumAge: (opts && opts.maximumAge) || 300000});
+      }),
+    },
+  } : null;
   // native plugin proxies (Capacitor core is loaded from vendor/capacitor/capacitor.js)
-  const plugin = name => native ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
+  const plugin = name => DK ? (DESKTOP_PLUGINS[name] || null) : capNative ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
-  const VERSION = '1.1.1';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rim://app/_files/… on desktop)
+  const VERSION = '1.1.2';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
   const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
-  const APP_UA = `RetroIndiaMaps/${VERSION} (Android; open-source historical map viewer; +${REPO_URL})`;
+  const PLATFORM = DK ? 'Linux' : 'Android';
+  const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/policy.cjs builds the same string
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
 
@@ -61,7 +84,7 @@
     let blob;
     try {
       const r = await FS.getUri({path, directory});
-      const resp = await fetch(Cap.convertFileSrc(r.uri));
+      const resp = await fetch(toSrc(r.uri));
       if (!resp.ok) return null;
       blob = await resp.blob();
     } catch (e) { return null; }
@@ -133,7 +156,7 @@
     const q = fn(s); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }));
   const urlCache = {};
   const S = {
-    native,
+    native, desktop: !!DK, platform: PLATFORM,
     VERSION, REPO_URL, fname, parentDir, errText, ensureDir, APP_UA,
     downloads: () => LS.get('rim.downloads', {}),
     isDownloaded: id => !!S.downloads()[id],
@@ -164,7 +187,7 @@
     async localUrl(id) {
       const d = S.downloads()[id]; if (!d) return null;
       if (urlCache[id]) return urlCache[id];
-      if (native) { const r = await FS.getUri({path: 'sheets/' + d.f, directory: 'DATA'}); return urlCache[id] = Cap.convertFileSrc(r.uri); }
+      if (native) { const r = await FS.getUri({path: 'sheets/' + d.f, directory: 'DATA'}); return urlCache[id] = toSrc(r.uri); }
       const blob = await idb('readonly', s => s.get(d.f)); if (!blob) return null;
       return urlCache[id] = URL.createObjectURL(blob);
     },
@@ -186,7 +209,7 @@
       const keep = [path].concat(recent.filter(x => x !== path));
       for (const old of keep.slice(6)) await FS.deleteFile({path: old, directory: 'CACHE'}).catch(() => {});
       LS.set('rim.viewcache', keep.slice(0, 6));
-      const r = await FS.getUri({path, directory: 'CACHE'}); return Cap.convertFileSrc(r.uri);
+      const r = await FS.getUri({path, directory: 'CACHE'}); return toSrc(r.uri);
     },
     // ---- saved places (bookmarks; their Wikipedia summaries are kept for offline use)
     savedPlaces: () => LS.get('rim.places', []),
