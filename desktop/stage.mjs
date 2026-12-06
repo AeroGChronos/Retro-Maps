@@ -1,7 +1,7 @@
-// Stage the Linux desktop app for electron-builder: desktop/stage/ = main + preload + policy + icons + an unchanged copy of www/.
+// Stage the desktop app (Linux and Windows) for electron-builder: desktop/stage/ = main + preload + policy + icons + an unchanged copy of www/.
 // The staged package.json takes its version from the root package.json, so Android and desktop always ship the same version.
-import fs from 'node:fs'; import path from 'node:path';
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stage = path.join(root, 'desktop', 'stage');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 fs.rmSync(stage, { recursive: true, force: true });
