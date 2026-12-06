@@ -13,9 +13,15 @@ const P = require('./policy.cjs');
 const DEV = !app.isPackaged;
 const TEST = DEV && process.env.RIM_TEST === '1';       // test hooks exist only when running unpackaged
 const WWW = fs.existsSync(path.join(__dirname, 'www', 'index.html')) ? path.join(__dirname, 'www') : path.join(__dirname, '..', 'www');
+// Where data lives. Windows portable .exe: electron-builder's launcher sets PORTABLE_EXECUTABLE_DIR to the folder holding
+// the .exe; use <that folder>\RetroIndiaMaps-data when it can be written, else the normal %APPDATA%\Retro India Maps.
+// Must run before anything touches userData (saved sheets, localStorage, caches).
+const PORTABLE_EXE_DIR = process.env.PORTABLE_EXECUTABLE_DIR || (DEV && process.env.RIM_TEST_PORTABLE_DIR) || '';
+const PORTABLE_DATA_DIR = PORTABLE_EXE_DIR ? P.portableDataDir(PORTABLE_EXE_DIR, fs, path) : null;
 if (DEV && process.env.RIM_USER_DATA) app.setPath('userData', process.env.RIM_USER_DATA);
+else if (PORTABLE_DATA_DIR) { app.setPath('userData', PORTABLE_DATA_DIR); app.setPath('sessionData', PORTABLE_DATA_DIR); }
 const VERSION = app.getVersion();
-const UA = P.userAgent(VERSION);
+const UA = P.userAgent(VERSION, process.platform);
 const CSP = (() => {   // the same policy as the <meta> tag in index.html, also sent as a response header
   const m = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(fs.readFileSync(path.join(WWW, 'index.html'), 'utf8'));
   return m ? m[1] : "default-src 'self'";
@@ -172,7 +178,7 @@ function menu(win) {
       {label: 'Saved sheets', accelerator: 'CmdOrCtrl+S', click: () => win.webContents.executeJavaScript("location.hash='#/saved'")}]},
     {label: 'Help', submenu: [{label: 'Source code and issues', click: () => openExternal('https://github.com/AeroGChronos/Retro-Maps')},
       {label: 'About Retro India Maps', click: () => dialog.showMessageBox(win, {type: 'info', title: 'Retro India Maps', message: `Retro India Maps ${VERSION}`,
-        detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}\nMIT licence. Saved sheets: ${dirPath('sheets')}`})}]},
+        detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}\nMIT licence. Saved sheets: ${dirPath('sheets')}${PORTABLE_DATA_DIR ? ' (portable)' : ''}`})}]},
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }

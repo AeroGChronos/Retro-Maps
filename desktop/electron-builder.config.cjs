@@ -1,4 +1,5 @@
-// electron-builder configuration for the Linux desktop build. Run: npm run desktop:build  (stages desktop/stage first)
+// electron-builder configuration for the desktop builds (stages desktop/stage first).
+// Linux AppImage + deb: npm run desktop:build    Windows portable .exe: npm run desktop:build:win (works from Linux too)
 const root = require('../package.json');
 module.exports = {
   appId: 'com.aerogenin.retroindiamaps',
@@ -28,6 +29,18 @@ module.exports = {
     desktop: { entry: { Name: 'Retro India Maps', GenericName: 'Historical map viewer',
       Keywords: 'map;maps;India;Survey of India;railway;history;' } },
     syncDesktopName: true,   // window class = retro-india-maps, matching the .desktop file
+  },
+  win: {
+    // One self-contained .exe: no installer, no admin rights (runs as the current user), unsigned.
+    target: [{ target: 'portable', arch: ['x64', 'arm64'] }],
+    icon: 'desktop/icons/256x256.png',
+    legalTrademarks: 'Retro India Maps',
+    signAndEditExecutable: true,   // sets the icon and version resources (no certificate is configured, so nothing is signed)
+  },
+  portable: {
+    artifactName: 'RetroIndiaMaps-${version}-portable-${arch}.exe',
+    requestExecutionLevel: 'user',
+    buildUniversalInstaller: false,   // one .exe per architecture, not a 200 MB combined one
   },
   deb: { priority: 'optional', packageCategory: 'education',
     fpm: ['desktop/deb/copyright=/usr/share/doc/retro-india-maps/copyright'] },

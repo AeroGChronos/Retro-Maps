@@ -1,6 +1,6 @@
 // Linux desktop build: validation rules (desktop/policy.cjs), the store.js desktop adapter and the Electron security settings.
 // No Electron needed. Run: node test/desktop-policy.test.mjs
-import fs from 'node:fs'; import vm from 'node:vm'; import { createRequire } from 'node:module';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm'; import { createRequire } from 'node:module';
 import { ok, done } from './_t.mjs';
 const require = createRequire(import.meta.url);
 const P = require('../desktop/policy.cjs');
@@ -32,6 +32,24 @@ ok('static paths: no traversal or dot files', P.staticPath('/') === 'index.html'
   [ '/../main.cjs', '/js/../../x', '/%2e%2e/x', '/.git/config', '/js/.hidden', '/a\\b', '/%00', '/%E0%A4%A'].every(p => P.staticPath(p) === null));
 ok('JPEG checks: start and end markers', P.isJpegHead(Buffer.from([0xFF, 0xD8, 0xFF])) && !P.isJpegHead(Buffer.from('<ht')) && P.hasJpegEnd(Buffer.from([1, 0xFF, 0xD9, 0])) && !P.hasJpegEnd(Buffer.from([1, 2, 3])));
 ok('desktop User-Agent matches the store.js format', P.userAgent(pkg.version) === `RetroIndiaMaps/${pkg.version} (Linux; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`);
+ok('Windows User-Agent says Windows', P.userAgent(pkg.version, 'win32') === `RetroIndiaMaps/${pkg.version} (Windows; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)` && P.platformLabel('freebsd') === 'Linux');
+
+/* ---------- Windows portable data folder ---------- */
+{ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rim-portable-'));
+  const got = P.portableDataDir(tmp, fs, path);
+  ok('portable: a writable folder next to the .exe gets RetroIndiaMaps-data', got === path.join(tmp, 'RetroIndiaMaps-data') && fs.statSync(got).isDirectory() && !fs.existsSync(path.join(got, '.write-test')));
+  fs.writeFileSync(path.join(got, 'keep.txt'), 'x');
+  ok('portable: an existing data folder is reused as is', P.portableDataDir(tmp, fs, path) === got && fs.existsSync(path.join(got, 'keep.txt')));
+  const ro = path.join(tmp, 'readonly'); fs.mkdirSync(ro); fs.chmodSync(ro, 0o555);
+  const canWrite = (() => { try { fs.writeFileSync(path.join(ro, 'x'), ''); fs.unlinkSync(path.join(ro, 'x')); return true; } catch (e) { return false; } })();
+  if (!canWrite) ok('portable: a read-only folder falls back to the normal data folder (null)', P.portableDataDir(ro, fs, path) === null);
+  else console.log('SKIP read-only folder check (this account can write anywhere)');
+  const fakeFs = { mkdirSync() {}, writeFileSync() { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); }, unlinkSync() {} };
+  ok('portable: a folder that refuses writes (e.g. ACLs on Windows) falls back (null)', P.portableDataDir('C:\\Apps', fakeFs, path.win32) === null);
+  ok('portable: no PORTABLE_EXECUTABLE_DIR means no portable folder', P.portableDataDir('', fs, path) === null && P.portableDataDir(undefined, fs, path) === null);
+  fs.chmodSync(ro, 0o755); fs.rmSync(tmp, { recursive: true, force: true }); }
+ok('main.cjs uses the portable folder only from PORTABLE_EXECUTABLE_DIR (or a dev-only test variable), before anything else',
+  (() => { const m = fs.readFileSync('desktop/main.cjs', 'utf8'); const i = m.indexOf("app.setPath('userData', PORTABLE_DATA_DIR)"), j = m.indexOf('app.whenReady'); return i > 0 && i < j && /process\.env\.PORTABLE_EXECUTABLE_DIR \|\| \(DEV && process\.env\.RIM_TEST_PORTABLE_DIR\)/.test(m); })());
 
 /* ---------- store.js with the desktop bridge (what desktop/preload.cjs exposes) ---------- */
 function loadStore(bridge) {
@@ -67,6 +85,8 @@ const sheet = {id: 'ams:nc-43-03', u: 'https://maps.lib.utexas.edu/maps/ams/indi
   let geo = ''; try { await S.plugin('Geolocation').getCurrentPosition({timeout: 20000}); } catch (e) { geo = e.message; }
   ok('desktop: geolocation failure is reported as unavailable (app.js then suggests typing a place)', geo === 'position unavailable');
   ok('desktop: no Capacitor-only plugins', S.plugin('App') === null && S.plugin('CapacitorHttp') === null); }
+{ const b = bridge(); b.platform = 'win32'; const S = loadStore(b);
+  ok('desktop on Windows: store reports Windows in the User-Agent', S.platform === 'Windows' && S.APP_UA.includes('(Windows;')); }
 { const b = bridge('html'), S = loadStore(b); let err = '';
   try { await S.download(sheet); } catch (e) { err = e.message; }
   ok('desktop: a bot-check page saved as .jpg is rejected and deleted', /not a JPEG/.test(err) && !b.files.size && !S.isDownloaded(sheet.id), err); }
@@ -88,6 +108,7 @@ ok('same CSP as index.html', /http-equiv="Content-Security-Policy"/.test(main) &
 const ebc = require('../desktop/electron-builder.config.cjs');
 ok('package: productName, AppImage + deb, Education;Geography', ebc.productName === 'Retro India Maps' && JSON.stringify(ebc.linux.target).includes('AppImage') && JSON.stringify(ebc.linux.target).includes('deb') && ebc.linux.category === 'Education;Geography');
 ok('package: Electron fuses lock down run-as-node, NODE_OPTIONS, inspect flags and file://', ebc.electronFuses && ebc.electronFuses.runAsNode === false && ebc.electronFuses.enableNodeOptionsEnvironmentVariable === false && ebc.electronFuses.enableNodeCliInspectArguments === false && ebc.electronFuses.onlyLoadAppFromAsar === true && ebc.electronFuses.grantFileProtocolExtraPrivileges === false);
+ok('package: Windows portable .exe (one file, no admin), icon and file name', JSON.stringify(ebc.win.target) === JSON.stringify([{ target: 'portable', arch: ['x64', 'arm64'] }]) && ebc.portable.requestExecutionLevel === 'user' && /portable-\$\{arch\}\.exe$/.test(ebc.portable.artifactName) && fs.existsSync(ebc.win.icon));
 ok('package: Electron pinned to the installed version', ebc.electronVersion === pkg.devDependencies.electron && /^\d+\.\d+\.\d+$/.test(ebc.electronVersion));
 ok('desktop version comes from package.json (stage.mjs)', /version: pkg\.version/.test(fs.readFileSync('desktop/stage.mjs', 'utf8')) && pkg.main === 'desktop/main.cjs');
 done();

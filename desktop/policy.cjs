@@ -53,7 +53,27 @@ function staticPath(pathname) {
 }
 function isJpegHead(b) { return b && b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF; }
 function hasJpegEnd(b) { for (let i = b.length - 2; i >= 0; i--) if (b[i] === 0xFF && b[i + 1] === 0xD9) return true; return false; }
-function userAgent(version) { return `RetroIndiaMaps/${version} (Linux; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`; }
+const PLATFORM_LABEL = {linux: 'Linux', win32: 'Windows', darwin: 'macOS'};
+function platformLabel(p) { return PLATFORM_LABEL[p] || 'Linux'; }
+function userAgent(version, platform = 'linux') { return `RetroIndiaMaps/${version} (${platformLabel(platform)}; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`; }
+
+// Windows portable build: keep everything in a 'RetroIndiaMaps-data' folder next to the .exe when that folder
+// exists or can be created there, and can actually be written (checked with a probe file, because Windows access
+// checks don't reflect folder ACLs). Returns the folder, or null to keep the default (%APPDATA%\Retro India Maps).
+const PORTABLE_DATA = 'RetroIndiaMaps-data';
+function portableDataDir(exeDir, fs, path) {
+  if (!exeDir || typeof exeDir !== 'string') return null;
+  const dir = path.join(exeDir, PORTABLE_DATA), probe = path.join(dir, '.write-test');
+  try {
+    fs.mkdirSync(dir, {recursive: true});
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+    return dir;
+  } catch (e) {
+    return null;
+  }
+}
 
 module.exports = {SCHEME, HOST, ORIGIN, DOWNLOAD_HOSTS, EXTERNAL_HOSTS, DIRS, NAME_RE, MAX_BYTES,
-  isDownloadUrl, isExternalUrl, isAppUrl, checkTarget, fileUrl, fileFromUrlPath, staticPath, isJpegHead, hasJpegEnd, userAgent};
+  isDownloadUrl, isExternalUrl, isAppUrl, checkTarget, fileUrl, fileFromUrlPath, staticPath, isJpegHead, hasJpegEnd, userAgent, platformLabel,
+  PORTABLE_DATA, portableDataDir};

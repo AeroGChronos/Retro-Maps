@@ -1,6 +1,6 @@
 # Retro India Maps
 
-An open-source Android and Linux desktop app (and web app) that works as a **directory of old maps, places and railway stations of India**. Look up a town or station, see every colonial-era and mid-century survey sheet that covers it, read what Wikipedia says about it, and open the scans in a full-screen zoomable viewer or save them to your phone or computer for offline use. It was built for railway history: finding defunct stations and abandoned branch lines such as the Darjeeling Himalayan Railway's Kishanganj branch and Teesta Valley line.
+An open-source Android, Linux and Windows app (and web app) that works as a **directory of old maps, places and railway stations of India**. Look up a town or station, see every colonial-era and mid-century survey sheet that covers it, read what Wikipedia says about it, and open the scans in a full-screen zoomable viewer or save them to your phone or computer for offline use. It was built for railway history: finding defunct stations and abandoned branch lines such as the Darjeeling Himalayan Railway's Kishanganj branch and Teesta Valley line.
 
 | Browse | Place page | Old sheets covering it | Historic DHR site |
 |---|---|---|---|
@@ -28,15 +28,15 @@ The same app runs on Linux as a desktop program (Electron). Each [release](https
 
 **AppImage**
 ```bash
-chmod +x RetroIndiaMaps-1.1.2-x86_64.AppImage
-./RetroIndiaMaps-1.1.2-x86_64.AppImage
+chmod +x RetroIndiaMaps-1.1.3-x86_64.AppImage
+./RetroIndiaMaps-1.1.3-x86_64.AppImage
 ```
-* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.1.2-x86_64.AppImage --appimage-extract-and-run`.
+* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.1.3-x86_64.AppImage --appimage-extract-and-run`.
 * On Ubuntu 24.04 and later, AppArmor blocks the user namespaces that Chromium's sandbox uses, so an AppImage may exit with a *"SUID sandbox helper"* error. The simplest fix is the .deb, which installs the needed AppArmor profile. Don't run the app with `--no-sandbox`.
 
 **.deb**
 ```bash
-sudo apt install ./RetroIndiaMaps-1.1.2-amd64.deb
+sudo apt install ./RetroIndiaMaps-1.1.3-amd64.deb
 ```
 It installs to `/opt/Retro India Maps`, adds *Retro India Maps* to the applications menu (Education / Geography) and can be removed with `sudo apt remove retro-india-maps`.
 
@@ -49,11 +49,28 @@ It installs to `/opt/Retro India Maps`, adds *Retro India Maps* to the applicati
 * Links (Wikipedia, sources, GitHub) open in your normal browser. Only `https://` links to the sites the app uses are allowed, and the app window never navigates away from the app.
 * Zoom the viewer with the mouse wheel or a double-click. The window can be resized, and **Ctrl + / Ctrl −** zoom the whole interface.
 
+## Windows (portable .exe)
+One self-contained file: `RetroIndiaMaps-1.1.3-portable-x64.exe` from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page (`…-portable-arm64.exe` for Windows on ARM). There's no installer and you don't need admin rights. Double-click it, or keep it on a USB stick. Windows 10 and 11 are supported.
+
+* **SmartScreen warning.** The .exe isn't code-signed (no certificate is used), so Windows shows *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. Check the file first with `certutil -hashfile RetroIndiaMaps-1.1.3-portable-x64.exe SHA256` (or PowerShell `Get-FileHash`) against the release's `SHA256SUMS`.
+* **Where your data goes (portable mode).** If the folder holding the .exe can be written, the app keeps everything in a **`RetroIndiaMaps-data`** folder next to the .exe: saved sheets (`RetroIndiaMaps-data\sheets\`), saved places, the Wikipedia cache and settings. It creates the folder on first start. Copy the .exe together with that folder and your saved maps go with it, for example on a USB stick.
+* If that folder can't be written (for example the .exe sits in `C:\Program Files` or on a read-only stick), the app falls back to `%APPDATA%\Retro India Maps\` instead. To force portable mode, make a `RetroIndiaMaps-data` folder next to the .exe in a place you can write to.
+* **First start is slower.** A portable .exe unpacks itself to your temp folder before it starts (a few seconds). Later starts of the same version reuse that copy.
+* To remove it, delete the .exe and its `RetroIndiaMaps-data` folder (and `%APPDATA%\Retro India Maps` if it was used).
+* Otherwise it behaves like the [Linux desktop app](#linux-desktop): same sandboxing and Content-Security-Policy, links open in your browser, scans download with the app's own User-Agent. "Near me" may use Windows location if it's switched on (*Settings → Privacy & security → Location*). This hasn't been tested on a real PC; if there's no position, the app asks you to type a place.
+
 ## Copyright and privacy
 * **Maps.** The "CC BY 4.0" label on the Survey of India scans is the scan uploader's. The underlying map may still be under Government of India / Survey of India copyright, especially sheets published **in 1966 or later** (the app flags these on their sheet page). The maps are for personal and research use; reuse is your own responsibility. Details in [`NOTICE.md`](NOTICE.md).
 * **Privacy.** The app collects nothing. See [`PRIVACY.md`](PRIVACY.md) for the outside services it contacts and how location is used. Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## Changelog
+
+### 1.1.3: Windows portable app
+* **New: Windows portable build.** One self-contained `.exe` for x64 (and arm64), no installer and no admin rights, built with electron-builder's `portable` target. It has the same code, icon, version information, security settings, Electron fuses and https allowlists as the Linux app. See [Windows](#windows-portable-exe).
+* **Portable data:** saved sheets and settings go to `RetroIndiaMaps-data` next to the .exe when that folder can be written, so the app works from a USB stick; otherwise to `%APPDATA%\Retro India Maps`.
+* The desktop User-Agent now names the platform (`Windows` or `Linux`).
+* CI has a `windows-latest` job: unit tests, the Electron end-to-end test, the portable build, and a smoke test of the packaged .exe (browse, live Wikipedia, save a real scan into the portable folder, viewer).
+* Android: no functional change (versionCode 6, same signing key). Linux: no functional change.
 
 ### 1.1.2: Linux desktop app
 * **New: Linux desktop build** (Electron 45) as an AppImage and a .deb for x64 and arm64, with an app icon and a menu entry (Education; Geography). It runs the same `www/` app. See [Linux desktop](#linux-desktop).
@@ -153,11 +170,11 @@ www/                 the app (plain HTML/CSS/JS, no bundler)
   data/catalog.json  generated sheet catalogue (bundled)
   data/gazetteer.json generated places/stations with state and district (bundled)
   vendor/            Leaflet + Capacitor core (copied from node_modules by tools/copy_vendor.mjs)
-desktop/             Linux desktop app (Electron): main.cjs, preload.cjs, policy.cjs, icons, electron-builder config
+desktop/             desktop app for Linux and Windows (Electron): main.cjs, preload.cjs, policy.cjs, icons, electron-builder config
 android/             Capacitor 6 Android project (minSdk 26 = Android 8.0, target/compile 34)
 tools/               catalogue, gazetteer, wiki-link check, icon and APK build scripts; tools/ref = small reference data
 test/                unit, integrity and end-to-end tests; screens.mjs makes the README screenshots
-.github/workflows/   CI: unit tests (offline), the browser tests, and the Linux desktop tests and packages
+.github/workflows/   CI: unit tests (offline), the browser tests, Linux desktop tests + packages, Windows tests + portable .exe
 PRIVACY.md  SECURITY.md  NOTICE.md  LICENSE
 ```
 
@@ -187,13 +204,15 @@ keyPassword=…
 ```
 You can make a key with `keytool -genkeypair -keystore release.jks -alias retroindiamaps -keyalg RSA -keysize 2048 -validity 10000`.
 
-### Linux desktop (AppImage and .deb)
+### Desktop: Linux (AppImage, .deb) and Windows (portable .exe)
 Requirements: Node 18+ on Linux x64; `xz-utils` for the .deb.
 ```bash
 npm ci
 npm run desktop               # run the app from the checkout (electron .)
 npm run desktop:build         # stage desktop/stage → electron-builder → desktop/dist/*.AppImage, *.deb (x64 + arm64)
+npm run desktop:build:win     # Windows portable .exe (x64 + arm64); also works on Linux, no Wine needed
 ```
+To smoke-test a packaged build (launch, browse, live Wikipedia, save a real scan, viewer, screenshots): `xvfb-run -a node tools/packaged_smoke.mjs desktop/dist/<file>.AppImage out-dir`, or on Windows `node tools\packaged_smoke.mjs desktop\dist\<file>-portable-x64.exe out-dir`.
 `desktop/stage.mjs` copies `www/` unchanged next to `desktop/main.cjs`, `preload.cjs` and `policy.cjs`, and takes the version from `package.json`, so Android and desktop always carry the same version. Icons are made from `www/img/icon.svg` with `npm run desktop:icons`.
 
 ### Refresh the catalogue and gazetteer

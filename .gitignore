@@ -46,3 +46,5 @@ android/app/google-services.json
 desktop/stage/
 desktop/dist/
 test/screens-desktop/
+screens-windows/
+screens-packaged/

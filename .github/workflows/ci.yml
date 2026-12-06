@@ -62,3 +62,44 @@ jobs:
             desktop/dist/*.deb
           if-no-files-found: error
           retention-days: 14
+  windows:
+    name: Windows portable (tests + .exe + packaged smoke test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: npm run test:unit
+        env:
+          NO_LIVE: "1"
+      - run: node test/desktop.e2e.mjs test/screens-desktop
+        env:
+          NO_LIVE: "1"
+      - run: npm run desktop:build:win
+      # Launch the packaged portable .exe itself (not the dev build): browse, live Wikipedia, save one real scan into
+      # RetroIndiaMaps-data next to the .exe, open it, take screenshots. Needs the network, so it is advisory.
+      - name: Packaged smoke test (x64 portable .exe)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem desktop/dist/*-portable-x64.exe | Select-Object -First 1).FullName
+          node tools/packaged_smoke.mjs $exe screens-windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro-india-maps-windows
+          path: |
+            desktop/dist/*-portable-x64.exe
+            desktop/dist/*-portable-arm64.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screens
+          path: screens-windows/
+          if-no-files-found: ignore
+          retention-days: 14

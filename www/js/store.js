@@ -1,7 +1,7 @@
 /* Retro India Maps — storage: saved sheets, saved places, Wikipedia cache, settings (MIT) */
 (function (G) {
   'use strict';
-  // Linux desktop (Electron): desktop/preload.cjs exposes RIM_DESKTOP; the main process does the downloads and file storage.
+  // Desktop (Electron, Linux and Windows): desktop/preload.cjs exposes RIM_DESKTOP; the main process does the downloads and file storage.
   const DK = G.RIM_DESKTOP && typeof G.RIM_DESKTOP.download === 'function' ? G.RIM_DESKTOP : null;
   const Cap = G.Capacitor, capNative = !DK && !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform()), native = capNative || !!DK;
   // Desktop stand-ins for the two Capacitor plugins the app uses, with the same call shapes.
@@ -27,9 +27,9 @@
   const plugin = name => DK ? (DESKTOP_PLUGINS[name] || null) : capNative ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
   const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rim://app/_files/… on desktop)
-  const VERSION = '1.1.2';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const VERSION = '1.1.3';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
   const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
-  const PLATFORM = DK ? 'Linux' : 'Android';
+  const PLATFORM = DK ? ({win32: 'Windows', darwin: 'macOS'}[DK.platform] || 'Linux') : 'Android';
   const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/policy.cjs builds the same string
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};

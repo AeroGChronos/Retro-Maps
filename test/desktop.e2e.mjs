@@ -6,7 +6,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { ok, done } from './_t.mjs';
 const OUT = process.argv[2] || 'test/screens-desktop'; fs.mkdirSync(OUT, { recursive: true });
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-const UA = `RetroIndiaMaps/${pkg.version} (Linux; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`;
+const UA = `RetroIndiaMaps/${pkg.version} (${process.platform === 'win32' ? 'Windows' : 'Linux'}; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`;
 const BIG = fs.readFileSync('test/fixtures/bigsheet.jpg');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const CORS = { 'access-control-allow-origin': '*' };
@@ -21,10 +21,12 @@ const srv = http.createServer((req, res) => {
 });
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 const FIX = `http://127.0.0.1:${srv.address().port}`;
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'rim-desktop-'));
+// Runs as the Windows portable build does: RIM_TEST_PORTABLE_DIR stands in for PORTABLE_EXECUTABLE_DIR (the .exe's folder).
+const exeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rim-desktop-'));
+const userData = path.join(exeDir, 'RetroIndiaMaps-data');
 
 async function launch() {
-  const app = await electron.launch({ args: ['.'], env: { ...process.env, RIM_TEST: '1', RIM_USER_DATA: userData,
+  const app = await electron.launch({ args: ['.'], env: { ...process.env, RIM_TEST: '1', RIM_TEST_PORTABLE_DIR: exeDir,
     RIM_TEST_REMAP: JSON.stringify({ 'https://maps.lib.utexas.edu': FIX, 'https://zenodo.org': FIX }) } });
   const win = await app.firstWindow(); const errs = [];
   win.on('pageerror', e => errs.push(e.message));
@@ -62,6 +64,7 @@ const ctx = await mockNet(app);
 ok('launch: window shows the app from rim://app/', /^rim:\/\/app\/index\.html/.test(win.url()) && (await win.title()) === 'Retro India Maps');
 ok('launch: home lists the collections', /Survey of India/.test(await text(win)) && /Army Map Service/.test(await text(win)));
 ok('renderer has no Node: no require, process or module', await win.evaluate(() => typeof require === 'undefined' && typeof process === 'undefined' && typeof module === 'undefined'));
+ok('portable data folder: userData is RetroIndiaMaps-data next to the "exe"', path.resolve(await app.evaluate(({ app: a }) => a.getPath('userData'))) === path.resolve(userData) && fs.existsSync(userData));
 ok('desktop bridge is the small frozen API', await win.evaluate(() => Object.isFrozen(window.RIM_DESKTOP) && Object.keys(window.RIM_DESKTOP).sort().join() === 'download,fileUrl,onProgress,platform,remove,stat' && RIM.ST.desktop && RIM.ST.native));
 const prefs = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; const p = w.webContents.getLastWebPreferences(); return { ci: p.contextIsolation, ni: p.nodeIntegration, sb: p.sandbox, wv: p.webviewTag, ws: p.webSecurity }; });
 ok('webPreferences: contextIsolation, sandbox, webSecurity on; nodeIntegration, webview off', prefs.ci === true && prefs.sb === true && prefs.ws !== false && !prefs.ni && !prefs.wv, JSON.stringify(prefs));
@@ -164,5 +167,5 @@ if (!process.env.NO_LIVE) {
   ok('live Wikipedia: real Siliguri summary loads in the desktop app', /Siliguri/.test(t) && /West Bengal|Darjeeling|city/i.test(t), t.slice(0, 80));
 } else console.log('SKIP live Wikipedia (NO_LIVE=1)');
 await app.close();
-fs.rmSync(userData, { recursive: true, force: true });
+fs.rmSync(exeDir, { recursive: true, force: true });
 done();

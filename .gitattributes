@@ -1,0 +1,13 @@
+# Keep LF line endings on every platform (tests read source files; Windows CI checks out with autocrlf)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.jks binary
+*.apk binary
+*.jar binary
+*.bat text eol=crlf
+*.cmd text eol=crlf
+www/vendor/** -text
+android/gradlew.bat -text

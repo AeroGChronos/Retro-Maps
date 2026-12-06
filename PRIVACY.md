@@ -8,6 +8,8 @@
 
 * **Linux desktop app:** saved sheets, saved places and cached text are kept under `~/.config/Retro India Maps/` on your computer. Deleting that folder removes them. The desktop app grants only the location permission, and only to its own page. Most Linux desktops give Electron apps no location service, so "near me" then simply asks you to type a place, and nothing is sent anywhere.
 
+* **Windows portable app:** the same data is kept in the `RetroIndiaMaps-data` folder next to the .exe (or `%APPDATA%\Retro India Maps\` if that folder can't be written). Deleting it removes everything. "Near me" can only use Windows location if you have switched location on for apps.
+
 ## Outside services the app contacts
 The app only contacts these when the matching feature is used. Each of them sees your IP address and the request itself, and (for requests made by the Android WebView or the desktop app's Chromium) the standard browser User-Agent, which includes your Android version and device model, or the Linux and Electron versions.
 
