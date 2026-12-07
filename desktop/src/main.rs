@@ -428,6 +428,8 @@ fn main() {
                 .build()?;
             #[cfg(target_os = "linux")]
             linux_webview_memory(&main_window);
+            #[cfg(not(target_os = "linux"))]
+            drop(main_window);
             Ok(())
         })
         .run(tauri::generate_context!())

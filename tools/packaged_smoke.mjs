@@ -62,6 +62,9 @@ try {
     await d.eval(() => { document.querySelector('#toast').classList.add('hidden'); return true; }); await sleep(800);
     await d.shot(path.join(out, '03-viewer.png'));
     ok('saved scan opens in the viewer', true, await d.text('#vMsg'));
+    await d.waitFor(() => [...document.querySelectorAll('#vMap img')].some(i => i.complete && i.naturalWidth === 256), null, 30000).catch(() => {});
+    ok('viewer shows the scan as 256 px tiles (the page never loads the whole scan)', await d.eval(() => { const im = [...document.querySelectorAll('#vMap img')];
+      return im.length > 0 && im.every(i => /\/tiles\/sheets\/s_[0-9a-z_]+\/\d+\/\d+_\d+\.jpg$/.test(i.src)) && im.some(i => i.naturalWidth === 256); }));
   }
   const popup = await d.eval(() => { const w = window.open('https://evil.example/'); return w === null || w === undefined; });
   ok('window.open is refused', popup && (await d.windows()) === 1);
