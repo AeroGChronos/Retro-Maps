@@ -90,40 +90,69 @@ pub async fn run(
         return Err("file too large".into());
     }
     let dir = root.join(t.dir.folder());
-    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("could not create the folder: {e}"))?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("could not create the folder: {e}"))?;
     let final_path = t.file(root);
     let tmp: PathBuf = dir.join(format!("{}.part", t.name));
     let r = async {
-        let mut out = tokio::fs::File::create(&tmp).await.map_err(|e| format!("could not write the file: {e}"))?;
+        let mut out = tokio::fs::File::create(&tmp)
+            .await
+            .map_err(|e| format!("could not write the file: {e}"))?;
         let mut stream = res.bytes_stream();
         let (mut bytes, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| if e.is_timeout() { "download stalled".to_string() } else { describe(&e) })?;
+            let chunk = chunk.map_err(|e| {
+                if e.is_timeout() {
+                    "download stalled".to_string()
+                } else {
+                    describe(&e)
+                }
+            })?;
             bytes += chunk.len() as u64;
             if bytes > policy::MAX_BYTES {
                 return Err("file too large".to_string());
             }
-            out.write_all(&chunk).await.map_err(|e| format!("could not write the file: {e}"))?;
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| format!("could not write the file: {e}"))?;
             if last.elapsed() > Duration::from_millis(150) {
                 last = Instant::now();
-                progress(Progress { url: shown_url.into(), bytes, content_length: total });
+                progress(Progress {
+                    url: shown_url.into(),
+                    bytes,
+                    content_length: total,
+                });
             }
         }
-        out.flush().await.map_err(|e| format!("could not write the file: {e}"))?;
+        out.flush()
+            .await
+            .map_err(|e| format!("could not write the file: {e}"))?;
         out.sync_all().await.ok();
         drop(out);
-        progress(Progress { url: shown_url.into(), bytes, content_length: if total > 0 { total } else { bytes } });
+        progress(Progress {
+            url: shown_url.into(),
+            bytes,
+            content_length: if total > 0 { total } else { bytes },
+        });
         if bytes >= 3 {
             // reject block pages and truncated files here too; store.js repeats the check through rimfile:
-            let (head, tail) = read_ends(&tmp, bytes).await.map_err(|e| format!("could not read the file: {e}"))?;
+            let (head, tail) = read_ends(&tmp, bytes)
+                .await
+                .map_err(|e| format!("could not read the file: {e}"))?;
             if !policy::is_jpeg_head(&head) {
-                return Err("it is not a JPEG image (the server may have sent an error or bot-check page)".into());
+                return Err(
+                    "it is not a JPEG image (the server may have sent an error or bot-check page)"
+                        .into(),
+                );
             }
             if !policy::has_jpeg_end(&tail) {
                 return Err("the JPEG is incomplete (download cut short)".into());
             }
         }
-        tokio::fs::rename(&tmp, &final_path).await.map_err(|e| format!("could not save the file: {e}"))?;
+        tokio::fs::rename(&tmp, &final_path)
+            .await
+            .map_err(|e| format!("could not save the file: {e}"))?;
         Ok(bytes)
     }
     .await;

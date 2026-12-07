@@ -7,8 +7,17 @@ use url::Url;
 pub const DOWNLOAD_HOSTS: [&str; 2] = ["zenodo.org", "maps.lib.utexas.edu"];
 /// Links that may be handed to the system browser. https only; anything else is dropped.
 pub const EXTERNAL_HOSTS: [&str; 11] = [
-    "wikipedia.org", "wikimedia.org", "github.com", "zenodo.org", "maps.lib.utexas.edu", "openstreetmap.org",
-    "geonames.org", "leafletjs.com", "capacitorjs.com", "tauri.app", "webkitgtk.org",
+    "wikipedia.org",
+    "wikimedia.org",
+    "github.com",
+    "zenodo.org",
+    "maps.lib.utexas.edu",
+    "openstreetmap.org",
+    "geonames.org",
+    "leafletjs.com",
+    "capacitorjs.com",
+    "tauri.app",
+    "webkitgtk.org",
 ];
 /// The largest catalogued scan is well under 100 MB.
 pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
@@ -79,7 +88,11 @@ pub fn is_download_url(u: &str) -> bool {
 }
 
 pub fn is_external_url(u: &str) -> bool {
-    https_host(u).is_some_and(|h| EXTERNAL_HOSTS.iter().any(|e| h == *e || h.ends_with(&format!(".{e}"))))
+    https_host(u).is_some_and(|h| {
+        EXTERNAL_HOSTS
+            .iter()
+            .any(|e| h == *e || h.ends_with(&format!(".{e}")))
+    })
 }
 
 /// The app's own pages: tauri://localhost (Linux, macOS) and http(s)://tauri.localhost (Windows).
@@ -103,8 +116,11 @@ pub fn is_valid_name(name: &str) -> bool {
         Some(i) => (&stem[..i], Some(&stem[i + 1..])),
         None => (stem, None),
     };
-    let hash_ok = (1..=8).contains(&hash.len()) && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let rest_ok = rest.is_none_or(|r| (1..=48).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    let hash_ok = (1..=8).contains(&hash.len())
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let rest_ok = rest.is_none_or(|r| {
+        (1..=48).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    });
     hash_ok && rest_ok
 }
 
@@ -112,13 +128,20 @@ pub fn is_valid_name(name: &str) -> bool {
 pub fn check_target(directory: &str, path: &str) -> Option<Target> {
     let dir = Dir::parse(directory)?;
     let name = path.strip_prefix(dir.prefix())?.strip_prefix('/')?;
-    is_valid_name(name).then(|| Target { dir, name: name.to_string() })
+    is_valid_name(name).then(|| Target {
+        dir,
+        name: name.to_string(),
+    })
 }
 
 /// The URL the page loads a saved file from.
 pub fn file_url(t: &Target, windows: bool) -> String {
     if windows {
-        format!("http://{FILE_SCHEME}.localhost/{}/{}", t.dir.prefix(), t.name)
+        format!(
+            "http://{FILE_SCHEME}.localhost/{}/{}",
+            t.dir.prefix(),
+            t.name
+        )
     } else {
         format!("{FILE_SCHEME}://localhost/{}/{}", t.dir.prefix(), t.name)
     }
@@ -175,7 +198,9 @@ pub fn portable_data_dir(exe_dir: &Path) -> Option<PathBuf> {
 
 /// Test builds only: map https://<scan host> to a local fixture server, from RIM_TEST_REMAP JSON.
 pub fn remap(url: &str, map: &[(String, String)]) -> String {
-    let Ok(u) = Url::parse(url) else { return url.to_string() };
+    let Ok(u) = Url::parse(url) else {
+        return url.to_string();
+    };
     let origin = u.origin().ascii_serialization();
     match map.iter().find(|(from, _)| *from == origin) {
         Some((_, to)) => {
@@ -189,6 +214,16 @@ pub fn remap(url: &str, map: &[(String, String)]) -> String {
         }
         None => url.to_string(),
     }
+}
+
+/// The DevTools port from a WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS value: exactly `--remote-debugging-port=N`
+/// (N 1024..=65535) among space-separated arguments, else None.
+pub fn devtools_port(args: &str) -> Option<u16> {
+    args.split_whitespace()
+        .find_map(|a| a.strip_prefix("--remote-debugging-port="))
+        .filter(|n| !n.is_empty() && n.len() <= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.parse::<u16>().ok())
+        .filter(|&p| p >= 1024)
 }
 
 #[cfg(test)]
@@ -208,7 +243,9 @@ mod tests {
     #[test]
     fn download_hosts_https_only() {
         assert!(is_download_url("https://zenodo.org/records/1/files/x.jpg"));
-        assert!(is_download_url("https://maps.lib.utexas.edu/maps/ams/india/nc-43-03.jpg"));
+        assert!(is_download_url(
+            "https://maps.lib.utexas.edu/maps/ams/india/nc-43-03.jpg"
+        ));
         assert!(is_download_url("https://ZENODO.org:443/x.jpg"));
         assert!(!is_download_url("http://zenodo.org/x.jpg"));
         assert!(!is_download_url("https://zenodo.org:8443/x.jpg"));
@@ -226,7 +263,9 @@ mod tests {
         assert!(is_external_url("https://en.wikipedia.org/wiki/Siliguri"));
         assert!(is_external_url("https://bn.wikipedia.org/wiki/x"));
         assert!(is_external_url("https://upload.wikimedia.org/x.png"));
-        assert!(is_external_url("https://github.com/AeroGChronos/Retro-Maps"));
+        assert!(is_external_url(
+            "https://github.com/AeroGChronos/Retro-Maps"
+        ));
         assert!(is_external_url("https://www.openstreetmap.org/copyright"));
         assert!(!is_external_url("http://en.wikipedia.org/wiki/x"));
         assert!(!is_external_url("https://evil.example/"));
@@ -252,12 +291,28 @@ mod tests {
 
     #[test]
     fn names() {
-        for n in ["s_1.jpg", "s_deadbeef.jpg", "s_0a1b_NC_43_3.jpg", &format!("s_1_{}.jpg", "a".repeat(48))] {
+        for n in [
+            "s_1.jpg",
+            "s_deadbeef.jpg",
+            "s_0a1b_NC_43_3.jpg",
+            &format!("s_1_{}.jpg", "a".repeat(48)),
+        ] {
             assert!(is_valid_name(n), "{n}");
         }
         for n in [
-            "s_.jpg", "s_123456789.jpg", "s_XYZ.jpg", "s_1_.jpg", "s_1.png", "x_1.jpg", "s_1_a-b.jpg", "s_1_a/b.jpg",
-            "s_1/../x.jpg", "", "s_1.jpg.part", &format!("s_1_{}.jpg", "a".repeat(49)), "s_1_ä.jpg",
+            "s_.jpg",
+            "s_123456789.jpg",
+            "s_XYZ.jpg",
+            "s_1_.jpg",
+            "s_1.png",
+            "x_1.jpg",
+            "s_1_a-b.jpg",
+            "s_1_a/b.jpg",
+            "s_1/../x.jpg",
+            "",
+            "s_1.jpg.part",
+            &format!("s_1_{}.jpg", "a".repeat(49)),
+            "s_1_ä.jpg",
         ] {
             assert!(!is_valid_name(n), "{n}");
         }
@@ -265,8 +320,17 @@ mod tests {
 
     #[test]
     fn targets() {
-        assert_eq!(check_target("DATA", "sheets/s_1.jpg"), Some(Target { dir: Dir::Data, name: "s_1.jpg".into() }));
-        assert_eq!(check_target("CACHE", "view/s_ab_x.jpg").map(|t| t.dir.folder()), Some("viewcache"));
+        assert_eq!(
+            check_target("DATA", "sheets/s_1.jpg"),
+            Some(Target {
+                dir: Dir::Data,
+                name: "s_1.jpg".into()
+            })
+        );
+        assert_eq!(
+            check_target("CACHE", "view/s_ab_x.jpg").map(|t| t.dir.folder()),
+            Some("viewcache")
+        );
         assert!(check_target("DATA", "view/s_1.jpg").is_none());
         assert!(check_target("DATA", "sheets/../../../.bashrc").is_none());
         assert!(check_target("DATA", "../Preferences").is_none());
@@ -279,10 +343,19 @@ mod tests {
     #[test]
     fn file_urls_round_trip() {
         let t = check_target("DATA", "sheets/s_1f_NC_43_3.jpg").unwrap();
-        assert_eq!(file_url(&t, false), "rimfile://localhost/sheets/s_1f_NC_43_3.jpg");
-        assert_eq!(file_url(&t, true), "http://rimfile.localhost/sheets/s_1f_NC_43_3.jpg");
+        assert_eq!(
+            file_url(&t, false),
+            "rimfile://localhost/sheets/s_1f_NC_43_3.jpg"
+        );
+        assert_eq!(
+            file_url(&t, true),
+            "http://rimfile.localhost/sheets/s_1f_NC_43_3.jpg"
+        );
         assert_eq!(file_from_uri_path("/sheets/s_1f_NC_43_3.jpg"), Some(t));
-        assert_eq!(file_from_uri_path("/view/s_2.jpg").map(|t| t.dir), Some(Dir::Cache));
+        assert_eq!(
+            file_from_uri_path("/view/s_2.jpg").map(|t| t.dir),
+            Some(Dir::Cache)
+        );
         assert!(file_from_uri_path("/sheets/../s_1.jpg").is_none());
         assert!(file_from_uri_path("/sheets/%2e%2e/s_1.jpg").is_none());
         assert!(file_from_uri_path("/etc/passwd").is_none());
@@ -326,14 +399,24 @@ mod tests {
 
     #[test]
     fn remapping() {
-        let m = vec![("https://zenodo.org".to_string(), "http://127.0.0.1:9/".to_string())];
-        assert_eq!(remap("https://zenodo.org/a/b.jpg?download=1", &m), "http://127.0.0.1:9/a/b.jpg?download=1");
-        assert_eq!(remap("https://maps.lib.utexas.edu/x.jpg", &m), "https://maps.lib.utexas.edu/x.jpg");
+        let m = vec![(
+            "https://zenodo.org".to_string(),
+            "http://127.0.0.1:9/".to_string(),
+        )];
+        assert_eq!(
+            remap("https://zenodo.org/a/b.jpg?download=1", &m),
+            "http://127.0.0.1:9/a/b.jpg?download=1"
+        );
+        assert_eq!(
+            remap("https://maps.lib.utexas.edu/x.jpg", &m),
+            "https://maps.lib.utexas.edu/x.jpg"
+        );
     }
 
     #[test]
     fn every_catalogue_scan_is_downloadable() {
-        let cat: serde_json::Value = serde_json::from_str(include_str!("../../www/data/catalog.json")).unwrap();
+        let cat: serde_json::Value =
+            serde_json::from_str(include_str!("../../www/data/catalog.json")).unwrap();
         let sheets = cat["sheets"].as_array().unwrap();
         assert!(sheets.len() > 1000);
         for s in sheets {
@@ -346,8 +429,33 @@ mod tests {
     fn csp_matches_config() {
         let html = include_str!("../../www/index.html");
         let meta = csp_from_html(html).expect("CSP meta tag");
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(meta));
-        assert!(meta.contains("script-src 'self'") && !meta.contains("unsafe-eval") && meta.contains("object-src 'none'"));
+        assert!(
+            meta.contains("script-src 'self'")
+                && !meta.contains("unsafe-eval")
+                && meta.contains("object-src 'none'")
+        );
+    }
+
+    #[test]
+    fn devtools_port_only_from_the_exact_flag() {
+        assert_eq!(devtools_port("--remote-debugging-port=9333"), Some(9333));
+        assert_eq!(
+            devtools_port("--foo --remote-debugging-port=50000 --bar"),
+            Some(50000)
+        );
+        for bad in [
+            "",
+            "--remote-debugging-port=",
+            "--remote-debugging-port=80",
+            "--remote-debugging-port=70000",
+            "--remote-debugging-port=9333x",
+            "--remote-debugging-port=+9333",
+            "--remote-debugging-address=1",
+        ] {
+            assert_eq!(devtools_port(bad), None, "{bad}");
+        }
     }
 }

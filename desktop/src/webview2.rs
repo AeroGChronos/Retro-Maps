@@ -20,7 +20,14 @@ pub fn available() -> bool {
     ));
     let title = wide("Retro India Maps");
     // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the call; no owner window.
-    let r = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONERROR) };
+    let r = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONERROR,
+        )
+    };
     if r == IDYES {
         let _ = open::that_detached(DOWNLOAD);
     }

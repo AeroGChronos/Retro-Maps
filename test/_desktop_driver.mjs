@@ -49,8 +49,7 @@ async function webdriver(bin, env, args) {
 async function cdp(bin, env, args) {
   const { chromium } = await import('playwright');
   const port = await freePort();
-  // release builds: WebView2's own environment variable; debug test builds also take RIM_TEST_CDP_PORT
-  env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, RIM_TEST_CDP_PORT: String(port) };
+  env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
   const proc = spawn(bin, args || [], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: !WIN });
   let log = ''; proc.stderr.on('data', d => { log += d; });
   let browser = null, page = null;

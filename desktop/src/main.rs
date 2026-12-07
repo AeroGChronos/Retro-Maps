@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::ipc::Channel;
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{Manager, State, Url, WebviewUrl, WebviewWindowBuilder, Webview};
+use tauri::{Manager, State, Url, Webview, WebviewUrl, WebviewWindowBuilder};
 
 const WINDOWS: bool = cfg!(windows);
 
@@ -37,7 +37,11 @@ impl Rim {
     /// Test builds record what would have gone to the system browser instead of opening it.
     fn record(&self, file: &str, url: &str) {
         if self.test {
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.root.join(file)) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.root.join(file))
+            {
                 let _ = writeln!(f, "{url}");
             }
         }
@@ -65,7 +69,11 @@ struct Stat {
 
 /// Every command first checks that the call comes from the app's own page in the main window.
 fn guard(webview: &Webview, directory: &str, path: &str) -> Result<policy::Target, String> {
-    let from_app = webview.label() == "main" && webview.url().map(|u| policy::is_app_url(&u)).unwrap_or(false);
+    let from_app = webview.label() == "main"
+        && webview
+            .url()
+            .map(|u| policy::is_app_url(&u))
+            .unwrap_or(false);
     if !from_app {
         return Err("refused".into());
     }
@@ -83,17 +91,29 @@ async fn download(
 ) -> Result<Size, String> {
     let t = guard(&webview, &directory, &path)?;
     if !policy::is_download_url(&url) {
-        return Err("downloads are only allowed from zenodo.org and maps.lib.utexas.edu over https".into());
+        return Err(
+            "downloads are only allowed from zenodo.org and maps.lib.utexas.edu over https".into(),
+        );
     }
     // One download per file at a time; a second request for the same file waits and then finds it saved.
     let key = format!("{}/{}", t.dir.folder(), t.name);
-    let lock = rim.running.lock().map_err(|_| "busy")?.entry(key.clone()).or_default().clone();
+    let lock = rim
+        .running
+        .lock()
+        .map_err(|_| "busy")?
+        .entry(key.clone())
+        .or_default()
+        .clone();
     let _held = lock.lock().await;
     let file = t.file(&rim.root);
     let r = match tokio::fs::metadata(&file).await {
         Ok(m) if m.is_file() => Ok(m.len()),
         _ => {
-            let wire = if rim.test { policy::remap(&url, &rim.remap) } else { url.clone() };
+            let wire = if rim.test {
+                policy::remap(&url, &rim.remap)
+            } else {
+                url.clone()
+            };
             download::run(&rim.client, &wire, &url, &rim.root, &t, |p| {
                 let _ = on_progress.send(p);
             })
@@ -110,9 +130,16 @@ async fn download(
 }
 
 #[tauri::command]
-async fn stat(webview: Webview, rim: State<'_, Rim>, directory: String, path: String) -> Result<Stat, String> {
+async fn stat(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    directory: String,
+    path: String,
+) -> Result<Stat, String> {
     let t = guard(&webview, &directory, &path)?;
-    let m = tokio::fs::metadata(t.file(&rim.root)).await.map_err(|_| "File does not exist")?;
+    let m = tokio::fs::metadata(t.file(&rim.root))
+        .await
+        .map_err(|_| "File does not exist")?;
     if !m.is_file() {
         return Err("File does not exist".into());
     }
@@ -122,11 +149,19 @@ async fn stat(webview: Webview, rim: State<'_, Rim>, directory: String, path: St
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    Ok(Stat { size: m.len(), mtime })
+    Ok(Stat {
+        size: m.len(),
+        mtime,
+    })
 }
 
 #[tauri::command]
-async fn remove(webview: Webview, rim: State<'_, Rim>, directory: String, path: String) -> Result<bool, String> {
+async fn remove(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    directory: String,
+    path: String,
+) -> Result<bool, String> {
     let t = guard(&webview, &directory, &path)?;
     match tokio::fs::remove_file(t.file(&rim.root)).await {
         Ok(()) => Ok(true),
@@ -167,12 +202,25 @@ async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Re
         .header("X-Content-Type-Options", "nosniff")
         .header(header::CACHE_CONTROL, "no-cache");
     // store.js reads the file back with fetch() to check it, so the app's own origin (and only it) may read it.
-    if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
-        if Url::parse(origin).map(|u| policy::is_app_url(&u)).unwrap_or(false) {
-            b = b.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin).header(header::VARY, "Origin");
+    if let Some(origin) = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|o| o.to_str().ok())
+    {
+        if Url::parse(origin)
+            .map(|u| policy::is_app_url(&u))
+            .unwrap_or(false)
+        {
+            b = b
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                .header(header::VARY, "Origin");
         }
     }
-    let body = if req.method() == tauri::http::Method::HEAD { Vec::new() } else { body };
+    let body = if req.method() == tauri::http::Method::HEAD {
+        Vec::new()
+    } else {
+        body
+    };
     b.body(body).unwrap_or_default()
 }
 
@@ -186,7 +234,9 @@ fn data_root(app: &tauri::App) -> Result<(PathBuf, bool), Box<dyn std::error::Er
     }
     .or_else(|| {
         if WINDOWS {
-            std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from))
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(PathBuf::from))
         } else {
             None
         }
@@ -246,13 +296,15 @@ fn main() {
                 if let Ok(js) = std::env::var("RIM_TEST_INIT") {
                     win = win.initialization_script(js);
                 }
-                // Windows tests drive WebView2 over its DevTools port (wry's default arguments kept).
-                if let Ok(port) = std::env::var("RIM_TEST_CDP_PORT") {
-                    if let Ok(port) = port.parse::<u16>() {
-                        win = win.additional_browser_args(&format!(
-                            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
-                        ));
-                    }
+            }
+            // Windows: wry always passes its own browser arguments, which hides WebView2's standard
+            // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable. Keep honouring just its DevTools port (used by the
+            // test drivers, as with any WebView2 app); every other argument in it is ignored.
+            if cfg!(windows) {
+                if let Some(port) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok().and_then(|a| policy::devtools_port(&a)) {
+                    win = win.additional_browser_args(&format!(
+                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                    ));
                 }
             }
             win
