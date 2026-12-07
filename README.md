@@ -20,50 +20,64 @@ SHA-256 of the signing certificate:
 Check it with `apksigner verify --print-certs RetroIndiaMaps-<version>.apk` (Android SDK build-tools) and compare the file with its `.sha256` from the release. If the certificate differs, don't install the file.
 
 ## Linux desktop
-The same app runs on Linux as a desktop program (Electron). Each [release](https://github.com/AeroGChronos/Retro-Maps/releases) has an **AppImage** (runs on most distributions with nothing to install) and a **.deb** (Debian, Ubuntu, Mint, Pop!_OS…), for x64 (`x86_64` / `amd64`) and 64-bit ARM (`arm64`).
+The same app runs on Linux as a desktop program. Since 1.2.0 it is a small Rust program ([Tauri 2](https://tauri.app)) that shows the app in the system web view (WebKitGTK) instead of shipping its own copy of Chromium. Each [release](https://github.com/AeroGChronos/Retro-Maps/releases) has an **AppImage** (runs on most distributions with nothing to install) and a **.deb** (Debian, Ubuntu, Mint, Pop!_OS…), for x64 (`x86_64` / `amd64`) and 64-bit ARM (`arm64`).
 
 | Home | Place page with Wikipedia | Saved sheet in the viewer |
 |---|---|---|
 | ![](docs/screens-linux/01-home.png) | ![](docs/screens-linux/02-place.png) | ![](docs/screens-linux/03-viewer.png) |
 
-**AppImage**
+**.deb** (about 3 MB; uses the system's WebKitGTK)
 ```bash
-chmod +x RetroIndiaMaps-1.1.3-x86_64.AppImage
-./RetroIndiaMaps-1.1.3-x86_64.AppImage
+sudo apt install ./RetroIndiaMaps-1.2.0-amd64.deb
 ```
-* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.1.3-x86_64.AppImage --appimage-extract-and-run`.
-* On Ubuntu 24.04 and later, AppArmor blocks the user namespaces that Chromium's sandbox uses, so an AppImage may exit with a *"SUID sandbox helper"* error. The simplest fix is the .deb, which installs the needed AppArmor profile. Don't run the app with `--no-sandbox`.
+It needs `libwebkit2gtk-4.1-0` (Ubuntu 22.04+, Debian 12+; apt installs it), puts the program in `/usr/bin/retro-india-maps`, adds *Retro India Maps* to the applications menu (Education) and can be removed with `sudo apt remove retro-india-maps`.
 
-**.deb**
+**AppImage** (about 90 MB, because it carries its own WebKitGTK)
 ```bash
-sudo apt install ./RetroIndiaMaps-1.1.3-amd64.deb
+chmod +x RetroIndiaMaps-1.2.0-x86_64.AppImage
+./RetroIndiaMaps-1.2.0-x86_64.AppImage
 ```
-It installs to `/opt/Retro India Maps`, adds *Retro India Maps* to the applications menu (Education / Geography) and can be removed with `sudo apt remove retro-india-maps`.
+* It is built on Ubuntu 24.04, so it needs a system at least that new (glibc 2.39: Ubuntu 24.04+, Debian 13+, Fedora 40+). On older systems use the .deb.
+* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.2.0-x86_64.AppImage --appimage-extract-and-run`.
 
 **Check the download.** Compare `sha256sum <file>` with the release's `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`). The Linux packages are not code-signed.
 
 **How the desktop app differs from the Android app**
-* Saved sheets go to `~/.config/Retro India Maps/sheets/` (the AppImage and the .deb share it). Saved places and the Wikipedia cache live in the same folder.
+* Saved sheets go to `~/.local/share/com.aerogenin.retroindiamaps/sheets/` (the AppImage and the .deb share it). Saved places, the Wikipedia cache and settings are in `…/webview/` in the same folder.
+* **Upgrading from 1.1.x (Electron):** the old data in `~/.config/Retro India Maps/` is not moved over. Save your sheets again (or copy the `.jpg` files from the old `sheets/` folder into the new one first; saving a sheet whose file is already there takes no download).
 * Scans are downloaded by the app itself with its own User-Agent, as on Android, so UT Austin and Zenodo sheets both open and save. The app does not try to get past any bot check.
-* **"Near me"** needs a location service, which most Linux desktops don't give to Electron apps. When there's no position, the app says so and puts the cursor in the search box: type a town, station or coordinates (`26.71, 88.43`).
+* **"Near me"** needs a location service, which most Linux desktops don't offer. When there's no position, the app says so and puts the cursor in the search box: type a town, station or coordinates (`26.71, 88.43`).
 * Links (Wikipedia, sources, GitHub) open in your normal browser. Only `https://` links to the sites the app uses are allowed, and the app window never navigates away from the app.
 * Zoom the viewer with the mouse wheel or a double-click. The window can be resized, and **Ctrl + / Ctrl −** zoom the whole interface.
 
 ## Windows (portable .exe)
-One self-contained file: `RetroIndiaMaps-1.1.3-portable-x64.exe` from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page (`…-portable-arm64.exe` for Windows on ARM). There's no installer and you don't need admin rights. Double-click it, or keep it on a USB stick. Windows 10 and 11 are supported.
+One self-contained file: `RetroIndiaMaps-1.2.0-portable-x64.exe` from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page (`…-portable-arm64.exe` for Windows on ARM). There's no installer and you don't need admin rights. Double-click it, or keep it on a USB stick. Windows 10 and 11 are supported.
 
-* **SmartScreen warning.** The .exe isn't code-signed (no certificate is used), so Windows shows *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. Check the file first with `certutil -hashfile RetroIndiaMaps-1.1.3-portable-x64.exe SHA256` (or PowerShell `Get-FileHash`) against the release's `SHA256SUMS`.
-* **Where your data goes (portable mode).** If the folder holding the .exe can be written, the app keeps everything in a **`RetroIndiaMaps-data`** folder next to the .exe: saved sheets (`RetroIndiaMaps-data\sheets\`), saved places, the Wikipedia cache and settings. It creates the folder on first start. Copy the .exe together with that folder and your saved maps go with it, for example on a USB stick.
-* If that folder can't be written (for example the .exe sits in `C:\Program Files` or on a read-only stick), the app falls back to `%APPDATA%\Retro India Maps\` instead. To force portable mode, make a `RetroIndiaMaps-data` folder next to the .exe in a place you can write to.
-* **First start is slower.** A portable .exe unpacks itself to your temp folder before it starts (a few seconds). Later starts of the same version reuse that copy.
-* To remove it, delete the .exe and its `RetroIndiaMaps-data` folder (and `%APPDATA%\Retro India Maps` if it was used).
-* Otherwise it behaves like the [Linux desktop app](#linux-desktop): same sandboxing and Content-Security-Policy, links open in your browser, scans download with the app's own User-Agent. "Near me" may use Windows location if it's switched on (*Settings → Privacy & security → Location*). This hasn't been tested on a real PC; if there's no position, the app asks you to type a place.
+* **It uses Microsoft Edge WebView2**, which is part of Windows 10 (current updates) and Windows 11. If it is missing or turned off, the app says so and offers to open Microsoft's [WebView2 download page](https://developer.microsoft.com/microsoft-edge/webview2/) instead of failing silently.
+* **SmartScreen warning.** The .exe isn't code-signed (no certificate is used), so Windows shows *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. Check the file first with `certutil -hashfile RetroIndiaMaps-1.2.0-portable-x64.exe SHA256` (or PowerShell `Get-FileHash`) against the release's `SHA256SUMS`.
+* **Where your data goes (portable mode).** If the folder holding the .exe can be written, the app keeps everything in a **`RetroIndiaMaps-data`** folder next to the .exe: saved sheets (`RetroIndiaMaps-data\sheets\`), and saved places, the Wikipedia cache and settings (`RetroIndiaMaps-data\webview\`). It creates the folder on first start. Copy the .exe together with that folder and your saved maps go with it, for example on a USB stick.
+* If that folder can't be written (for example the .exe sits in `C:\Program Files` or on a read-only stick), the app falls back to `%APPDATA%\com.aerogenin.retroindiamaps\` instead. To force portable mode, make a `RetroIndiaMaps-data` folder next to the .exe in a place you can write to.
+* **Upgrading from 1.1.x:** the scan files in `RetroIndiaMaps-data\sheets\` stay where they are, but the list of saved sheets and places was kept by the old Electron app. Save the sheets again; files that are already there are reused without downloading them again.
+* It starts straight away (the 1.1.x portable .exe first unpacked itself to the temp folder).
+* To remove it, delete the .exe and its `RetroIndiaMaps-data` folder (and `%APPDATA%\com.aerogenin.retroindiamaps` if it was used).
+* Otherwise it behaves like the [Linux desktop app](#linux-desktop): same Content-Security-Policy and allowlists, links open in your browser, scans download with the app's own User-Agent. "Near me" may use Windows location if it's switched on (*Settings → Privacy & security → Location*). If there's no position, the app asks you to type a place.
 
 ## Copyright and privacy
 * **Maps.** The "CC BY 4.0" label on the Survey of India scans is the scan uploader's. The underlying map may still be under Government of India / Survey of India copyright, especially sheets published **in 1966 or later** (the app flags these on their sheet page). The maps are for personal and research use; reuse is your own responsibility. Details in [`NOTICE.md`](NOTICE.md).
 * **Privacy.** The app collects nothing. See [`PRIVACY.md`](PRIVACY.md) for the outside services it contacts and how location is used. Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## Changelog
+
+### 1.2.0: desktop app rewritten in Rust (Tauri 2), audits in CI
+* **The Linux and Windows apps are now Tauri 2 programs** (a ~6 MB Rust binary plus the system web view: WebKitGTK on Linux, Edge WebView2 on Windows) instead of Electron. The .deb drops from 101 MB to about 3 MB and the Windows .exe from 104 MB to a few MB; the AppImage still carries WebKitGTK, so it only drops from 125 MB to about 90 MB. Sizes and memory measurements are in the release notes.
+* Same features as 1.1.3: the map and wiki directory, English/Bengali/Hindi Wikipedia, sheet downloads by the app itself with its own User-Agent (no bot-check bypassing), the offline view cache and saved sheets, and the Windows portable `RetroIndiaMaps-data` folder.
+* Security: the page can call exactly four Rust commands (download, stat, remove, file_url), granted only to the main window through a Tauri capability; every call checks the caller and its arguments again (https download hosts, file names, folders). No shell, file-system or HTTP plugins, no eval (the same strict CSP is set in `tauri.conf.json` and the page), frozen JavaScript prototypes, navigation and new windows blocked, the webview's own downloads refused, and permission requests other than location denied. Redirects are followed only to the two scan hosts. TLS is rustls on Linux and the Windows system TLS (Schannel) on Windows; no OpenSSL.
+* Windows: a missing WebView2 runtime gets a clear message and a link to Microsoft's download page.
+* Data folders changed (see [Linux](#linux-desktop) and [Windows](#windows-portable-exe)); 1.1.x saved-sheet lists are not migrated.
+* **Audits** (all free tools, all in CI): `cargo clippy -D warnings`, `cargo audit` (RustSec), `cargo deny` (advisories, licences, bans, sources), `npm audit`, OSV-Scanner, Semgrep OSS and GitHub CodeQL (JavaScript, Rust, GitHub Actions). GitHub Actions are pinned to commit SHAs. Accepted findings are listed with reasons in [`SECURITY.md`](SECURITY.md) and `osv-scanner.toml`.
+* Tests: Rust unit tests for the validation rules (`cargo test`), `test/desktop-policy.test.mjs` (the JS bridge, the store adapter, the Tauri configuration and capabilities), and `test/desktop.e2e.mjs`, which drives the real app (tauri-driver + WebKitWebDriver on Linux, WebView2 over CDP on Windows). CI builds and tests Linux x64 and arm64 natively and Windows x64, cross-builds Windows arm64, and smoke-tests the packaged AppImage and .exe.
+* Electron and electron-builder are gone from the project.
+* Android: no functional change (versionCode 7, same signing key).
 
 ### 1.1.3: Windows portable app
 * **New: Windows portable build.** One self-contained `.exe` for x64 (and arm64), no installer and no admin rights, built with electron-builder's `portable` target. It has the same code, icon, version information, security settings, Electron fuses and https allowlists as the Linux app. See [Windows](#windows-portable-exe).
@@ -165,17 +179,19 @@ www/                 the app (plain HTML/CSS/JS, no bundler)
   js/data.js         in-memory directory: sheets, places, browse tree, search
   js/wiki.js         Wikipedia article matching, summaries, languages, cache logic
   js/geo.js          footprints, coordinate parsing, distance
-  js/store.js        downloads (Filesystem on Android, the Electron main process on Linux, IndexedDB in browsers), saved places, wiki cache
+  js/store.js        downloads (Filesystem on Android, the Rust side on the desktop, IndexedDB in browsers), saved places, wiki cache
+  js/desktop.js      the desktop bridge (RIM_DESKTOP) over Tauri's invoke; does nothing on Android and the web
   js/image.js        downsampling for huge scans
   data/catalog.json  generated sheet catalogue (bundled)
   data/gazetteer.json generated places/stations with state and district (bundled)
   vendor/            Leaflet + Capacitor core (copied from node_modules by tools/copy_vendor.mjs)
-desktop/             desktop app for Linux and Windows (Electron): main.cjs, preload.cjs, policy.cjs, icons, electron-builder config
+desktop/             desktop app for Linux and Windows (Tauri 2, Rust): src/main.rs (window, commands, rimfile: protocol),
+                     src/policy.rs (allowlists and checks, unit-tested), src/download.rs, capabilities/, tauri.conf.json, deny.toml, icons
 android/             Capacitor 6 Android project (minSdk 26 = Android 8.0, target/compile 34)
 tools/               catalogue, gazetteer, wiki-link check, icon and APK build scripts; tools/ref = small reference data
 test/                unit, integrity and end-to-end tests; screens.mjs makes the README screenshots
-.github/workflows/   CI: unit tests (offline), the browser tests, Linux desktop tests + packages, Windows tests + portable .exe
-PRIVACY.md  SECURITY.md  NOTICE.md  LICENSE
+.github/workflows/   CI: unit tests, browser tests, audits, Linux x64/arm64 and Windows x64/arm64 desktop builds and tests; CodeQL
+PRIVACY.md  SECURITY.md  NOTICE.md  LICENSE  osv-scanner.toml
 ```
 
 ## Build
@@ -205,15 +221,17 @@ keyPassword=…
 You can make a key with `keytool -genkeypair -keystore release.jks -alias retroindiamaps -keyalg RSA -keysize 2048 -validity 10000`.
 
 ### Desktop: Linux (AppImage, .deb) and Windows (portable .exe)
-Requirements: Node 18+ on Linux x64; `xz-utils` for the .deb.
+Requirements: Node 18+, a current stable Rust (`rustup`), and on Linux the WebKitGTK development packages:
+`sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf file` (plus `webkit2gtk-driver xvfb` and `cargo install tauri-driver` for the desktop tests). Windows needs the MSVC build tools; WebView2 is already there.
 ```bash
 npm ci
-npm run desktop               # run the app from the checkout (electron .)
-npm run desktop:build         # stage desktop/stage → electron-builder → desktop/dist/*.AppImage, *.deb (x64 + arm64)
-npm run desktop:build:win     # Windows portable .exe (x64 + arm64); also works on Linux, no Wine needed
+npm run desktop               # run the app from the checkout (tauri dev)
+npm run desktop:build         # Linux: desktop/target/release/bundle/{appimage,deb}/
+npm run desktop:build:win     # Windows: desktop/target/release/retro-india-maps.exe (the portable .exe)
+npx tauri build --no-bundle --target aarch64-pc-windows-msvc   # Windows on ARM (after rustup target add aarch64-pc-windows-msvc)
+npm run test:rust             # Rust unit tests
 ```
-To smoke-test a packaged build (launch, browse, live Wikipedia, save a real scan, viewer, screenshots): `xvfb-run -a node tools/packaged_smoke.mjs desktop/dist/<file>.AppImage out-dir`, or on Windows `node tools\packaged_smoke.mjs desktop\dist\<file>-portable-x64.exe out-dir`.
-`desktop/stage.mjs` copies `www/` unchanged next to `desktop/main.cjs`, `preload.cjs` and `policy.cjs`, and takes the version from `package.json`, so Android and desktop always carry the same version. Icons are made from `www/img/icon.svg` with `npm run desktop:icons`.
+The app is built from `www/` unchanged and takes its version from `package.json`, so Android and desktop always carry the same version. To smoke-test a packaged build (launch, browse, live Wikipedia, save a real scan, viewer, screenshots): `xvfb-run -a node tools/packaged_smoke.mjs <file>.AppImage out-dir`, or on Windows `node tools\packaged_smoke.mjs <file>-portable-x64.exe out-dir`. `tools/measure_ram.mjs` measures memory use on Linux. Icons are made from `www/img/icon.svg` with `npm run desktop:icons`.
 
 ### Refresh the catalogue and gazetteer
 ```bash
@@ -231,9 +249,9 @@ npx playwright install chromium   # or set CHROME=/path/to/chrome
 npm test                          # unit + data + wiki (incl. live Wikipedia calls) + image + version + end-to-end
 NO_LIVE=1 npm run test:unit       # offline: skips the live Wikipedia checks
 node test/screens.mjs docs/screens   # re-take the README screenshots (live Wikipedia and tiles; LOCAL_SCANS=dir to reuse scans)
-xvfb-run -a npm run test:desktop     # Linux desktop: policy unit tests + the Electron app end to end (NO_LIVE=1 skips live Wikipedia)
+cargo build --manifest-path desktop/Cargo.toml && xvfb-run -a npm run test:desktop   # desktop: bridge/config checks + the real app end to end (NO_LIVE=1 skips live Wikipedia)
 ```
-`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock, including the JPEG check), `test/image.test.mjs` (size reading and downscaling, including big-metadata JPEGs), `test/version.test.mjs` (one version everywhere, manifest settings), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part). `npm test` also runs `test/desktop-policy.test.mjs`. `test/desktop.e2e.mjs` drives the real Electron app through Playwright under Xvfb.
+`npm test` runs `test/native-fs.test.mjs` (Android download paths against a 6.0.x-behaviour mock, including the JPEG check), `test/image.test.mjs` (size reading and downscaling, including big-metadata JPEGs), `test/version.test.mjs` (one version everywhere, manifest settings), `test/data.test.mjs` (catalogue and gazetteer integrity, footprints, search), `test/wiki.test.mjs` (article matching with a mocked network, plus the real REST API) and `test/e2e.mjs` (headless Chromium at a phone viewport: browsing, places by state/district, stations, search, place and sheet pages, the viewer, saving, offline reload, language toggle, GPS, and one live Wikipedia check; `NO_LIVE=1` skips the live part). `npm test` also runs `test/desktop-policy.test.mjs`. `test/desktop.e2e.mjs` drives a debug build of the real desktop app (tauri-driver and WebKitWebDriver under Xvfb on Linux, WebView2's DevTools port on Windows), and `cargo test` runs the Rust unit tests.
 
 ## Known limitations
 * **UT Austin (AMS) and browsers.** maps.lib.utexas.edu shows an Anubis proof-of-work page to anything with a browser User-Agent, including the Android WebView. The APK therefore never loads scans in the WebView. It downloads them natively with an honest app User-Agent (`RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`), which the site serves, then displays the local file. In a plain browser build, AMS sheets can't be opened. The app says so; it does not try to get around the bot check.
@@ -242,7 +260,8 @@ xvfb-run -a npm run test:desktop     # Linux desktop: policy unit tests + the El
 * **Wikipedia matches are best-effort.** A town can get no article, or a neighbouring one; some DHR halts have no article at all.
 * **Offline base map.** OpenStreetMap tiles aren't downloaded in bulk (tile policy), so the locator map is blank offline.
 * **Large scans.** Big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched. On Android a scan whose size can't be read is refused rather than risked.
-* **Location on Linux.** Electron has no location service on most Linux desktops, so "near me" usually asks you to type a place instead.
+* **Location on Linux.** Most Linux desktops have no location service for the web view, so "near me" usually asks you to type a place instead.
+* **Linux web view sandbox.** WebKitGTK's own process sandbox (bubblewrap) is not switched on by Tauri, so on Linux the web content process is not OS-sandboxed the way Chromium's renderer was in 1.1.x. The page only ever loads the app's own bundled files under a strict CSP and can call only the four checked commands. WebView2 on Windows keeps Chromium's sandbox.
 * **Gazetteer positions.** Historic-site positions such as Siliguri Road and Kishanganj City are approximate, and marked as such.
 
 ## Credits & licences

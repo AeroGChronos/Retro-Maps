@@ -36,9 +36,10 @@ Apache-2.0 licence text: <https://www.apache.org/licenses/LICENSE-2.0>. A full t
 ## Software shipped inside the desktop apps (Linux and Windows)
 | Component | Licence | Notes |
 |---|---|---|
-| [Electron](https://www.electronjs.org) 45 | MIT | `LICENSE.electron.txt` next to the program (`/opt/Retro India Maps/` for the .deb; inside the unpacked folder for the Windows .exe) |
-| [Chromium](https://www.chromium.org) (inside Electron) and its third-party components (FFmpeg, ICU, libjpeg-turbo, FreeType, SwiftShader and others) | BSD-3-Clause and the licences listed in `LICENSES.chromium.html` | `LICENSES.chromium.html` next to the program |
-| [Node.js](https://nodejs.org) (inside Electron, main process only) | MIT | Included in `LICENSES.chromium.html` |
-| [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE` inside `resources/app.asar` |
+| [Tauri](https://tauri.app) 2 (`tauri`, `wry`, `tao` and the other crates compiled into `retro-india-maps`) | MIT or Apache-2.0 | <https://github.com/tauri-apps/tauri> |
+| Other Rust crates compiled into the program (reqwest, hyper, rustls, ring, tokio, serde, url, open, the gtk-rs and windows-rs bindings and their dependencies) | MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0 (Servo's `cssparser`/`selectors`, unmodified; source on crates.io) | `cargo deny --manifest-path desktop/Cargo.toml list` prints every crate and its licence; `desktop/deny.toml` allows only these licences |
+| [WebKitGTK](https://webkitgtk.org) and GTK 3 (Linux) | LGPL-2.1-or-later and BSD-2-Clause (WebKit) | Used from the system by the .deb. The AppImage carries the Ubuntu 24.04 builds of these and their dependencies, unmodified; their sources are in the Ubuntu archive (`apt source webkit2gtk gtk+3.0`). |
+| [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows) | Microsoft software licence terms | Part of Windows; not shipped in the .exe. The small WebView2 loader is linked in through the `webview2-com` crate (MIT). |
+| [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE`, embedded in the program |
 
-The desktop app contains no Google Play services and no Capacitor native code (only the unused Capacitor web core script that `www/index.html` loads). It was packaged with [electron-builder](https://www.electron.build) (MIT), which is not shipped. The Windows portable .exe is a self-extracting [NSIS](https://nsis.sourceforge.io) launcher (zlib/libpng licence) that unpacks the app to the temp folder and starts it.
+The desktop app contains no Google Play services, no Electron, Chromium or Node.js, and no Capacitor native code (only the unused Capacitor web core script that `www/index.html` loads). It is built with the [Tauri CLI](https://github.com/tauri-apps/tauri) (MIT/Apache-2.0), which is not shipped. The Windows portable .exe is the program itself (no self-extracting launcher).

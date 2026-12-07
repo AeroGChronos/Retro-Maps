@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Retro India Maps",
+  "mainBinaryName": "retro-india-maps",
+  "version": "../package.json",
+  "identifier": "com.aerogenin.retroindiamaps",
+  "build": {
+    "frontendDist": "../www"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "freezePrototype": true,
+      "capabilities": [
+        "main"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "appimage",
+      "deb"
+    ],
+    "category": "Education",
+    "shortDescription": "Old Survey of India and US Army Map Service sheets of India",
+    "longDescription": "A directory of old Survey of India and US Army Map Service map sheets, places and railway\nstations of India, with Wikipedia summaries in English, Bengali and Hindi.\nSaves scans for offline viewing.",
+    "publisher": "AeroGChronos",
+    "copyright": "MIT licence. Map data: OpenStreetMap contributors. Scans: Survey of India, US Army Map Service via UT Austin PCL and Zenodo.",
+    "homepage": "https://github.com/AeroGChronos/Retro-Maps",
+    "license": "MIT",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "section": "education",
+        "files": {
+          "/usr/share/doc/retro-india-maps/copyright": "deb/copyright"
+        },
+        "depends": [
+          "libc6"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

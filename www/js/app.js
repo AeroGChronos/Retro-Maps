@@ -14,8 +14,8 @@
   const fmtMB = mb => mb == null ? '' : (mb >= 1 ? mb.toFixed(mb < 10 ? 1 : 0) + ' MB' : Math.round(mb * 1024) + ' KB');
   const fmtBytes = b => fmtMB(b / 1048576);
   const n0 = n => Number(n).toLocaleString('en-US');
-  // External links: in the Android WebView a plain href (no target) is handed to the system browser; on the Linux desktop
-  // the Electron main process blocks the navigation and opens allow-listed https links in the system browser.
+  // External links: in the Android WebView a plain href (no target) is handed to the system browser; on the desktop
+  // the Tauri (Rust) side blocks the navigation and opens allow-listed https links in the system browser.
   const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
   /* ---------------- tiny view helpers ---------------- */
@@ -381,7 +381,7 @@
       <h2>How sheets are found</h2><p>No scan is georeferenced. Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
       <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
       <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
-      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://www.electronjs.org', 'Electron')} (MIT) with Chromium (BSD-3 and others)` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
+      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://tauri.app', 'Tauri')} (MIT/Apache-2.0, Rust) with the system web view (${ST.platform === 'Windows' ? 'Microsoft Edge WebView2' : ext('https://webkitgtk.org', 'WebKitGTK') + ' (LGPL-2.1)'})` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
   }
 
   /* ---------------- boot ---------------- */

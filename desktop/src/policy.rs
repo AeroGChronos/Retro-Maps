@@ -1,0 +1,353 @@
+//! Pure validation rules for the desktop app (MIT). No Tauri types here, so everything is unit-tested.
+
+use std::path::{Path, PathBuf};
+use url::Url;
+
+/// Hosts the app may download scans from (the catalogue only links to these two).
+pub const DOWNLOAD_HOSTS: [&str; 2] = ["zenodo.org", "maps.lib.utexas.edu"];
+/// Links that may be handed to the system browser. https only; anything else is dropped.
+pub const EXTERNAL_HOSTS: [&str; 11] = [
+    "wikipedia.org", "wikimedia.org", "github.com", "zenodo.org", "maps.lib.utexas.edu", "openstreetmap.org",
+    "geonames.org", "leafletjs.com", "capacitorjs.com", "tauri.app", "webkitgtk.org",
+];
+/// The largest catalogued scan is well under 100 MB.
+pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
+/// Custom protocol that serves saved scans to the page.
+pub const FILE_SCHEME: &str = "rimfile";
+/// Windows portable build: data folder next to the .exe.
+pub const PORTABLE_DATA: &str = "RetroIndiaMaps-data";
+pub const REPO_URL: &str = "https://github.com/AeroGChronos/Retro-Maps";
+
+/// Logical directory (as store.js names it) -> folder under the data root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Data,
+    Cache,
+}
+impl Dir {
+    pub fn parse(s: &str) -> Option<Dir> {
+        match s {
+            "DATA" => Some(Dir::Data),
+            "CACHE" => Some(Dir::Cache),
+            _ => None,
+        }
+    }
+    /// Folder under the data root.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Dir::Data => "sheets",
+            Dir::Cache => "viewcache",
+        }
+    }
+    /// The path prefix store.js uses for each directory, also used in rimfile URLs.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Dir::Data => "sheets",
+            Dir::Cache => "view",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub dir: Dir,
+    pub name: String,
+}
+impl Target {
+    pub fn file(&self, root: &Path) -> PathBuf {
+        root.join(self.dir.folder()).join(&self.name)
+    }
+}
+
+fn https_host(u: &str) -> Option<String> {
+    let p = Url::parse(u).ok()?;
+    if p.scheme() != "https" || !p.username().is_empty() || p.password().is_some() {
+        return None;
+    }
+    // Url drops the default port, so any explicit port here is not 443.
+    if p.port().is_some() {
+        return None;
+    }
+    match p.host()? {
+        url::Host::Domain(d) => Some(d.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+pub fn is_download_url(u: &str) -> bool {
+    https_host(u).is_some_and(|h| DOWNLOAD_HOSTS.contains(&h.as_str()))
+}
+
+pub fn is_external_url(u: &str) -> bool {
+    https_host(u).is_some_and(|h| EXTERNAL_HOSTS.iter().any(|e| h == *e || h.ends_with(&format!(".{e}"))))
+}
+
+/// The app's own pages: tauri://localhost (Linux, macOS) and http(s)://tauri.localhost (Windows).
+pub fn is_app_url(u: &Url) -> bool {
+    let host = u.host_str().unwrap_or("");
+    u.port().is_none()
+        && u.username().is_empty()
+        && match u.scheme() {
+            "tauri" => host == "localhost",
+            "http" | "https" => host == "tauri.localhost",
+            _ => false,
+        }
+}
+
+/// File names come from store.js fname(): s_<1-8 hex>[_<1-48 letters, digits, underscores>].jpg
+pub fn is_valid_name(name: &str) -> bool {
+    let Some(stem) = name.strip_prefix("s_").and_then(|s| s.strip_suffix(".jpg")) else {
+        return false;
+    };
+    let (hash, rest) = match stem.find('_') {
+        Some(i) => (&stem[..i], Some(&stem[i + 1..])),
+        None => (stem, None),
+    };
+    let hash_ok = (1..=8).contains(&hash.len()) && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let rest_ok = rest.is_none_or(|r| (1..=48).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    hash_ok && rest_ok
+}
+
+/// Validates (directory, path) from the page and returns the target, or None.
+pub fn check_target(directory: &str, path: &str) -> Option<Target> {
+    let dir = Dir::parse(directory)?;
+    let name = path.strip_prefix(dir.prefix())?.strip_prefix('/')?;
+    is_valid_name(name).then(|| Target { dir, name: name.to_string() })
+}
+
+/// The URL the page loads a saved file from.
+pub fn file_url(t: &Target, windows: bool) -> String {
+    if windows {
+        format!("http://{FILE_SCHEME}.localhost/{}/{}", t.dir.prefix(), t.name)
+    } else {
+        format!("{FILE_SCHEME}://localhost/{}/{}", t.dir.prefix(), t.name)
+    }
+}
+
+/// /<sheets|view>/<name> -> target
+pub fn file_from_uri_path(path: &str) -> Option<Target> {
+    let p = path.strip_prefix('/')?;
+    let (pre, name) = p.split_once('/')?;
+    match pre {
+        "sheets" => check_target("DATA", p),
+        "view" => check_target("CACHE", p),
+        _ => None,
+    }
+    .filter(|t| t.name == name)
+}
+
+pub fn is_jpeg_head(b: &[u8]) -> bool {
+    b.len() >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+}
+
+/// An end-of-image marker somewhere in the last bytes (some scans have trailing padding).
+pub fn has_jpeg_end(tail: &[u8]) -> bool {
+    tail.windows(2).any(|w| w == [0xFF, 0xD9])
+}
+
+pub fn platform_label(windows: bool) -> &'static str {
+    if windows {
+        "Windows"
+    } else {
+        "Linux"
+    }
+}
+
+/// The app's own non-browser User-Agent for scan downloads (store.js builds the same string).
+pub fn user_agent(version: &str, windows: bool) -> String {
+    format!(
+        "RetroIndiaMaps/{version} ({}; open-source historical map viewer; +{REPO_URL})",
+        platform_label(windows)
+    )
+}
+
+/// Windows portable build: keep everything in RetroIndiaMaps-data next to the .exe when that folder exists or
+/// can be created there and can actually be written (checked with a probe file, because Windows access checks
+/// don't reflect folder ACLs). Returns None to keep the default (%APPDATA%\com.aerogenin.retroindiamaps).
+pub fn portable_data_dir(exe_dir: &Path) -> Option<PathBuf> {
+    let dir = exe_dir.join(PORTABLE_DATA);
+    let probe = dir.join(".write-test");
+    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::write(&probe, b"ok").ok()?;
+    std::fs::remove_file(&probe).ok()?;
+    Some(dir)
+}
+
+/// Test builds only: map https://<scan host> to a local fixture server, from RIM_TEST_REMAP JSON.
+pub fn remap(url: &str, map: &[(String, String)]) -> String {
+    let Ok(u) = Url::parse(url) else { return url.to_string() };
+    let origin = u.origin().ascii_serialization();
+    match map.iter().find(|(from, _)| *from == origin) {
+        Some((_, to)) => {
+            let mut s = to.trim_end_matches('/').to_string();
+            s.push_str(u.path());
+            if let Some(q) = u.query() {
+                s.push('?');
+                s.push_str(q);
+            }
+            s
+        }
+        None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+/// The CSP from the meta tag in index.html (the same policy is set in tauri.conf.json; a test checks they match).
+pub fn csp_from_html(html: &str) -> Option<&str> {
+    let i = html.find("http-equiv=\"Content-Security-Policy\"")?;
+    let rest = &html[i..];
+    let c = rest.find("content=\"")? + 9;
+    let end = rest[c..].find('"')?;
+    Some(&rest[c..c + end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_hosts_https_only() {
+        assert!(is_download_url("https://zenodo.org/records/1/files/x.jpg"));
+        assert!(is_download_url("https://maps.lib.utexas.edu/maps/ams/india/nc-43-03.jpg"));
+        assert!(is_download_url("https://ZENODO.org:443/x.jpg"));
+        assert!(!is_download_url("http://zenodo.org/x.jpg"));
+        assert!(!is_download_url("https://zenodo.org:8443/x.jpg"));
+        assert!(!is_download_url("https://user:pw@zenodo.org/x.jpg"));
+        assert!(!is_download_url("https://sub.zenodo.org/x.jpg"));
+        assert!(!is_download_url("https://zenodo.org.evil.example/x.jpg"));
+        assert!(!is_download_url("https://evil.example/zenodo.org"));
+        assert!(!is_download_url("file:///etc/passwd"));
+        assert!(!is_download_url("not a url"));
+        assert!(!is_download_url("https://93.184.216.34/x.jpg"));
+    }
+
+    #[test]
+    fn external_links() {
+        assert!(is_external_url("https://en.wikipedia.org/wiki/Siliguri"));
+        assert!(is_external_url("https://bn.wikipedia.org/wiki/x"));
+        assert!(is_external_url("https://upload.wikimedia.org/x.png"));
+        assert!(is_external_url("https://github.com/AeroGChronos/Retro-Maps"));
+        assert!(is_external_url("https://www.openstreetmap.org/copyright"));
+        assert!(!is_external_url("http://en.wikipedia.org/wiki/x"));
+        assert!(!is_external_url("https://evil.example/"));
+        assert!(!is_external_url("https://wikipedia.org.evil.example/"));
+        assert!(!is_external_url("https://evilwikipedia.org/"));
+        assert!(!is_external_url("javascript:alert(1)"));
+        assert!(!is_external_url("file:///etc/passwd"));
+        assert!(!is_external_url("https://a:b@github.com/"));
+    }
+
+    #[test]
+    fn app_urls() {
+        let ok = |s: &str| is_app_url(&Url::parse(s).unwrap());
+        assert!(ok("tauri://localhost/index.html#/maps"));
+        assert!(ok("http://tauri.localhost/index.html"));
+        assert!(ok("https://tauri.localhost/"));
+        assert!(!ok("https://evil.example/"));
+        assert!(!ok("http://tauri.localhost.evil.example/"));
+        assert!(!ok("http://tauri.localhost:8080/"));
+        assert!(!ok("file:///index.html"));
+        assert!(!ok("rimfile://localhost/sheets/s_1.jpg"));
+    }
+
+    #[test]
+    fn names() {
+        for n in ["s_1.jpg", "s_deadbeef.jpg", "s_0a1b_NC_43_3.jpg", &format!("s_1_{}.jpg", "a".repeat(48))] {
+            assert!(is_valid_name(n), "{n}");
+        }
+        for n in [
+            "s_.jpg", "s_123456789.jpg", "s_XYZ.jpg", "s_1_.jpg", "s_1.png", "x_1.jpg", "s_1_a-b.jpg", "s_1_a/b.jpg",
+            "s_1/../x.jpg", "", "s_1.jpg.part", &format!("s_1_{}.jpg", "a".repeat(49)), "s_1_ä.jpg",
+        ] {
+            assert!(!is_valid_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn targets() {
+        assert_eq!(check_target("DATA", "sheets/s_1.jpg"), Some(Target { dir: Dir::Data, name: "s_1.jpg".into() }));
+        assert_eq!(check_target("CACHE", "view/s_ab_x.jpg").map(|t| t.dir.folder()), Some("viewcache"));
+        assert!(check_target("DATA", "view/s_1.jpg").is_none());
+        assert!(check_target("DATA", "sheets/../../../.bashrc").is_none());
+        assert!(check_target("DATA", "../Preferences").is_none());
+        assert!(check_target("HOME", "sheets/s_1.jpg").is_none());
+        assert!(check_target("DATA", "sheetss_1.jpg").is_none());
+        assert!(check_target("DATA", "sheets/sub/s_1.jpg").is_none());
+        assert!(check_target("DATA", "sheets\\s_1.jpg").is_none());
+    }
+
+    #[test]
+    fn file_urls_round_trip() {
+        let t = check_target("DATA", "sheets/s_1f_NC_43_3.jpg").unwrap();
+        assert_eq!(file_url(&t, false), "rimfile://localhost/sheets/s_1f_NC_43_3.jpg");
+        assert_eq!(file_url(&t, true), "http://rimfile.localhost/sheets/s_1f_NC_43_3.jpg");
+        assert_eq!(file_from_uri_path("/sheets/s_1f_NC_43_3.jpg"), Some(t));
+        assert_eq!(file_from_uri_path("/view/s_2.jpg").map(|t| t.dir), Some(Dir::Cache));
+        assert!(file_from_uri_path("/sheets/../s_1.jpg").is_none());
+        assert!(file_from_uri_path("/sheets/%2e%2e/s_1.jpg").is_none());
+        assert!(file_from_uri_path("/etc/passwd").is_none());
+        assert!(file_from_uri_path("sheets/s_1.jpg").is_none());
+        assert!(file_from_uri_path("/sheets/s_1.jpg/x").is_none());
+    }
+
+    #[test]
+    fn jpeg_checks() {
+        assert!(is_jpeg_head(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(!is_jpeg_head(b"<!doctype html>"));
+        assert!(!is_jpeg_head(&[0xFF, 0xD8]));
+        assert!(has_jpeg_end(&[1, 2, 0xFF, 0xD9]));
+        assert!(has_jpeg_end(&[0xFF, 0xD9, 0, 0, 0]));
+        assert!(!has_jpeg_end(&[0xFF, 0xD8, 0xFF]));
+        assert!(!has_jpeg_end(&[0xD9]));
+    }
+
+    #[test]
+    fn user_agents() {
+        assert_eq!(
+            user_agent("1.2.0", false),
+            "RetroIndiaMaps/1.2.0 (Linux; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)"
+        );
+        assert!(user_agent("1.2.0", true).contains("(Windows;"));
+    }
+
+    #[test]
+    fn portable_dir() {
+        let base = std::env::temp_dir().join(format!("rim-portable-test-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let d = portable_data_dir(&base).expect("writable folder");
+        assert_eq!(d, base.join(PORTABLE_DATA));
+        assert!(d.is_dir() && !d.join(".write-test").exists());
+        // a "folder" that is really a file cannot hold the data folder
+        let f = base.join("file");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(portable_data_dir(&f).is_none());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn remapping() {
+        let m = vec![("https://zenodo.org".to_string(), "http://127.0.0.1:9/".to_string())];
+        assert_eq!(remap("https://zenodo.org/a/b.jpg?download=1", &m), "http://127.0.0.1:9/a/b.jpg?download=1");
+        assert_eq!(remap("https://maps.lib.utexas.edu/x.jpg", &m), "https://maps.lib.utexas.edu/x.jpg");
+    }
+
+    #[test]
+    fn every_catalogue_scan_is_downloadable() {
+        let cat: serde_json::Value = serde_json::from_str(include_str!("../../www/data/catalog.json")).unwrap();
+        let sheets = cat["sheets"].as_array().unwrap();
+        assert!(sheets.len() > 1000);
+        for s in sheets {
+            let u = s["u"].as_str().unwrap();
+            assert!(is_download_url(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn csp_matches_config() {
+        let html = include_str!("../../www/index.html");
+        let meta = csp_from_html(html).expect("CSP meta tag");
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(meta));
+        assert!(meta.contains("script-src 'self'") && !meta.contains("unsafe-eval") && meta.contains("object-src 'none'"));
+    }
+}

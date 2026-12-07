@@ -1,20 +1,20 @@
 /* Retro India Maps — storage: saved sheets, saved places, Wikipedia cache, settings (MIT) */
 (function (G) {
   'use strict';
-  // Desktop (Electron, Linux and Windows): desktop/preload.cjs exposes RIM_DESKTOP; the main process does the downloads and file storage.
+  // Desktop (Tauri, Linux and Windows): js/desktop.js exposes RIM_DESKTOP; the Rust side (desktop/src) does the downloads and file storage.
   const DK = G.RIM_DESKTOP && typeof G.RIM_DESKTOP.download === 'function' ? G.RIM_DESKTOP : null;
   const Cap = G.Capacitor, capNative = !DK && !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform()), native = capNative || !!DK;
   // Desktop stand-ins for the two Capacitor plugins the app uses, with the same call shapes.
   const DESKTOP_PLUGINS = DK ? {
     Filesystem: {
-      mkdir: async () => {},   // the main process creates its folders itself
+      mkdir: async () => {},   // the Rust side creates its folders itself
       addListener: async (ev, cb) => ({remove: ev === 'progress' ? DK.onProgress(cb) : () => {}}),
       downloadFile: o => DK.download(o.url, o.directory, o.path),
       stat: o => DK.stat(o.directory, o.path),
       deleteFile: o => DK.remove(o.directory, o.path),
       getUri: async o => ({uri: await DK.fileUrl(o.directory, o.path)}),
     },
-    // Chromium's network location service is usually unavailable in desktop Electron builds; app.js then suggests typing a place.
+    // The system webview often has no location service on desktop computers; app.js then suggests typing a place.
     Geolocation: {
       getCurrentPosition: opts => new Promise((res, rej) => {
         if (!G.navigator || !G.navigator.geolocation) return rej(new Error('position unavailable'));
@@ -26,11 +26,11 @@
   // native plugin proxies (Capacitor core is loaded from vendor/capacitor/capacitor.js)
   const plugin = name => DK ? (DESKTOP_PLUGINS[name] || null) : capNative ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
-  const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rim://app/_files/… on desktop)
-  const VERSION = '1.1.3';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rimfile://localhost/… or http://rimfile.localhost/… on desktop)
+  const VERSION = '1.2.0';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
   const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
   const PLATFORM = DK ? ({win32: 'Windows', darwin: 'macOS'}[DK.platform] || 'Linux') : 'Android';
-  const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/policy.cjs builds the same string
+  const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/src/policy.rs builds the same string
   const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
               set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
 

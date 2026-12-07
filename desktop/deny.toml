@@ -1,0 +1,52 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/). Run: cargo deny check  (from desktop/)
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+all-features = false
+
+[advisories]
+# Vulnerabilities always fail. "unmaintained" is checked for crates this project depends on directly.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licences only (plus MPL-2.0, file-level copyleft, used by Servo's CSS parser crates in tauri-utils).
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CC0-1.0",
+  "BSL-1.0",
+  "Unlicense",
+  "0BSD",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"   # GTK/Windows crate families bring several versions; not a security issue
+wildcards = "deny"
+deny = [
+  # no shell/process/fs/http plugins. (No OpenSSL either: CI checks `cargo tree -i openssl-sys` on Linux is empty.
+  # cargo-deny merges features across the four targets, so it would see Windows' native-tls feature on Linux too.)
+  { crate = "tauri-plugin-shell" },
+  { crate = "tauri-plugin-fs" },
+  { crate = "tauri-plugin-http" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

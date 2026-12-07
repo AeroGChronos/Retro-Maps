@@ -5,13 +5,16 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
+  # actions are pinned to full commit SHAs (Semgrep: github-actions-mutable-action-tag)
 jobs:
   unit:
     name: Unit tests (offline)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -19,13 +22,14 @@ jobs:
       - run: npm run test:unit
         env:
           NO_LIVE: "1"   # skip the checks that call the real Wikipedia
+
   e2e:
     name: Browser tests (headless Chromium)
     runs-on: ubuntu-24.04
     continue-on-error: true   # advisory: depends on a Playwright browser download
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -34,72 +38,207 @@ jobs:
       - run: node test/e2e.mjs test/screens
         env:
           NO_LIVE: "1"
-  desktop:
-    name: Linux desktop (tests + AppImage/deb)
+
+  audit:
+    name: Audits (clippy, cargo test/audit/deny, npm audit, OSV-Scanner, Semgrep)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - name: cargo clippy (deny warnings)
+        run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets --locked -- -D warnings
+      - name: cargo test (Rust unit tests)
+        run: cargo test --manifest-path desktop/Cargo.toml --locked
+      - name: No OpenSSL in the Linux build (TLS is rustls)
+        run: |
+          out=$(cargo tree --manifest-path desktop/Cargo.toml -e normal -i openssl-sys 2>&1 || true)
+          echo "$out"; if echo "$out" | grep -q '^openssl-sys'; then exit 1; fi
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit,cargo-deny
+      - name: cargo audit (RustSec)
+        run: cargo audit --file desktop/Cargo.lock
+      - name: cargo deny (advisories, licences, bans, sources)
+        run: cargo deny --manifest-path desktop/Cargo.toml check
       - run: npm ci --ignore-scripts
-      - run: node node_modules/electron/install.js   # the Electron binary (install scripts are skipped above)
-      - run: sudo apt-get update && sudo apt-get install -y xvfb
-      # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor, which Chromium's sandbox needs.
-      # Allow them on this throwaway runner instead of turning the sandbox off.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: npm audit (app dependencies)
+        run: npm audit --omit=dev
+      - name: npm audit (everything, report only; accepted dev-only findings are listed in osv-scanner.toml)
+        run: npm audit || true
+      - name: OSV-Scanner
+        run: |
+          curl -fsSL -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          curl -fsSL -o osv-sums https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_SHA256SUMS
+          grep ' osv-scanner_linux_amd64$' osv-sums | sed 's/osv-scanner_linux_amd64/osv-scanner/' | sha256sum -c -
+          chmod +x osv-scanner
+          ./osv-scanner scan source -r --config osv-scanner.toml --lockfile package-lock.json --lockfile desktop/Cargo.lock .
+          rm -f osv-scanner osv-sums
+      - name: Semgrep OSS
+        run: |
+          python3 -m venv /tmp/semgrep && /tmp/semgrep/bin/pip install -q semgrep==1.188.0
+          # accepted (see SECURITY.md): the launcher activity must be exported; current_exe only locates the portable
+          # data folder; temp_dir is test-only; the one unsafe block is the WebView2 message box; the Python catalogue
+          # tools fetch fixed https URLs at build time.
+          /tmp/semgrep/bin/semgrep scan --metrics=off --error \
+            --config p/javascript --config p/rust --config p/secrets --config p/github-actions --config p/default \
+            --exclude www/vendor --exclude desktop/target \
+            --exclude-rule java.android.security.exported_activity.exported_activity \
+            --exclude-rule rust.lang.security.current-exe.current-exe \
+            --exclude-rule rust.lang.security.temp-dir.temp-dir \
+            --exclude-rule rust.lang.security.unsafe-usage.unsafe-usage \
+            --exclude-rule python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected \
+            .
+
+  linux:
+    name: Linux desktop ${{ matrix.arch }} (tests + AppImage/deb)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf file xvfb webkit2gtk-driver
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - run: cargo install tauri-driver --locked --version 2.2.0
+      - run: npm ci --ignore-scripts
       - run: node test/desktop-policy.test.mjs
-      - run: xvfb-run -a node test/desktop.e2e.mjs test/screens-desktop
+      - run: cargo build --manifest-path desktop/Cargo.toml --locked
+      - name: Desktop end-to-end test (debug build, tauri-driver + WebKitWebDriver)
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node test/desktop.e2e.mjs test/screens-desktop
         env:
           NO_LIVE: "1"
-      - run: npm run desktop:build
-      - uses: actions/upload-artifact@v4
+      - run: npx tauri build --bundles appimage,deb -- --locked
+      - name: Name the packages
+        run: |
+          v=$(node -p "require('./package.json').version"); b=desktop/target/release/bundle; mkdir -p dist
+          a=$([ "${{ matrix.arch }}" = x64 ] && echo x86_64 || echo arm64); d=$([ "${{ matrix.arch }}" = x64 ] && echo amd64 || echo arm64)
+          cp $b/appimage/*.AppImage dist/RetroIndiaMaps-$v-$a.AppImage
+          cp $b/deb/*.deb dist/RetroIndiaMaps-$v-$d.deb
+          ls -l dist; dpkg-deb -I dist/*.deb
+      # The packaged AppImage itself: live Wikipedia, one real scan saved and opened. Needs the network, so advisory.
+      - name: Packaged smoke test (AppImage)
+        continue-on-error: true
+        run: xvfb-run -a -s "-screen 0 1280x900x24" node tools/packaged_smoke.mjs dist/*.AppImage screens-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: retro-india-maps-linux
-          path: |
-            desktop/dist/*.AppImage
-            desktop/dist/*.deb
+          name: retro-india-maps-linux-${{ matrix.arch }}
+          path: dist/
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux-screens-${{ matrix.arch }}
+          path: |
+            test/screens-desktop/
+            screens-linux-${{ matrix.arch }}/
+          if-no-files-found: ignore
+          retention-days: 14
+
   windows:
-    name: Windows portable (tests + .exe + packaged smoke test)
+    name: Windows portable .exe (tests + x64/arm64 build + packaged smoke test)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
+      - run: rustup toolchain install stable --profile minimal -c clippy -t aarch64-pc-windows-msvc && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
       - run: npm ci --ignore-scripts
-      - run: node node_modules/electron/install.js
       - run: npm run test:unit
         env:
           NO_LIVE: "1"
-      - run: node test/desktop.e2e.mjs test/screens-desktop
+      - run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path desktop/Cargo.toml --locked
+      - run: cargo build --manifest-path desktop/Cargo.toml --locked
+      - name: Desktop end-to-end test (debug build, WebView2 over CDP)
+        run: node test/desktop.e2e.mjs test/screens-desktop
         env:
           NO_LIVE: "1"
-      - run: npm run desktop:build:win
-      # Launch the packaged portable .exe itself (not the dev build): browse, live Wikipedia, save one real scan into
+      - run: npx tauri build --no-bundle -- --locked
+      - run: npx tauri build --no-bundle --target aarch64-pc-windows-msvc -- --locked
+      - name: Name the executables
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item desktop/target/release/retro-india-maps.exe "dist/RetroIndiaMaps-$v-portable-x64.exe"
+          Copy-Item desktop/target/aarch64-pc-windows-msvc/release/retro-india-maps.exe "dist/RetroIndiaMaps-$v-portable-arm64.exe"
+          Get-ChildItem dist | Format-Table Name, Length
+      # Launch the packaged portable .exe itself (release build): browse, live Wikipedia, save one real scan into
       # RetroIndiaMaps-data next to the .exe, open it, take screenshots. Needs the network, so it is advisory.
       - name: Packaged smoke test (x64 portable .exe)
         continue-on-error: true
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem desktop/dist/*-portable-x64.exe | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          Copy-Item dist/*-portable-x64.exe smoke/
+          $exe = (Get-ChildItem smoke/*-portable-x64.exe | Select-Object -First 1).FullName
           node tools/packaged_smoke.mjs $exe screens-windows
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retro-india-maps-windows
-          path: |
-            desktop/dist/*-portable-x64.exe
-            desktop/dist/*-portable-arm64.exe
+          path: dist/
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-screens
-          path: screens-windows/
+          path: |
+            test/screens-desktop/
+            screens-windows/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows-arm:
+    name: Windows arm64 packaged smoke test
+    needs: windows
+    runs-on: windows-11-arm
+    continue-on-error: true   # advisory: needs the network and the arm64 runner image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: retro-india-maps-windows
+          path: dist
+      - name: Packaged smoke test (arm64 portable .exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          Copy-Item dist/*-portable-arm64.exe smoke/
+          $exe = (Get-ChildItem smoke/*-portable-arm64.exe | Select-Object -First 1).FullName
+          node tools/packaged_smoke.mjs $exe screens-windows-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-arm64-screens
+          path: screens-windows-arm64/
           if-no-files-found: ignore
           retention-days: 14
