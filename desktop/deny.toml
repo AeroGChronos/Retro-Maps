@@ -29,6 +29,9 @@ allow = [
   "BSL-1.0",
   "Unlicense",
   "0BSD",
+  # jpeg-encoder (viewer tiles) is "(MIT OR Apache-2.0) AND IJG": permissive; the required "based in part on the work of
+  # the Independent JPEG Group" notice is in NOTICE.md, desktop/deb/copyright and the About page.
+  "IJG",
 ]
 confidence-threshold = 0.9
 

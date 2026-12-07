@@ -178,12 +178,15 @@
   let vmap = null, vCur = null, vUrl = null;
   const VIEW_MAX = 4096;
   function updVSave(s) { if (vCur && s.id === vCur.id) { const dl = ST.isDownloaded(s.id); $('#vSave').textContent = dl ? '✓ Saved' : '⬇ Save'; $('#vSave').classList.toggle('ok', dl); } }
+  // Leaflet keeps finished tiles as <img> elements; blank them before removing the map so the web view can drop the decoded pixels.
+  function dropViewer() { if (!vmap) return; vmap.getContainer().querySelectorAll('img').forEach(i => { i.removeAttribute('src'); }); vmap.remove(); vmap = null; }
   async function vView(parts) {
     const s = D.byId[parts[1]]; if (!s) return go('#/maps');
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s);
-    const mine = {dead: false}; cleanup = () => { mine.dead = true; if (vmap) { vmap.remove(); vmap = null; } if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; $('#viewer').classList.add('hidden'); };
+    const mine = {dead: false}; cleanup = () => { mine.dead = true; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
+    if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
     try { url = await sheetUrl(s, VIEW_MAX); }
     catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not display this scan: ' + ST.errText(e); return; }
@@ -198,6 +201,21 @@
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
+  }
+  // Desktop: the Rust side cuts the scan into a 256 px tile pyramid; Leaflet loads only the tiles in view, at full resolution.
+  async function vTiles(s, mine) {
+    if (!ST.isDownloaded(s.id) && !state.online) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
+    let t; $('#vMsg').textContent = 'Preparing the scan…';
+    try {
+      t = await ST.tiles(s, (got, tot) => { if (!mine.dead) $('#vMsg').textContent = `Fetching ${s.no}: ${tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB'}`; });
+    } catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not display this scan: ' + ST.errText(e); return; }
+    if (mine.dead || !t) return;
+    const Z = t.maxZoom, w = t.width, h = t.height;
+    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
+    const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
+    L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
+    vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5)); document.body.dataset.viewer = w + 'x' + h;
+    $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
   $('#vBack').onclick = () => (history.length > 1 ? history.back() : go('#/maps'));
   $('#vSave').onclick = () => vCur && toggleSave(vCur, $('#vSave'), null);
@@ -381,7 +399,7 @@
       <h2>How sheets are found</h2><p>No scan is georeferenced. Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
       <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
       <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
-      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://tauri.app', 'Tauri')} (MIT/Apache-2.0, Rust) with the system web view (${ST.platform === 'Windows' ? 'Microsoft Edge WebView2' : ext('https://webkitgtk.org', 'WebKitGTK') + ' (LGPL-2.1)'})` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
+      <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://tauri.app', 'Tauri')} (MIT/Apache-2.0, Rust) with the system web view (${ST.platform === 'Windows' ? 'Microsoft Edge WebView2' : ext('https://webkitgtk.org', 'WebKitGTK') + ' (LGPL-2.1)'}); its JPEG tile encoder is based in part on the work of the Independent JPEG Group` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
   }
 
   /* ---------------- boot ---------------- */

@@ -60,7 +60,7 @@ ok('launch: window shows the app from the app origin', APP_RE.test(await d.url()
 ok('launch: home lists the collections', /Survey of India/.test(await d.text()) && /Army Map Service/.test(await d.text()));
 ok('page has no Node or shell: no require, process or module', await d.eval(() => typeof require === 'undefined' && typeof process === 'undefined' && typeof module === 'undefined'));
 ok('portable data folder: data lives in RetroIndiaMaps-data next to the "exe"', fs.existsSync(path.join(dataDir, 'webview')), fs.existsSync(dataDir) ? fs.readdirSync(dataDir).join() : 'missing');
-ok('desktop bridge is the small frozen API', await d.eval(() => Object.isFrozen(window.RIM_DESKTOP) && Object.keys(window.RIM_DESKTOP).sort().join() === 'download,fileUrl,onProgress,platform,remove,stat' && RIM.ST.desktop && RIM.ST.native));
+ok('desktop bridge is the small frozen API', await d.eval(() => Object.isFrozen(window.RIM_DESKTOP) && Object.keys(window.RIM_DESKTOP).sort().join() === 'download,fileUrl,onProgress,platform,remove,stat,tiles' && RIM.ST.desktop && RIM.ST.native));
 const priv = await d.eval(async () => { const out = {}; const T = window.__TAURI__.core;
   for (const c of ['plugin:app|version', 'plugin:path|resolve_directory', 'plugin:window|close', 'plugin:webview|create_webview_window', 'plugin:event|emit']) {
     try { await T.invoke(c, {}); out[c] = 'allowed'; } catch (e) { out[c] = /not allowed|denied|not found/i.test(String(e)) ? 'refused' : String(e); } }
@@ -140,10 +140,21 @@ const toast = await d.text('#toast');
 ok('save: a bot-check page is rejected and not kept', !(await d.eval(() => RIM.ST.isDownloaded('ams:nc-43-04'))) && /not a JPEG/.test(toast) && fs.readdirSync(path.join(dataDir, 'sheets')).length === 1, toast);
 await d.go('#/view/' + encodeURIComponent(sid));
 await d.waitFor(() => /x/.test(document.body.dataset.viewer || ''), null, 20000);
-ok('viewer: the saved scan opens from rimfile:', await d.eval(() => [...document.querySelectorAll('#vMap img')].some(i => /^(rimfile:\/\/localhost\/sheets\/|http:\/\/rimfile\.localhost\/sheets\/|blob:)/.test(i.src))), await d.eval(() => document.body.dataset.viewer));
+const TILE_RE = /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/sheets\/s_[0-9a-z_]+\/\d+\/\d+_\d+\.jpg$/;
+await d.waitFor(() => [...document.querySelectorAll('#vMap img')].some(i => i.complete && i.naturalWidth === 256), null, 20000).catch(() => {});
+const vimgs = await d.eval(() => [...document.querySelectorAll('#vMap img')].map(i => [i.src, i.complete ? i.naturalWidth : 0]));
+ok('viewer: the saved scan is shown as 256 px tiles from rimfile:, at full size', (await d.eval(() => document.body.dataset.viewer)) === '7000x5200' && vimgs.length > 0 && vimgs.every(([u]) => TILE_RE.test(u)) && vimgs.some(([, w]) => w === 256), JSON.stringify(vimgs.slice(0, 3)));
+ok('viewer: the page never loads the whole scan (no full-size image, no blob)', !vimgs.some(([u]) => /\/sheets\/s_[^/]+\.jpg$|^blob:/.test(u)));
+const tdir = path.join(dataDir, 'tiles', 'sheets', saved.f.replace(/\.jpg$/, ''));
+const tinfo = fs.existsSync(path.join(tdir, 'info.json')) ? JSON.parse(fs.readFileSync(path.join(tdir, 'info.json'), 'utf8')) : {};
+ok('tiles: a zoom pyramid is kept in <data>/tiles/sheets/<name>', tinfo.width === 7000 && tinfo.height === 5200 && tinfo.maxZoom === 5 && fs.existsSync(path.join(tdir, '0', '0_0.jpg')) && fs.readdirSync(path.join(tdir, '5')).length === 28 * 21, JSON.stringify(tinfo));
+ok('tiles: only the tile images are served, nothing else from the tiles folder', await d.eval(async u => { const st = async x => (await fetch(x).catch(() => ({ status: 0 }))).status; const b = u.replace(/\/\d+\/\d+_\d+\.jpg$/, '');
+  return (await st(u)) === 200 && (await st(b + '/info.json')) !== 200 && (await st(b + '/0/../info.json')) !== 200 && (await st(b + '/0/0_0.png')) !== 200 && (await st(b.replace(/s_[^/]+$/, '..%2F..%2Fwebview') + '/0/0_0.jpg')) !== 200; }, vimgs[0][0]));
 ok('rimfile: only serves saved scans', await d.eval(async u => { const base = u.replace(/sheets\/.*$/, ''); const st = async x => (await fetch(x).catch(() => ({ status: 0 }))).status;
   return (await st(u)) === 200 && (await st(base + 'sheets/..%2F..%2Fwebview')) !== 200 && (await st(base + 'etc/passwd')) !== 200; }, await d.eval(() => RIM_DESKTOP.fileUrl('DATA', 'sheets/' + RIM.ST.downloads()['ams:nc-43-03'].f))));
 await sleep(500); await shot(d, '04-viewer-saved');
+await d.go('#/maps');
+ok('viewer: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('#vMap img') && !document.body.dataset.viewer && document.querySelector('#viewer').classList.contains('hidden')));
 ok('no page errors so far', (await d.errors()).length === 0, (await d.errors()).join(' | '));
 
 /* ---------- 7. near me: no location service → type a place ---------- */
@@ -156,6 +167,7 @@ ok('near me: approximate fix, or a graceful "type a place" fallback with the sea
 /* ---------- 8. restart with the scan servers gone ---------- */
 await d.close();
 srv.close();
+fs.rmSync(tdir, { recursive: true, force: true });   // like a sheet saved by 1.2.0, before tiles existed
 const env2 = { ...env }; delete env2.RIM_TEST_INIT;   // real Wikipedia from here on
 d = await launch(BIN, { env: env2 });
 await d.go('#/saved');
@@ -163,6 +175,10 @@ ok('restart: saved sheet still listed', /NC 43-3/.test(await d.text()) && /1 she
 await d.go('#/view/' + encodeURIComponent(sid));
 await d.waitFor(() => /x/.test(document.body.dataset.viewer || ''), null, 20000).catch(() => {});
 ok('restart: saved scan opens with the scan servers unreachable', /\d+x\d+/.test(await d.eval(() => document.body.dataset.viewer || '')));
+ok('restart: a saved sheet without tiles (saved by 1.2.0) is tiled on first open', fs.existsSync(path.join(tdir, 'info.json')) && await d.eval(() => [...document.querySelectorAll('#vMap img')].some(i => /\/tiles\/sheets\//.test(i.src))));
+await d.go('#/maps');
+await d.eval(id => RIM.ST.remove(id).then(() => true), sid);
+ok('delete: removes the saved scan and its tiles', !fs.existsSync(file) && !fs.existsSync(tdir) && !fs.existsSync(tdir + '.part'));
 await d.go('#/maps');
 ok('restart: no page errors', (await d.errors()).length === 0, (await d.errors()).join(' | '));
 

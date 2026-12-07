@@ -85,7 +85,7 @@ jobs:
         run: |
           python3 -m venv /tmp/semgrep && /tmp/semgrep/bin/pip install -q semgrep==1.188.0
           # accepted (see SECURITY.md): the launcher activity must be exported; current_exe only locates the portable
-          # data folder; temp_dir is test-only; the one unsafe block is the WebView2 message box; the Python catalogue
+          # data folder; temp_dir is test-only; the two unsafe blocks are the WebView2 message box and malloc_trim; the Python catalogue
           # tools fetch fixed https URLs at build time.
           /tmp/semgrep/bin/semgrep scan --metrics=off --error \
             --config p/javascript --config p/rust --config p/secrets --config p/github-actions --config p/default \

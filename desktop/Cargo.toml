@@ -1,6 +1,6 @@
 [package]
 name = "retro-india-maps"
-version = "1.2.0"
+version = "1.2.1"
 description = "Retro India Maps: old Survey of India and US Army Map Service sheets, places and railway stations of India"
 authors = ["AeroGChronos <152822521+AeroGChronos@users.noreply.github.com>"]
 license = "MIT"
@@ -24,11 +24,18 @@ url = "2"
 tokio = { version = "1", features = ["fs", "io-util", "time", "sync"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 open = "5"
+zune-jpeg = "0.5.15"
+zune-core = "0.5.4"
+jpeg-encoder = "0.6.1"
 
 # TLS for scan downloads: the system's own Schannel on Windows; rustls with the system's CA store elsewhere.
 [target.'cfg(windows)'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "http2"] }
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+
+# Linux: tune the WebKitGTK web view Tauri creates (memory cache model); same crate version wry uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1"
 
 [target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream", "http2"] }
@@ -39,3 +46,9 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Debug test builds tile big scans too; keep the image codecs fast there.
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.jpeg-encoder]
+opt-level = 3

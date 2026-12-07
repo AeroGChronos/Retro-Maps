@@ -2,12 +2,15 @@
 //! The web app in www/ runs unchanged in the system webview (WebKitGTK on Linux, WebView2 on Windows).
 //! This process does what Capacitor's native plugins do on Android: it downloads scans with the app's own
 //! non-browser User-Agent, keeps saved sheets under <data>/sheets, serves them back through rimfile:, and
-//! hands allow-listed https links to the system browser. The page can call only the four commands below.
+//! cuts saved scans into zoom tiles (tiles.rs) so the page never decodes a whole scan, and
+//! hands allow-listed https links to the system browser. The page can call only the five commands below.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
 mod download;
 mod policy;
+mod tiles;
+mod trim;
 #[cfg(windows)]
 mod webview2;
 
@@ -43,6 +46,23 @@ impl Rim {
                 .open(self.root.join(file))
             {
                 let _ = writeln!(f, "{url}");
+            }
+        }
+    }
+    /// One job per file at a time (downloads and tiling); a second caller waits for the first.
+    fn file_lock(&self, key: &str) -> Result<Arc<tokio::sync::Mutex<()>>, String> {
+        Ok(self
+            .running
+            .lock()
+            .map_err(|_| "busy")?
+            .entry(key.to_string())
+            .or_default()
+            .clone())
+    }
+    fn release(&self, key: &str, lock: &Arc<tokio::sync::Mutex<()>>) {
+        if let Ok(mut m) = self.running.lock() {
+            if Arc::strong_count(lock) <= 2 {
+                m.remove(key);
             }
         }
     }
@@ -97,13 +117,7 @@ async fn download(
     }
     // One download per file at a time; a second request for the same file waits and then finds it saved.
     let key = format!("{}/{}", t.dir.folder(), t.name);
-    let lock = rim
-        .running
-        .lock()
-        .map_err(|_| "busy")?
-        .entry(key.clone())
-        .or_default()
-        .clone();
+    let lock = rim.file_lock(&key)?;
     let _held = lock.lock().await;
     let file = t.file(&rim.root);
     let r = match tokio::fs::metadata(&file).await {
@@ -121,12 +135,62 @@ async fn download(
         }
     };
     drop(_held);
-    if let Ok(mut m) = rim.running.lock() {
-        if Arc::strong_count(&lock) <= 2 {
-            m.remove(&key);
-        }
+    rim.release(&key, &lock);
+    // Cut the new scan into tiles in the background, so the viewer opens it without decoding it in the page.
+    if r.is_ok() {
+        let app = webview.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ensure_tiles(&app.state::<Rim>(), &t).await;
+        });
     }
     r.map(|size| Size { size })
+}
+
+/// Makes the zoom pyramid for a saved or cached scan if it is missing or out of date (off the async runtime).
+async fn ensure_tiles(rim: &Rim, t: &policy::Target) -> Result<tiles::Info, String> {
+    let key = format!("tiles/{}/{}", t.dir.prefix(), t.name);
+    let lock = rim.file_lock(&key)?;
+    let held = lock.lock().await;
+    let (src, dir) = (t.file(&rim.root), t.tiles_dir(&rim.root));
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let r = tiles::ensure(&src, &dir);
+        trim::release_free_memory();
+        r
+    })
+    .await
+    .unwrap_or_else(|_| Err("tiling failed".into()));
+    drop(held);
+    rim.release(&key, &lock);
+    r
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TileSet {
+    width: usize,
+    height: usize,
+    tile_size: usize,
+    max_zoom: u32,
+    url: String,
+}
+
+/// The viewer asks for a scan's tiles; saved sheets from earlier versions are tiled on first open.
+#[tauri::command]
+async fn tiles(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    directory: String,
+    path: String,
+) -> Result<TileSet, String> {
+    let t = guard(&webview, &directory, &path)?;
+    let info = ensure_tiles(&rim, &t).await?;
+    Ok(TileSet {
+        width: info.width,
+        height: info.height,
+        tile_size: info.tile_size,
+        max_zoom: info.max_zoom,
+        url: policy::tile_url(&t, WINDOWS),
+    })
 }
 
 #[tauri::command]
@@ -163,6 +227,8 @@ async fn remove(
     path: String,
 ) -> Result<bool, String> {
     let t = guard(&webview, &directory, &path)?;
+    let dir = t.tiles_dir(&rim.root);
+    let _ = tauri::async_runtime::spawn_blocking(move || tiles::remove(&dir)).await;
     match tokio::fs::remove_file(t.file(&rim.root)).await {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
@@ -176,7 +242,8 @@ fn file_url(webview: Webview, directory: String, path: String) -> Result<String,
     Ok(policy::file_url(&t, WINDOWS))
 }
 
-/// rimfile://localhost/<sheets|view>/<name> (Windows: http://rimfile.localhost/...): saved scans, for the main window only.
+/// rimfile://localhost/<sheets|view>/<name> and /tiles/<sheets|view>/<stem>/<z>/<x>_<y>.jpg
+/// (Windows: http://rimfile.localhost/...): saved scans and their tiles, for the main window only.
 async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let plain = |status: StatusCode, msg: &str| {
         Response::builder()
@@ -191,10 +258,16 @@ async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Re
     if req.method() != tauri::http::Method::GET && req.method() != tauri::http::Method::HEAD {
         return plain(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
     }
-    let Some(t) = policy::file_from_uri_path(req.uri().path()) else {
-        return plain(StatusCode::NOT_FOUND, "Not found");
+    let path = req.uri().path();
+    let file = match (
+        policy::tile_from_uri_path(path),
+        policy::file_from_uri_path(path),
+    ) {
+        (Some(rel), _) => root.join(rel),
+        (None, Some(t)) => t.file(&root),
+        _ => return plain(StatusCode::NOT_FOUND, "Not found"),
     };
-    let Ok(body) = tokio::fs::read(t.file(&root)).await else {
+    let Ok(body) = tokio::fs::read(file).await else {
         return plain(StatusCode::NOT_FOUND, "Not found");
     };
     let mut b = Response::builder()
@@ -222,6 +295,31 @@ async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Re
         body
     };
     b.body(body).unwrap_or_default()
+}
+
+/// Linux: the page is a local document viewer, so tell WebKitGTK to keep its memory caches small
+/// (CacheModel::DocumentViewer: no in-memory page cache, minimal decoded-image cache; scan tiles come from
+/// local files and are cheap to read again) and to draw without accelerated compositing.
+#[cfg(target_os = "linux")]
+fn linux_webview_memory(w: &tauri::WebviewWindow) {
+    let _ = w.with_webview(|wv| {
+        use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
+        let view = wv.inner();
+        if let Some(ctx) = view.context() {
+            ctx.set_cache_model(CacheModel::DocumentViewer);
+        }
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_page_cache(false);
+            // Accelerated compositing keeps large graphics buffers per layer (in RAM when the GL driver is software,
+            // as under Xvfb or on many VMs) and saves nothing for a page of flat tiles and lists: measured 316 MiB
+            // instead of 460 MiB with 3 scans open. RETRO_INDIA_MAPS_GPU=1 leaves WebKitGTK's default on.
+            if std::env::var_os("RETRO_INDIA_MAPS_GPU").is_none() {
+                settings.set_hardware_acceleration_policy(
+                    webkit2gtk::HardwareAccelerationPolicy::Never,
+                );
+            }
+        }
+    });
 }
 
 fn data_root(app: &tauri::App) -> Result<(PathBuf, bool), Box<dyn std::error::Error>> {
@@ -268,7 +366,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";
@@ -307,7 +405,7 @@ fn main() {
                     ));
                 }
             }
-            win
+            let main_window = win
                 .title("Retro India Maps")
                 .inner_size(1100.0, 800.0)
                 .min_inner_size(360.0, 520.0)
@@ -328,6 +426,8 @@ fn main() {
                 // the page never needs the webview's own download manager
                 .on_download(|_webview, _event| false)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            linux_webview_memory(&main_window);
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -1,6 +1,6 @@
 {
   "name": "retro-india-maps",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Retro India Maps: a directory of old Survey of India and US Army Map Service sheets, places and railway stations of India, with Wikipedia summaries. Android app (Capacitor), Linux and Windows desktop app (Tauri, Rust) and web app.",
   "scripts": {
     "vendor": "node tools/copy_vendor.mjs",

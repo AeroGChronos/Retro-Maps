@@ -6,16 +6,18 @@ Source: https://github.com/AeroGChronos/Retro-Maps
 Files: *
 Copyright: 2026 AeroGChronos and Retro India Maps contributors
 License: MIT
-Comment: Application code (resources/app.asar). Map data, catalogue and gazetteer
- attributions are listed in NOTICE.md inside the source repository and on the
- app's About page. Survey of India sheets dated 1966 or later may still be under
- Government of India / Survey of India copyright whatever the scan's label says.
-
-Files: opt/Retro?India?Maps/*
-Copyright: The Electron and Chromium authors
-License: MIT and BSD-3-Clause and others
-Comment: Electron runtime. Full licence texts: /opt/Retro India Maps/LICENSE.electron.txt
- and /opt/Retro India Maps/LICENSES.chromium.html
+Comment: The program (/usr/bin/retro-india-maps, a Tauri 2 / Rust binary with the
+ app's web files built in). Map data, catalogue and gazetteer attributions are
+ listed in NOTICE.md inside the source repository and on the app's About page.
+ Survey of India sheets dated 1966 or later may still be under Government of
+ India / Survey of India copyright whatever the scan's label says.
+ .
+ The program includes Rust crates under MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib,
+ Unicode-3.0, MPL-2.0 and IJG terms (Tauri, wry, reqwest, rustls, tokio, serde,
+ zune-jpeg, jpeg-encoder and their dependencies); see NOTICE.md in the source
+ repository. The viewer's JPEG tile encoder is based in part on the work of the
+ Independent JPEG Group. The web view is the system's WebKitGTK (LGPL-2.1),
+ installed as a separate package.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy

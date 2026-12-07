@@ -25,6 +25,8 @@
     stat: (directory, path) => call('stat', target(directory, path)),
     remove: (directory, path) => call('remove', target(directory, path)),
     fileUrl: (directory, path) => call('file_url', target(directory, path)),
+    // {width, height, tileSize, maxZoom, url}: the scan cut into 256 px tiles (made on save, or now on first open)
+    tiles: (directory, path) => call('tiles', target(directory, path)),
     onProgress(cb) {
       if (typeof cb !== 'function') return () => {};
       listeners.add(cb);

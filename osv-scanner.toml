@@ -1,5 +1,5 @@
 # OSV-Scanner configuration (https://google.github.io/osv-scanner/configuration/).
-# Accepted findings, reviewed for v1.2.0 (see the audit notes in SECURITY.md). Each one expires so it is looked at again.
+# Accepted findings, reviewed for v1.2.1 (see the audit notes in SECURITY.md). Each one expires so it is looked at again.
 #
 # npm, dev-only: tar 6 / glob 9 / minimatch 8 come only with @capacitor/cli 6 (the build-time Capacitor CLI). It uses tar to
 # unpack its own bundled template archives during `cap sync`, never downloaded or user archives, and nothing of it ships

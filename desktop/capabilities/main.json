@@ -1,13 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The app's own page in the main window may call the four file commands, nothing else (no plugins, no shell, no fs).",
-  "windows": ["main"],
+  "description": "The app's own page in the main window may call the five file commands, nothing else (no plugins, no shell, no fs).",
+  "windows": [
+    "main"
+  ],
   "local": true,
   "permissions": [
     "allow-download",
     "allow-stat",
     "allow-remove",
-    "allow-file-url"
+    "allow-file-url",
+    "allow-tiles"
   ]
 }

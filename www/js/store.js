@@ -27,7 +27,7 @@
   const plugin = name => DK ? (DESKTOP_PLUGINS[name] || null) : capNative ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
   const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rimfile://localhost/… or http://rimfile.localhost/… on desktop)
-  const VERSION = '1.2.0';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const VERSION = '1.2.1';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
   const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
   const PLATFORM = DK ? ({win32: 'Windows', darwin: 'macOS'}[DK.platform] || 'Linux') : 'Android';
   const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/src/policy.rs builds the same string
@@ -135,7 +135,9 @@
       await FS.deleteFile({path, directory}).catch(() => {});
       throw new Error('Server did not return a map image (' + ((st && st.size) || 0) + ' bytes). The source may be blocking automated downloads.');
     }
-    const bad = await checkJpeg(path, directory);
+    // The desktop app's Rust side already checks the JPEG start and end before it keeps the file; reading it back
+    // here would only copy the whole scan into the web view's memory.
+    const bad = DK ? null : await checkJpeg(path, directory);
     if (bad) {
       await FS.deleteFile({path, directory}).catch(() => {});
       throw new Error('Downloaded file rejected: ' + bad + '.');
@@ -210,6 +212,17 @@
       for (const old of keep.slice(6)) await FS.deleteFile({path: old, directory: 'CACHE'}).catch(() => {});
       LS.set('rim.viewcache', keep.slice(0, 6));
       const r = await FS.getUri({path, directory: 'CACHE'}); return toSrc(r.uri);
+    },
+    // Desktop only: the scan as a tile pyramid ({width, height, tileSize, maxZoom, url}), so the web view decodes only
+    // the tiles on screen. Saved sheets use their saved file; others are fetched into the view cache first.
+    // Returns null where tiles are not available (Android, web): the caller then shows a downscaled image instead.
+    tilesAvailable: !!(DK && DK.tiles),
+    async tiles(sheet, onProgress) {
+      if (!DK || !DK.tiles) return null;
+      const d = S.downloads()[sheet.id];
+      if (d) return DK.tiles('DATA', 'sheets/' + d.f);
+      await S.fetchTemp(sheet, onProgress);
+      return DK.tiles('CACHE', 'view/' + fname(sheet.id));
     },
     // ---- saved places (bookmarks; their Wikipedia summaries are kept for offline use)
     savedPlaces: () => LS.get('rim.places', []),

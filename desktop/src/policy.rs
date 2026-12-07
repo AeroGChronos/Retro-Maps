@@ -66,6 +66,14 @@ impl Target {
     pub fn file(&self, root: &Path) -> PathBuf {
         root.join(self.dir.folder()).join(&self.name)
     }
+    /// File name without .jpg (names are validated, so this is plain [a-z0-9_]).
+    pub fn stem(&self) -> &str {
+        self.name.strip_suffix(".jpg").unwrap_or(&self.name)
+    }
+    /// The scan's zoom pyramid: <root>/tiles/<sheets|view>/<stem>
+    pub fn tiles_dir(&self, root: &Path) -> PathBuf {
+        root.join("tiles").join(self.dir.prefix()).join(self.stem())
+    }
 }
 
 fn https_host(u: &str) -> Option<String> {
@@ -145,6 +153,51 @@ pub fn file_url(t: &Target, windows: bool) -> String {
     } else {
         format!("{FILE_SCHEME}://localhost/{}/{}", t.dir.prefix(), t.name)
     }
+}
+
+/// Leaflet URL template for a scan's tiles ({z}, {x}, {y} are filled in by Leaflet).
+pub fn tile_url(t: &Target, windows: bool) -> String {
+    let base = if windows {
+        format!("http://{FILE_SCHEME}.localhost")
+    } else {
+        format!("{FILE_SCHEME}://localhost")
+    };
+    format!(
+        "{base}/tiles/{}/{}/{{z}}/{{x}}_{{y}}.jpg",
+        t.dir.prefix(),
+        t.stem()
+    )
+}
+
+fn small_number(s: &str, max_digits: usize) -> Option<u32> {
+    (!s.is_empty() && s.len() <= max_digits && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+/// /tiles/<sheets|view>/<stem>/<z>/<x>_<y>.jpg -> the tile file, relative to the data root.
+pub fn tile_from_uri_path(path: &str) -> Option<PathBuf> {
+    let mut it = path.strip_prefix("/tiles/")?.split('/');
+    let (pre, stem, z, file) = (it.next()?, it.next()?, it.next()?, it.next()?);
+    if it.next().is_some() {
+        return None;
+    }
+    let dir = match pre {
+        "sheets" => "DATA",
+        "view" => "CACHE",
+        _ => return None,
+    };
+    let t = check_target(dir, &format!("{pre}/{stem}.jpg"))?;
+    let z = small_number(z, 2).filter(|z| *z <= 24)?;
+    let (x, y) = file.strip_suffix(".jpg")?.split_once('_')?;
+    let (x, y) = (small_number(x, 5)?, small_number(y, 5)?);
+    Some(
+        PathBuf::from("tiles")
+            .join(pre)
+            .join(t.stem())
+            .join(z.to_string())
+            .join(format!("{x}_{y}.jpg")),
+    )
 }
 
 /// /<sheets|view>/<name> -> target
@@ -456,6 +509,53 @@ mod tests {
             "--remote-debugging-address=1",
         ] {
             assert_eq!(devtools_port(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn tile_paths_and_urls() {
+        let t = check_target("DATA", "sheets/s_ab12_ng_45_1.jpg").unwrap();
+        assert_eq!(t.stem(), "s_ab12_ng_45_1");
+        assert_eq!(
+            t.tiles_dir(Path::new("/r")),
+            PathBuf::from("/r/tiles/sheets/s_ab12_ng_45_1")
+        );
+        assert_eq!(
+            tile_url(&t, false),
+            "rimfile://localhost/tiles/sheets/s_ab12_ng_45_1/{z}/{x}_{y}.jpg"
+        );
+        assert_eq!(
+            tile_url(&t, true),
+            "http://rimfile.localhost/tiles/sheets/s_ab12_ng_45_1/{z}/{x}_{y}.jpg"
+        );
+        let c = check_target("CACHE", "view/s_1.jpg").unwrap();
+        assert_eq!(
+            c.tiles_dir(Path::new("/r")),
+            PathBuf::from("/r/tiles/view/s_1")
+        );
+        assert_eq!(
+            tile_from_uri_path("/tiles/sheets/s_ab12_ng_45_1/6/12_3.jpg"),
+            Some(PathBuf::from("tiles/sheets/s_ab12_ng_45_1/6/12_3.jpg"))
+        );
+        assert_eq!(
+            tile_from_uri_path("/tiles/view/s_1/0/0_0.jpg"),
+            Some(PathBuf::from("tiles/view/s_1/0/0_0.jpg"))
+        );
+        for bad in [
+            "/tiles/sheets/s_ab12/6/12_3.png",
+            "/tiles/sheets/../6/1_1.jpg",
+            "/tiles/sheets/s_ab12/../../x/1_1.jpg",
+            "/tiles/sheets/s_AB12/6/1_1.jpg",
+            "/tiles/other/s_ab12/6/1_1.jpg",
+            "/tiles/sheets/s_ab12/25/1_1.jpg",
+            "/tiles/sheets/s_ab12/6/123456_1.jpg",
+            "/tiles/sheets/s_ab12/6/-1_1.jpg",
+            "/tiles/sheets/s_ab12/6/1_1.jpg/x",
+            "/tiles/sheets/s_ab12/6/1.jpg",
+            "/tiles/sheets/s_ab12/info.json",
+            "/sheets/s_ab12/6/1_1.jpg",
+        ] {
+            assert_eq!(tile_from_uri_path(bad), None, "{bad}");
         }
     }
 }

@@ -1,6 +1,7 @@
 // Memory use of a packaged desktop build on Linux (run under xvfb): total PSS and RSS over the app's whole process tree
 // (UI process plus its web/network/GPU/zygote helpers; the WebDriver/CDP tooling is excluded), at idle on the home screen
-// and after saving and opening 3 real UT Austin scans in the viewer one after another (the third stays open).
+// after saving and opening 3 real UT Austin scans in the viewer one after another (the third stays open), and after
+// closing the viewer.
 // Usage: xvfb-run -a -s "-screen 0 1280x900x24" node tools/measure_ram.mjs tauri <AppImage|binary>
 //        xvfb-run -a -s "-screen 0 1280x900x24" node tools/measure_ram.mjs electron <v1.1.3 AppImage>
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process';
@@ -39,9 +40,11 @@ for (const id of ids) {
 }
 await sleep(10000);
 const three = measure('3 sheets saved and opened in the viewer one after another (third still open), 10 s settle');
+await go('#/maps'); await sleep(10000);
+const closed = measure('viewer closed, back on the home screen, 10 s settle');
 const saved = await d.eval(() => Object.values(RIM.ST.downloads()).map(r => r.no + ':' + r.bytes));
 console.log(JSON.stringify({ kind, sheets: saved }));
-fs.writeFileSync(path.join(process.env.RAM_OUT || '.', `ram-${kind}.json`), JSON.stringify({ kind, bin: path.basename(bin), idle: { pss: idle.pssMB, rss: idle.rssMB, procs: idle.procs }, three: { pss: three.pssMB, rss: three.rssMB, procs: three.procs }, sheets: saved }, null, 1));
+fs.writeFileSync(path.join(process.env.RAM_OUT || '.', `ram-${kind}.json`), JSON.stringify({ kind, bin: path.basename(bin), idle: { pss: idle.pssMB, rss: idle.rssMB, procs: idle.procs }, three: { pss: three.pssMB, rss: three.rssMB, procs: three.procs }, closed: { pss: closed.pssMB, rss: closed.rssMB, procs: closed.procs }, sheets: saved }, null, 1));
 if (stopElectron) await stopElectron(); else await d.close();
 await sleep(1000); fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(0);

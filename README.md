@@ -28,22 +28,23 @@ The same app runs on Linux as a desktop program. Since 1.2.0 it is a small Rust 
 
 **.deb** (about 3 MB; uses the system's WebKitGTK)
 ```bash
-sudo apt install ./RetroIndiaMaps-1.2.0-amd64.deb
+sudo apt install ./RetroIndiaMaps-1.2.1-amd64.deb
 ```
 It needs `libwebkit2gtk-4.1-0` (Ubuntu 22.04+, Debian 12+; apt installs it), puts the program in `/usr/bin/retro-india-maps`, adds *Retro India Maps* to the applications menu (Education) and can be removed with `sudo apt remove retro-india-maps`.
 
-**AppImage** (about 90 MB, because it carries its own WebKitGTK)
+**AppImage** (about 80 MB, because it carries its own WebKitGTK)
 ```bash
-chmod +x RetroIndiaMaps-1.2.0-x86_64.AppImage
-./RetroIndiaMaps-1.2.0-x86_64.AppImage
+chmod +x RetroIndiaMaps-1.2.1-x86_64.AppImage
+./RetroIndiaMaps-1.2.1-x86_64.AppImage
 ```
 * It is built on Ubuntu 24.04, so it needs a system at least that new (glibc 2.39: Ubuntu 24.04+, Debian 13+, Fedora 40+). On older systems use the .deb.
-* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.2.0-x86_64.AppImage --appimage-extract-and-run`.
+* AppImages need FUSE 2. Ubuntu 22.04 and later don't install it by default: `sudo apt install libfuse2` (on Ubuntu 24.04 the package is `libfuse2t64`). Or skip FUSE: `./RetroIndiaMaps-1.2.1-x86_64.AppImage --appimage-extract-and-run`.
 
 **Check the download.** Compare `sha256sum <file>` with the release's `SHA256SUMS` file (`sha256sum -c SHA256SUMS --ignore-missing`). The Linux packages are not code-signed.
 
 **How the desktop app differs from the Android app**
-* Saved sheets go to `~/.local/share/com.aerogenin.retroindiamaps/sheets/` (the AppImage and the .deb share it). Saved places, the Wikipedia cache and settings are in `…/webview/` in the same folder.
+* Saved sheets go to `~/.local/share/com.aerogenin.retroindiamaps/sheets/` (the AppImage and the .deb share it), and their viewer tiles to `…/tiles/` (about the size of the scan again). Saved places, the Wikipedia cache and settings are in `…/webview/` in the same folder.
+* The viewer loads only the tiles on screen, so even the biggest scans open at full resolution in little memory. WebKitGTK draws without accelerated compositing to save memory; if panning feels slow on your machine, start the app with `RETRO_INDIA_MAPS_GPU=1`.
 * **Upgrading from 1.1.x (Electron):** the old data in `~/.config/Retro India Maps/` is not moved over. Save your sheets again (or copy the `.jpg` files from the old `sheets/` folder into the new one first; saving a sheet whose file is already there takes no download).
 * Scans are downloaded by the app itself with its own User-Agent, as on Android, so UT Austin and Zenodo sheets both open and save. The app does not try to get past any bot check.
 * **"Near me"** needs a location service, which most Linux desktops don't offer. When there's no position, the app says so and puts the cursor in the search box: type a town, station or coordinates (`26.71, 88.43`).
@@ -51,10 +52,10 @@ chmod +x RetroIndiaMaps-1.2.0-x86_64.AppImage
 * Zoom the viewer with the mouse wheel or a double-click. The window can be resized, and **Ctrl + / Ctrl −** zoom the whole interface.
 
 ## Windows (portable .exe)
-One self-contained file: `RetroIndiaMaps-1.2.0-portable-x64.exe` from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page (`…-portable-arm64.exe` for Windows on ARM). There's no installer and you don't need admin rights. Double-click it, or keep it on a USB stick. Windows 10 and 11 are supported.
+One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Releases](https://github.com/AeroGChronos/Retro-Maps/releases) page (`…-portable-arm64.exe` for Windows on ARM). There's no installer and you don't need admin rights. Double-click it, or keep it on a USB stick. Windows 10 and 11 are supported.
 
 * **It uses Microsoft Edge WebView2**, which is part of Windows 10 (current updates) and Windows 11. If it is missing or turned off, the app says so and offers to open Microsoft's [WebView2 download page](https://developer.microsoft.com/microsoft-edge/webview2/) instead of failing silently.
-* **SmartScreen warning.** The .exe isn't code-signed (no certificate is used), so Windows shows *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. Check the file first with `certutil -hashfile RetroIndiaMaps-1.2.0-portable-x64.exe SHA256` (or PowerShell `Get-FileHash`) against the release's `SHA256SUMS`.
+* **SmartScreen warning.** The .exe isn't code-signed (no certificate is used), so Windows shows *"Windows protected your PC"* the first time. Click **More info**, then **Run anyway**. Check the file first with `certutil -hashfile RetroIndiaMaps-1.2.1-portable-x64.exe SHA256` (or PowerShell `Get-FileHash`) against the release's `SHA256SUMS`.
 * **Where your data goes (portable mode).** If the folder holding the .exe can be written, the app keeps everything in a **`RetroIndiaMaps-data`** folder next to the .exe: saved sheets (`RetroIndiaMaps-data\sheets\`), and saved places, the Wikipedia cache and settings (`RetroIndiaMaps-data\webview\`). It creates the folder on first start. Copy the .exe together with that folder and your saved maps go with it, for example on a USB stick.
 * If that folder can't be written (for example the .exe sits in `C:\Program Files` or on a read-only stick), the app falls back to `%APPDATA%\com.aerogenin.retroindiamaps\` instead. To force portable mode, make a `RetroIndiaMaps-data` folder next to the .exe in a place you can write to.
 * **Upgrading from 1.1.x:** the scan files in `RetroIndiaMaps-data\sheets\` stay where they are, but the list of saved sheets and places was kept by the old Electron app. Save the sheets again; files that are already there are reused without downloading them again.
@@ -67,6 +68,14 @@ One self-contained file: `RetroIndiaMaps-1.2.0-portable-x64.exe` from the [Relea
 * **Privacy.** The app collects nothing. See [`PRIVACY.md`](PRIVACY.md) for the outside services it contacts and how location is used. Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## Changelog
+
+### 1.2.1: Linux desktop memory fix (tiled viewer)
+* **The desktop viewer now shows scans as tiles.** When a sheet is saved (or first opened), the Rust side cuts it once into a zoom pyramid of 256 px JPEG tiles under `tiles/` in the data folder, and the viewer loads only the tiles on screen. The web view never decodes a whole scan any more, and big scans are shown at **full resolution** instead of being reduced to 4096 px. Sheets saved with 1.2.0 are tiled the first time they are opened (a few seconds for a large scan); deleting a sheet deletes its tiles.
+* **Memory on Linux** (AppImage, three large AMS scans opened one after another): **about 320 MiB instead of 1,610 MiB** in 1.2.0 and 557 MiB in the Electron-based 1.1.3, and it no longer grows with each scan or stays high after closing the viewer. Measured with `tools/measure_ram.mjs`; details in the release notes.
+* Linux: WebKitGTK is told to keep small memory caches (document-viewer cache model) and to draw without accelerated compositing, which only held large graphics buffers for this flat page. Set `RETRO_INDIA_MAPS_GPU=1` to get WebKitGTK's default back.
+* The app process hands memory used for tiling back to the system straight away (glibc `malloc_trim`), and the desktop app no longer reads each saved scan back into the web view to check it (the Rust side already checks that it is a complete JPEG).
+* The page can now call five Rust commands (the new one, `tiles`, returns a scan's tile pyramid); tiles are served only from validated `/tiles/<sheets|view>/<name>/<z>/<x>_<y>.jpg` paths. New Rust and end-to-end tests cover tiling, lazy tiling of older saves and deletion.
+* Android and the web app are unchanged (the APK is rebuilt for the version number: versionCode 8, same signing key).
 
 ### 1.2.0: desktop app rewritten in Rust (Tauri 2), audits in CI
 * **The Linux and Windows apps are now Tauri 2 programs** (a ~6 MB Rust binary plus the system web view: WebKitGTK on Linux, Edge WebView2 on Windows) instead of Electron. The .deb drops from 101 MB to about 3 MB and the Windows .exe from 104 MB to a few MB; the AppImage still carries WebKitGTK, so it only drops from 125 MB to about 90 MB. Sizes and memory measurements are in the release notes.
@@ -259,7 +268,7 @@ cargo build --manifest-path desktop/Cargo.toml && xvfb-run -a npm run test:deskt
 * **Sheet footprints are approximate.** They come from sheet numbers, not from the printed neatlines, so a sheet may cover a few hundred metres more or less than listed.
 * **Wikipedia matches are best-effort.** A town can get no article, or a neighbouring one; some DHR halts have no article at all.
 * **Offline base map.** OpenStreetMap tiles aren't downloaded in bulk (tile policy), so the locator map is blank offline.
-* **Large scans.** Big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched. On Android a scan whose size can't be read is refused rather than risked.
+* **Large scans.** On Android and in the web app, big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched, and on Android a scan whose size can't be read is refused rather than risked. The desktop app shows them at full size as tiles; the tiles take about as much disk space as the scan itself.
 * **Location on Linux.** Most Linux desktops have no location service for the web view, so "near me" usually asks you to type a place instead.
 * **Linux web view sandbox.** WebKitGTK's own process sandbox (bubblewrap) is not switched on by Tauri, so on Linux the web content process is not OS-sandboxed the way Chromium's renderer was in 1.1.x. The page only ever loads the app's own bundled files under a strict CSP and can call only the four checked commands. WebView2 on Windows keeps Chromium's sandbox.
 * **Gazetteer positions.** Historic-site positions such as Siliguri Road and Kishanganj City are approximate, and marked as such.
