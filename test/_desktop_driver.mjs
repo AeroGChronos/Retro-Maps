@@ -49,12 +49,13 @@ async function webdriver(bin, env, args) {
 async function cdp(bin, env, args) {
   const { chromium } = await import('playwright');
   const port = await freePort();
-  env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
+  // release builds: WebView2's own environment variable; debug test builds also take RIM_TEST_CDP_PORT
+  env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, RIM_TEST_CDP_PORT: String(port) };
   const proc = spawn(bin, args || [], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: !WIN });
   let log = ''; proc.stderr.on('data', d => { log += d; });
   let browser = null, page = null;
   for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null); }
-  if (!browser) { killTree(proc); throw new Error('could not connect to the app over CDP\n' + log.slice(-1500)); }
+  if (!browser) { killTree(proc); throw new Error(`could not connect to the app over CDP (app ${proc.exitCode === null ? 'still running' : 'exited with ' + proc.exitCode})\n` + log.slice(-1500)); }
   for (let i = 0; i < 60 && !page; i++) { page = browser.contexts().flatMap(c => c.pages()).find(p => /^(https?:\/\/tauri\.localhost|tauri:)/.test(p.url())); if (!page) await sleep(500); }
   if (!page) { killTree(proc); throw new Error('no app page'); }
   return {

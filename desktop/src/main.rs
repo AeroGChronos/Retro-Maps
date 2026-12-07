@@ -246,6 +246,14 @@ fn main() {
                 if let Ok(js) = std::env::var("RIM_TEST_INIT") {
                     win = win.initialization_script(js);
                 }
+                // Windows tests drive WebView2 over its DevTools port (wry's default arguments kept).
+                if let Ok(port) = std::env::var("RIM_TEST_CDP_PORT") {
+                    if let Ok(port) = port.parse::<u16>() {
+                        win = win.additional_browser_args(&format!(
+                            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                        ));
+                    }
+                }
             }
             win
                 .title("Retro India Maps")
