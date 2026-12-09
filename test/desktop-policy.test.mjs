@@ -102,9 +102,9 @@ const sheet = {id: 'ams:nc-43-03', u: 'https://maps.lib.utexas.edu/maps/ams/indi
 const meta = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)[1];
 ok('CSP: tauri.conf.json sets the same policy as the meta tag', conf.app.security.csp === meta);
 ok('CSP: scripts only from the app, no eval, no plugins/objects, no base or form targets', /script-src 'self';/.test(meta) && !/unsafe-eval|wasm-unsafe|\*\s*;|script-src[^;]*https?:/.test(meta) && /object-src 'none'/.test(meta) && /base-uri 'none'/.test(meta) && /form-action 'none'/.test(meta));
-ok('CSP: network only to https Wikipedia/Wikimedia, the two scan hosts, OSM tiles, plus the app\'s own ipc: and rimfile:', (() => {
+ok('CSP: network only to https Wikipedia/Wikimedia, the two scan hosts, OSM and EOxCloudless tiles, plus the app\'s own ipc: and rimfile:', (() => {
   const srcs = meta.split(';').filter(d => /^(img|connect)-src/.test(d.trim())).flatMap(d => d.trim().split(/\s+/).slice(1));
-  return srcs.every(s => ["'self'", 'data:', 'blob:', 'ipc:', 'http://ipc.localhost', 'rimfile:', 'http://rimfile.localhost', 'https://tile.openstreetmap.org', 'https://*.wikimedia.org', 'https://*.wikipedia.org', 'https://zenodo.org', 'https://maps.lib.utexas.edu'].includes(s)); })());
+  return srcs.includes('https://tiles.maps.eox.at') && !/connect-src[^;]*eox/.test(meta) && srcs.every(s => ["'self'", 'data:', 'blob:', 'ipc:', 'http://ipc.localhost', 'rimfile:', 'http://rimfile.localhost', 'https://tile.openstreetmap.org', 'https://tiles.maps.eox.at', 'https://*.wikimedia.org', 'https://*.wikipedia.org', 'https://zenodo.org', 'https://maps.lib.utexas.edu'].includes(s)); })());
 ok('CSP modification and prototype freezing: Tauri adds script hashes, Object.prototype is frozen', !conf.app.security.dangerousDisableAssetCspModification && conf.app.security.freezePrototype === true);
 ok('no remote content: the app loads only bundled www/ files; no devUrl, no remote capability URLs', conf.build.frontendDist === '../www' && !conf.build.devUrl && !cap.remote && cap.local === true);
 ok('capabilities: one capability, main window only, exactly the five app commands', JSON.stringify(conf.app.security.capabilities) === '["main"]' && JSON.stringify(cap.windows) === '["main"]' &&

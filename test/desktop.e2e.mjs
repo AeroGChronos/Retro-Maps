@@ -11,6 +11,7 @@ const BIN = path.resolve(process.argv[3] || `desktop/target/debug/retro-india-ma
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const UA = `RetroIndiaMaps/${pkg.version} (${WIN ? 'Windows' : 'Linux'}; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`;
 const BIG = fs.readFileSync('test/fixtures/bigsheet.jpg');
+const AMS = fs.readFileSync('test/fixtures/amssheet.jpg');   // synthetic AMS-style sheet: collar, frame, neatline, grid
 const APP_RE = /^(tauri:\/\/localhost\/|https?:\/\/tauri\.localhost\/)/;
 
 /* fixture server standing in for maps.lib.utexas.edu and zenodo.org */
@@ -19,7 +20,8 @@ const srv = http.createServer((req, res) => {
   hits.push({ url: req.url, ua: req.headers['user-agent'] });
   if (/botcheck|nc-43-04/.test(req.url)) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Making sure you are not a bot</title>' + 'x'.repeat(200000)); }
   if (/redirect-away/.test(req.url)) { res.writeHead(302, { location: 'https://evil.example/x.jpg' }); return res.end(); }
-  res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': BIG.length }); res.end(BIG);
+  const body = /ng46-11/.test(req.url) ? AMS : BIG;
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': body.length }); res.end(body);
 });
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 const FIX = `http://127.0.0.1:${srv.address().port}`;
@@ -82,7 +84,7 @@ await shot(d, '01-home-about');
 
 /* ---------- 2. browse and search ---------- */
 await d.go('#/maps');
-await d.eval(() => { [...document.querySelectorAll('#screen .row')].find(r => /U\.S\. Army Map Service/.test(r.textContent)).click(); return true; });
+await d.eval(() => { [...document.querySelectorAll('#side .row, #screen .row')].find(r => /U\.S\. Army Map Service/.test(r.textContent)).click(); return true; });
 await d.waitFor(() => /#\/(src|series)\//.test(location.hash) && document.body.dataset.at === location.hash);
 ok('browse: AMS collection opens', /NG 45|NH 45|304|Series U502/.test(await d.text()));
 await d.click('#tabs a[data-tab=stations]'); await d.waitFor(() => /#\/stations/.test(location.hash) && document.body.dataset.at === location.hash);
@@ -155,6 +157,24 @@ ok('rimfile: only serves saved scans', await d.eval(async u => { const base = u.
 await sleep(500); await shot(d, '04-viewer-saved');
 await d.go('#/maps');
 ok('viewer: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('#vMap img') && !document.body.dataset.viewer && document.querySelector('#viewer').classList.contains('hidden')));
+
+/* ---------- 6b. 1.3.1: wide layout and the sheet on satellite imagery ---------- */
+ok('wide window: three-pane layout with a list pane and a divider', await d.eval(() => document.body.classList.contains('wide') && getComputedStyle(document.querySelector('#side')).display === 'block' && getComputedStyle(document.querySelector('#splitL')).display === 'block'));
+const ovId = await d.eval(() => RIM.D.sheets.find(s => s.no === 'NG 46-11').id);
+await d.go('#/overlay/' + encodeURIComponent(ovId));
+await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
+await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
+const ov = await d.eval(() => { const imgs = [...document.querySelectorAll('.rim-warp img')]; return { how: document.body.dataset.overlay, n: imgs.length, rim: imgs.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)), bent: imgs.every(i => /matrix3d/.test(i.style.transform)), clip: /polygon/.test(document.querySelector('.rim-warp').style.clipPath), att: /EOxCloudless/.test(document.querySelector('.leaflet-control-attribution').textContent), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; });
+ok('overlay: sheet placed from its number, collar trimmed at the detected neatline (scan read from rimfile tiles via CORS)', ov.how === 'neatline' && ov.saved, JSON.stringify(ov));
+ok('overlay: the scan is drawn as rimfile tiles bent onto the map, clipped to the neatline, with the satellite credit', ov.n > 0 && ov.rim && ov.bent && ov.clip && ov.att, JSON.stringify(ov));
+const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.getCenter(), key = 'rim.ov.' + RIM.current().id, n = () => (JSON.parse(localStorage.getItem(key)).pins || []).length;
+  o.pin(); m.fire('click', { latlng: c }); m.fire('click', { latlng: L.latLng(c.lat + 0.01, c.lng + 0.01) }); const one = n();
+  o.opacity(-0.2); const op = document.querySelector('.leaflet-sheet-pane').style.opacity; o.swipe(); const sw = /polygon/.test(document.querySelector('.leaflet-sheet-pane').style.clipPath); o.swipe();
+  o.undo(); return { one, after: n(), op, sw }; });
+ok('overlay: pin a spot saves a pin for the sheet, undo removes it; opacity and swipe work', pin.one === 1 && pin.after === 0 && +pin.op < 0.75 && pin.sw, JSON.stringify(pin));
+await sleep(800); await shot(d, '05-overlay');
+await d.go('#/maps');
+ok('overlay: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('.rim-warp') && !document.body.dataset.overlay && document.querySelector('#viewer').classList.contains('hidden')));
 ok('no page errors so far', (await d.errors()).length === 0, (await d.errors()).join(' | '));
 
 /* ---------- 7. near me: no location service → type a place ---------- */

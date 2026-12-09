@@ -1,0 +1,242 @@
+/* Retro India Maps — placing old survey sheets on a modern map (MIT).
+   Pure functions, shared by the desktop and Android builds and by the Node tests:
+   - amsBounds: a sheet's latitude/longitude block from its IMW sheet number (NG 45-7 → 26–27°N, 87–88.5°E)
+   - detectNeatline: finds the sheet's inner border (the neatline) in a scan, so the collar can be trimmed off
+   - polyconic + Molodensky: the AMS sheets are polyconic on the Everest spheroid (Indian datum); converted to WGS84
+   - Georef: scan pixel ⇄ WGS84 latitude/longitude, with optional pins (2: similarity, 3+: affine) */
+(function (G) {
+  'use strict';
+  const D2R = Math.PI / 180;
+
+  /* ---------- IMW sheet numbers ---------- */
+  // "NG 45-7": N hemisphere, band G (24–28°), zone 45 (84–90°E); a 1:250,000 sheet is one of 16 cells (4 rows of 1°, 4 columns of 1.5°), numbered west→east, north→south.
+  function amsBounds(no) {
+    const m = /^\s*([NS])([A-V])\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$/i.exec(String(no || ''));
+    if (!m) return null;
+    const band = m[2].toUpperCase().charCodeAt(0) - 65, zone = +m[3], k = +m[4];
+    if (zone < 1 || zone > 60 || k < 1 || k > 16) return null;
+    const row = Math.floor((k - 1) / 4), col = (k - 1) % 4, west0 = (zone - 31) * 6;
+    if (m[1].toUpperCase() === 'N') { const north = band * 4 + 4 - row; return [north - 1, west0 + col * 1.5, north, west0 + col * 1.5 + 1.5]; }
+    const north = -band * 4 - row; return [north - 1, west0 + col * 1.5, north, west0 + col * 1.5 + 1.5];
+  }
+
+  /* ---------- ellipsoids, polyconic, datum ---------- */
+  const ELL = {
+    wgs84: {a: 6378137, f: 1 / 298.257223563},
+    everest1830: {a: 6377276.345, f: 1 / 300.8017},
+    everest1956: {a: 6377301.243, f: 1 / 300.8017},
+  };
+  // NIMA TR8350.2 "Indian (India, Nepal)" datum → WGS84 (Everest 1956 spheroid), ±12/10/15 m.
+  const INDIAN = {ell: ELL.everest1956, dx: 295, dy: 736, dz: 257};
+  // Standard Molodensky shift (lat/lon in degrees, height ignored). sign=+1: local → WGS84, -1: WGS84 → local.
+  function molodensky(lat, lon, sign, P) {
+    P = P || INDIAN; const from = sign > 0 ? P.ell : ELL.wgs84, to = sign > 0 ? ELL.wgs84 : P.ell;
+    const dx = sign * P.dx, dy = sign * P.dy, dz = sign * P.dz;
+    const a = from.a, f = from.f, da = to.a - a, df = to.f - f, e2 = 2 * f - f * f;
+    const p = lat * D2R, l = lon * D2R, sp = Math.sin(p), cp = Math.cos(p), sl = Math.sin(l), cl = Math.cos(l);
+    const Rn = a / Math.sqrt(1 - e2 * sp * sp), Rm = a * (1 - e2) / Math.pow(1 - e2 * sp * sp, 1.5);
+    const dp = (-dx * sp * cl - dy * sp * sl + dz * cp + da * (Rn * e2 * sp * cp) / a + df * (Rm / (1 - f) + Rn * (1 - f)) * sp * cp) / Rm;
+    const dl = (-dx * sl + dy * cl) / (Rn * cp);
+    const out = [lat + dp / D2R, lon + dl / D2R];
+    if (sign > 0 || P.exact === false) return out;
+    // WGS84 → local: refine so that the forward shift of the result gives back the input exactly
+    let q = out; for (let i = 0; i < 3; i++) { const f = molodensky(q[0], q[1], 1, P); q = [q[0] + lat - f[0], q[1] + lon - f[1]]; }
+    return q;
+  }
+  // Polyconic (American) forward, metres; lat0 = 0, central meridian lon0 (Snyder, Map Projections — A Working Manual, eq. 7-1…).
+  function polyconic(lat, lon, lon0, ell) {
+    ell = ell || INDIAN.ell; const a = ell.a, e2 = 2 * ell.f - ell.f * ell.f;
+    const p = lat * D2R, dl = (lon - lon0) * D2R;
+    const M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256) * p - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * p) + (15 * e2 * e2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * p) - (35 * e2 ** 3 / 3072) * Math.sin(6 * p));
+    if (Math.abs(p) < 1e-12) return [a * dl, 0];
+    const sp = Math.sin(p), N = a / Math.sqrt(1 - e2 * sp * sp), cot = 1 / Math.tan(p), E = dl * sp;
+    return [N * cot * Math.sin(E), M + N * cot * (1 - Math.cos(E))];
+  }
+
+  /* ---------- linear algebra ---------- */
+  function solve(A, b) {   // Gaussian elimination with partial pivoting; A is n×n (array of rows)
+    const n = b.length, M = A.map((r, i) => r.slice().concat([b[i]]));
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-14) return null; [M[c], M[p]] = [M[p], M[c]];
+      for (let r = 0; r < n; r++) if (r !== c) { const k = M[r][c] / M[c][c]; for (let j = c; j <= n; j++) M[r][j] -= k * M[c][j]; }
+    }
+    return M.map((r, i) => r[n] / r[i]);
+  }
+  // 3×3 homography (row-major, h[8] = 1) mapping src[i] → dst[i] for four point pairs.
+  function homography(src, dst) {
+    const A = [], b = [];
+    for (let i = 0; i < 4; i++) { const [x, y] = src[i], [u, v] = dst[i];
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
+    const h = solve(A, b); return h ? h.concat([1]) : null;
+  }
+  const hApply = (h, x, y) => { const w = h[6] * x + h[7] * y + h[8]; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; };
+  function hInvert(h) {
+    const [a, b, c, d, e, f, g, k, i] = h, A = e * i - f * k, B = -(d * i - f * g), C = d * k - e * g, det = a * A + b * B + c * C;
+    const r = [A, -(b * i - c * k), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * k - b * g), a * e - b * d].map(v => v / det);
+    return r.map(v => v / r[8]);
+  }
+  // Least-squares fit of pin pairs in a plane: 2 pins → similarity, 3+ → affine. Returns [a,b,c,d,e,f]: u = a x + b y + c, v = d x + e y + f.
+  function fitPins(src, dst) {
+    const n = src.length; if (!n) return [1, 0, 0, 0, 1, 0];
+    if (n === 1) return [1, 0, dst[0][0] - src[0][0], 0, 1, dst[0][1] - src[0][1]];
+    if (n === 2) {   // u = a x - b y + c, v = b x + a y + d (exact for two pins)
+      const A = [], B = []; for (let i = 0; i < 2; i++) { const [x, y] = src[i], [u, v] = dst[i]; A.push([x, -y, 1, 0]); B.push(u); A.push([y, x, 0, 1]); B.push(v); }
+      const s = solve(A, B); if (!s) return [1, 0, 0, 0, 1, 0]; return [s[0], -s[1], s[2], s[1], s[0], s[3]];
+    }
+    const N = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bu = [0, 0, 0], bv = [0, 0, 0];
+    for (let i = 0; i < n; i++) { const r = [src[i][0], src[i][1], 1]; for (let j = 0; j < 3; j++) { for (let k = 0; k < 3; k++) N[j][k] += r[j] * r[k]; bu[j] += r[j] * dst[i][0]; bv[j] += r[j] * dst[i][1]; } }
+    const su = solve(N, bu), sv = solve(N, bv); if (!su || !sv) return fitPins(src.slice(0, 2), dst.slice(0, 2));
+    return su.concat(sv);
+  }
+  const aApply = (t, x, y) => [t[0] * x + t[1] * y + t[2], t[3] * x + t[4] * y + t[5]];
+  function aInvert(t) { const det = t[0] * t[4] - t[1] * t[3]; const a = t[4] / det, b = -t[1] / det, d = -t[3] / det, e = t[0] / det; return [a, b, -(a * t[2] + b * t[5]), d, e, -(d * t[2] + e * t[5])]; }
+
+  /* ---------- Web Mercator (metres), for pins ---------- */
+  const R = 6378137;
+  const merc = (lat, lon) => [R * lon * D2R, R * Math.log(Math.tan(Math.PI / 4 + lat * D2R / 2))];
+  const unmerc = (x, y) => [(2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / D2R, x / R / D2R];
+
+  /* ---------- neatline detection ---------- */
+  // img: {data: RGBA bytes, width, height}. Looks for the innermost long, straight, dark (black, not blue/brown) line near each edge:
+  // on AMS sheets that is the neatline, with the collar (frame, tick labels, legend) outside it. Returns corners TL, TR, BR, BL in image pixels.
+  function detectNeatline(img, opts) {
+    opts = opts || {}; const w = img.width, h = img.height, px = img.data, dk = new Uint8Array(w * h);
+    // darkness of neutral (black/grey) ink; coloured lines (blue grid, brown contours) count for much less
+    for (let i = 0, j = 0; i < dk.length; i++, j += 4) { const m = Math.max(px[j], px[j + 1], px[j + 2]), n = Math.min(px[j], px[j + 1], px[j + 2]); dk[i] = (255 - m) * (1 - (m - n) / (m + 1)); }
+    const k = Math.max(2, Math.ceil(w / 1700) + 1), S = 16, PEAK = opts.peak || 30, CONTRAST = opts.contrast == null ? 3 : opts.contrast;
+    const sides = {top: 0.2, bottom: 0.2, left: 0.2, right: 0.28};
+    const lines = {};
+    for (const side of Object.keys(sides)) {
+      const horiz = side === 'top' || side === 'bottom', L = horiz ? w : h, A = horiz ? h : w, Dm = Math.floor(sides[side] * A);
+      const at = (s, d) => { const dd = side === 'top' || side === 'left' ? d : A - 1 - d; return horiz ? dk[dd * w + s] : dk[s * w + dd]; };
+      const segs = [];
+      for (let g = 0; g < S; g++) {
+        const s0 = Math.floor(L * (0.06 + 0.88 * g / S)), s1 = Math.floor(L * (0.06 + 0.88 * (g + 1) / S)), prof = new Float32Array(Dm);
+        for (let d = 0; d < Dm; d++) { let t = 0; for (let s = s0; s < s1; s++) t += at(s, d); prof[d] = t / (s1 - s0); }
+        const cands = [];
+        for (let d = k + 1; d < Dm - k - 1; d++) {
+          const v = prof[d]; if (v < prof[d - 1] || v < prof[d + 1]) continue;
+          if (v - prof[d - k] > PEAK && v - prof[d + k] > 12) {   // sub-pixel peak by parabola fit
+            const y0 = prof[d - 1], y2 = prof[d + 1], den = y0 - 2 * v + y2;
+            // collar outside the neatline is mostly bare paper; the map inside is not
+            let o = 0, n = 0, q = 0, m = 0; for (let e = d - 4 * k; e < d - k; e++) if (e >= 0) { o += prof[e]; n++; } for (let e = d + k + 1; e <= d + 4 * k && e < Dm; e++) { q += prof[e]; m++; }
+            cands.push(d + (den < 0 ? 0.5 * (y0 - y2) / den : 0)); cands.c = cands.c || []; cands.c.push((m ? q / m : 0) - (n ? o / n : 0));
+          }
+        }
+        segs.push({s: (s0 + s1 - 1) / 2, c: cands});
+      }
+      // straight lines: seed from each candidate, collect the nearest candidate of every segment, fit, then count
+      // the segments that really lie on the fitted line
+      const tol = Math.max(1.5, k * 0.75), slope = 0.012, found = [];
+      for (let i = 0; i < S; i++) for (const d of segs[i].c) {
+        const inl = [];
+        for (let j = 0; j < S; j++) { let bd = null; for (const e of segs[j].c) if (Math.abs(e - d) <= tol + slope * Math.abs(segs[j].s - segs[i].s) && (bd == null || Math.abs(e - d) < Math.abs(bd - d))) bd = e; if (bd != null) inl.push([segs[j].s, bd]); }
+        if (inl.length < 0.5 * S) continue;
+        const l = fitLine(inl, k, A); if (Math.abs(l.b) >= 0.03) continue;
+        const con = []; let n = 0;
+        for (let j = 0; j < S; j++) { const at0 = l.a + l.b * segs[j].s; let bi = -1; segs[j].c.forEach((e, ei) => { if (Math.abs(e - at0) <= 1.5 && (bi < 0 || Math.abs(e - at0) < Math.abs(segs[j].c[bi] - at0))) bi = ei; }); if (bi >= 0) { n++; con.push(segs[j].c.c[bi]); } }
+        if (n < 0.5 * S) continue;
+        con.sort((x, y) => x - y); l.n = n; l.con = con[con.length >> 1]; l.mid = l.a + l.b * L / 2;
+        const dup = found.findIndex(f => Math.abs(f.mid - l.mid) < 3);
+        if (dup < 0) found.push(l); else if (n > found[dup].n) found[dup] = l;
+      }
+      found.sort((x, y) => y.mid - x.mid);   // innermost first
+      if (opts.debug) opts.debug[side] = found.map(t => [t.mid.toFixed(1), t.n, t.con.toFixed(1)]);
+      lines[side] = found.slice(0, 6);
+      if (!lines[side].length) return {ok: false, why: 'no ' + side + ' line'};
+    }
+    // one line per side: the shape must match the sheet (paper shrinks a little: ±1.5%); prefer lines with the map on their
+    // inner side and bare collar outside, then the innermost
+    const SD = ['top', 'bottom', 'left', 'right'], order = [];
+    const rec = (i, pick) => { if (i === 4) { order.push(pick.slice()); return; } for (let j = 0; j < lines[SD[i]].length; j++) { pick.push(j); rec(i + 1, pick); pick.pop(); } };
+    rec(0, []);
+    let res = null, best = Infinity;
+    for (const p of order) {
+      const q = quad({top: lines.top[p[0]], bottom: lines.bottom[p[1]], left: lines.left[p[2]], right: lines.right[p[3]]}, w, h);
+      const dev = opts.ratio ? Math.abs(q.ratio / opts.ratio - 1) : 0;
+      const c = p.reduce((t, j, i) => t + j + (lines[SD[i]][j].con > CONTRAST ? 0 : 2), 0) + 300 * dev;
+      if (!res) res = q;
+      if (dev < (opts.tol || 0.015) && c < best) { best = c; res = q; q.ok = true; }
+    }
+    if (res.ok) return res;
+    res.ok = !opts.ratio; res.why = res.ok ? '' : 'unexpected shape'; return res;
+  }
+  function fitLine(pts, k, A) {   // least squares depth = a + b·s, dropping outliers
+    let fit;
+    for (let it = 0; it < 3; it++) {
+      let sx = 0, sy = 0, sxx = 0, sxy = 0; for (const [s, d] of pts) { sx += s; sy += d; sxx += s * s; sxy += s * d; }
+      const n = pts.length, b = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), a = (sy - b * sx) / n; fit = [a, b];
+      const kept = pts.filter(([s, d]) => Math.abs(a + b * s - d) <= Math.max(1, k * 0.5)); if (kept.length === pts.length || kept.length < 4) break; pts = kept;
+    }
+    return {a: fit[0], b: fit[1], n: pts.length, A};
+  }
+  function quad(L, w, h) {
+    // each line as a point + direction in image coordinates
+    const P = side => { const l = L[side], far = side === 'bottom' || side === 'right';
+      const depth = s => far ? l.A - 1 - (l.a + l.b * s) : l.a + l.b * s;
+      return side === 'top' || side === 'bottom' ? [[0, depth(0)], [w, depth(w)]] : [[depth(0), 0], [depth(h), h]]; };
+    const X = (p, q) => { const [[x1, y1], [x2, y2]] = p, [[x3, y3], [x4, y4]] = q, d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+      const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d; return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)]; };
+    const T = P('top'), B = P('bottom'), Lf = P('left'), Rt = P('right');
+    // +0.5: pixel centres → continuous image coordinates
+    const corners = [X(T, Lf), X(T, Rt), X(B, Rt), X(B, Lf)].map(([x, y]) => [x + 0.5, y + 0.5]);
+    const wd = Math.hypot(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]), ht = Math.hypot(corners[3][0] - corners[0][0], corners[3][1] - corners[0][1]);
+    return {corners, ratio: wd / ht, lines: L, why: ''};
+  }
+  // Expected neatline width/height for a sheet block (polyconic, so about Δlon·cos φ / Δlat).
+  function blockRatio(b) {
+    const lon0 = (b[1] + b[3]) / 2, tl = polyconic(b[2], b[1], lon0), tr = polyconic(b[2], b[3], lon0), bl = polyconic(b[0], b[1], lon0), br = polyconic(b[0], b[3], lon0);
+    return (Math.hypot(tr[0] - tl[0], tr[1] - tl[1]) + Math.hypot(br[0] - bl[0], br[1] - bl[1])) / (Math.hypot(bl[0] - tl[0], bl[1] - tl[1]) + Math.hypot(br[0] - tr[0], br[1] - tr[1]));
+  }
+
+  /* ---------- the georeference ---------- */
+  // bounds [s, w, n, e] in the sheet's own (Indian datum) graticule; corners TL, TR, BR, BL in scan pixels; pins [{px:[x,y], ll:[lat,lon]}] in WGS84.
+  function Georef(bounds, corners, pins, opt) {
+    opt = opt || {}; const [s, wl, n, e] = bounds, lon0 = (wl + e) / 2, datum = opt.datum === false ? null : INDIAN;
+    const proj = (lat, lon) => polyconic(lat, lon, lon0, datum ? datum.ell : ELL.everest1830);
+    const pc = [proj(n, wl), proj(n, e), proj(s, e), proj(s, wl)];
+    const H = homography(pc, corners), Hi = hInvert(H);
+    const toLocal = (lat, lon) => datum ? molodensky(lat, lon, -1, datum) : [lat, lon];
+    const toWgs = (lat, lon) => datum ? molodensky(lat, lon, 1, datum) : [lat, lon];
+    // scan pixel → local (Indian datum) lat/lon: invert the polyconic by Newton's method from a bilinear guess
+    function pxToLocal(x, y) {
+      const [X, Y] = hApply(Hi, x, y); let lat = s + (n - s) * 0.5, lon = lon0;
+      for (let it = 0; it < 8; it++) {
+        const f = proj(lat, lon), fa = proj(lat + 1e-5, lon), fo = proj(lat, lon + 1e-5);
+        const j11 = (fa[0] - f[0]) / 1e-5, j21 = (fa[1] - f[1]) / 1e-5, j12 = (fo[0] - f[0]) / 1e-5, j22 = (fo[1] - f[1]) / 1e-5, det = j11 * j22 - j12 * j21;
+        const ex = X - f[0], ey = Y - f[1], dlat = (j22 * ex - j12 * ey) / det, dlon = (-j21 * ex + j11 * ey) / det;
+        lat += dlat; lon += dlon; if (Math.abs(dlat) + Math.abs(dlon) < 1e-11) break;
+      }
+      return [lat, lon];
+    }
+    const base = {
+      toLatLng(x, y) { const [la, lo] = pxToLocal(x, y); return toWgs(la, lo); },
+      toPx(lat, lon) { const [la, lo] = toLocal(lat, lon), p = proj(la, lo); return hApply(H, p[0], p[1]); },
+    };
+    pins = (pins || []).filter(p => p && p.px && p.ll);
+    let T = null, Ti = null;
+    if (pins.length) {
+      const src = pins.map(p => merc(...base.toLatLng(p.px[0], p.px[1]))), dst = pins.map(p => merc(p.ll[0], p.ll[1]));
+      // work relative to the first pin, so the fit is well conditioned
+      const o = src[0], rel = a => a.map(([x, y]) => [x - o[0], y - o[1]]), t = fitPins(rel(src), rel(dst));
+      T = (x, y) => { const r = aApply(t, x - o[0], y - o[1]); return [r[0] + o[0], r[1] + o[1]]; };
+      const ti = aInvert(t); Ti = (x, y) => { const r = aApply(ti, x - o[0], y - o[1]); return [r[0] + o[0], r[1] + o[1]]; };
+    }
+    return {
+      bounds, corners, pins, lon0,
+      base,
+      toLatLng(x, y) { const ll = base.toLatLng(x, y); if (!T) return ll; const m = T(...merc(ll[0], ll[1])); return unmerc(m[0], m[1]); },
+      toPx(lat, lon) { if (!Ti) return base.toPx(lat, lon); const m = Ti(...merc(lat, lon)), ll = unmerc(m[0], m[1]); return base.toPx(ll[0], ll[1]); },
+    };
+  }
+
+  // CSS matrix3d that maps a w×h element onto the quadrilateral q (TL, TR, BR, BL), in the parent's pixels.
+  function cssQuad(w, h, q) {
+    const H = homography([[0, 0], [w, 0], [w, h], [0, h]], q); if (!H) return null;
+    // column-major 4×4 for matrix3d
+    return 'matrix3d(' + [H[0], H[3], 0, H[6], H[1], H[4], 0, H[7], 0, 0, 1, 0, H[2], H[5], 0, H[8]].map(v => +v.toFixed(10)).join(',') + ')';
+  }
+
+  G.RIM_GEOREF = {amsBounds, molodensky, polyconic, homography, hApply, hInvert, fitPins, aApply, merc, unmerc, detectNeatline, blockRatio, Georef, cssQuad, ELL, INDIAN};
+})(typeof window !== 'undefined' ? window : globalThis);

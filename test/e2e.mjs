@@ -53,12 +53,12 @@ const idxOf = (page, name, kind) => page.evaluate(([n, k]) => RIM.D.places.find(
 const ctx = await mkCtx(); await mockWiki(ctx);
 let page = await openApp(ctx);
 
-/* ---------- 1. home: a directory, no overlay UI anywhere ---------- */
+/* ---------- 1. home: a directory; the overlay controls only appear in the overlay view (1.3.1) ---------- */
 { const t = await text(page);
   ok('home lists the two collections', /Survey of India/.test(t) && /Army Map Service/.test(t) && /18,967 survey sheets/.test(t));
   ok('five tabs: Maps, Places, Stations, Saved, About', (await page.$$eval('#tabs a', a => a.map(x => x.textContent.replace(/[^A-Za-z]/g, '')))).join() === 'Maps,Places,Stations,Saved,About');
   const html = await page.content();
-  ok('no overlay / opacity / swipe / align UI in the page', !/opacity|swipe|align|compare|overlay/i.test(await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('button,input')].map(e => e.id + e.className).join(' '))));
+  ok('home: no overlay / opacity / swipe controls visible', !/opacity|swipe|pin a spot/i.test(await page.evaluate(() => document.body.innerText)) && await page.evaluate(() => document.querySelector('#ovBar').classList.contains('hidden')));
   await shot(page, '01-maps-home'); }
 
 /* ---------- 2. browse: source → series/scale → degree sheet → sheet number (editions) ---------- */
@@ -200,6 +200,76 @@ ok('Wikipedia picture has no inline handler (CSP-safe)', await page.evaluate(() 
 ok('no page errors during the whole run', page.errs.length === 0, page.errs.slice(0, 3).join(' | '));
 ok('scans were fetched through the mocked network only', net.scans >= 2, 'scan requests: ' + net.scans);
 await ctx.close();
+
+/* ---------- 12c. 1.3.1: wide desktop window (mouse): three panes, keyboard, right-click menu, overlay on satellite ---------- */
+{
+  const AMS = fs.readFileSync('test/fixtures/amssheet.jpg'); const sat = { n: 0 };
+  const wctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await mockWiki(wctx);
+  await wctx.route(/maps\.lib\.utexas\.edu\/.*ng46-11\.jpg/, r => r.fulfill({ status: 200, body: AMS, contentType: 'image/jpeg', headers: CORS }));
+  await wctx.route(/tiles\.maps\.eox\.at\//, r => { sat.n++; r.fulfill({ status: 200, body: PNG, contentType: 'image/png' }); });
+  const w = await openApp(wctx, '#/maps');
+  ok('wide: three-pane layout (list pane, divider), mouse input detected', await w.evaluate(() => document.body.classList.contains('wide') && document.body.dataset.input === 'mouse' && getComputedStyle(document.querySelector('#side')).display === 'block' && /Old maps of India/.test(document.querySelector('#side').innerText)));
+  await w.keyboard.press('/'); ok('wide: "/" focuses the search box', await w.evaluate(() => document.activeElement && document.activeElement.id === 'q'));
+  await w.keyboard.press('Escape'); await w.keyboard.press('Control+f'); ok('wide: Ctrl+F focuses the search box', await w.evaluate(() => document.activeElement && document.activeElement.id === 'q'));
+  await w.keyboard.press('Escape');
+  await w.evaluate(() => location.hash = '#/stations?cc=IN&st=' + encodeURIComponent('West Bengal') + '&d=Darjeeling'); await settle(w);
+  await w.evaluate(() => document.activeElement && document.activeElement.blur());
+  await w.keyboard.press('ArrowDown'); await w.keyboard.press('ArrowDown');
+  const foc = await w.evaluate(() => { const a = document.activeElement; return a && a.matches('[data-href]') ? a.dataset.href : ''; });
+  ok('wide: ↓ moves through the list', !!foc, foc);
+  await w.keyboard.press('Enter'); await settle(w, 500);
+  ok('wide: Enter opens the item in the middle pane, the list stays on the left', await w.evaluate(h => location.hash === h && /^#\/place\//.test(h) && document.querySelector('#side .row') !== null && document.querySelector('#screen h1') !== null, foc), foc);
+  await w.evaluate(() => location.hash = '#/place/' + RIM.D.places.find(p => p.name === 'Siliguri' && p.kind === 'town').i); await w.waitForSelector('#wiki[data-status]');
+  ok('wide: Wikipedia has its own right-hand pane', await w.evaluate(() => document.body.dataset.wiki === '1' && !!document.querySelector('#wikiPane #wiki') && /Siliguri mock extract/.test(document.querySelector('#wikiPane').innerText)));
+  await w.evaluate(() => location.hash = '#/sheetno/' + encodeURIComponent('ams') + '/' + encodeURIComponent('NG 46-11')).catch(() => {});
+  const sid = await w.evaluate(() => RIM.D.sheets.find(s => s.no === 'NG 46-11').id);
+  await w.evaluate(id => location.hash = '#/sheet/' + encodeURIComponent(id), sid); await settle(w);
+  ok('sheet page: AMS sheets offer "On satellite"', await w.evaluate(() => !!document.querySelector('[data-act="overlay"]')));
+  await w.evaluate(() => location.hash = '#/places'); await settle(w);
+  const row = w.locator('#side .row[data-href]').first(); await row.click({ button: 'right' });
+  ok('right-click on a list row opens a context menu', await w.evaluate(() => !document.querySelector('#ctx').classList.contains('hidden') && /Open/.test(document.querySelector('#ctx').innerText)));
+  await w.keyboard.press('Escape'); ok('Esc closes the context menu', await w.evaluate(() => document.querySelector('#ctx').classList.contains('hidden')));
+  await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
+  await settle(w, 1500);
+  const o = await w.evaluate(() => ({ how: document.body.dataset.overlay, n: document.querySelectorAll('.rim-warp .rim-wt').length, att: /EOxCloudless.*CC BY 4\.0/.test(document.querySelector('.leaflet-control-attribution').textContent), c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c }));
+  const truth = [[152.94, 155.99], [2352.93, 163.67], [2347.28, 1780.06], [147.3, 1772.38]].map(([x, y]) => [x + 0.5, y + 0.5]);
+  const cerr = o.c ? Math.max(...o.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
+  ok('overlay: neatline found in the scan (collar trimmed), corners within 3 px', o.how === 'neatline' && cerr < 3, `${o.how}, max corner error ${cerr.toFixed(2)} px`);
+  ok('overlay: scan drawn as bent tiles over EOxCloudless imagery, with its credit', o.n > 0 && sat.n > 0 && o.att, JSON.stringify({ n: o.n, sat: sat.n, att: o.att }));
+  const before = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
+  await w.keyboard.press('['); const after = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
+  await w.keyboard.press('o'); const hidden = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
+  await w.keyboard.press('o');
+  ok('overlay: [ lowers the opacity, O hides and shows the sheet', +after < +before && hidden === '0', `${before} → ${after}, O: ${hidden}`);
+  await w.click('#ovSw'); ok('overlay: swipe compare shows a divider and clips the sheet', await w.evaluate(() => !document.querySelector('#ovSwipe').classList.contains('hidden') && /polygon/.test(document.querySelector('.leaflet-sheet-pane').style.clipPath)));
+  const box = await w.locator('#ovSwipe').boundingBox(); await w.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await w.mouse.down(); await w.mouse.move(box.x - 200, box.y + box.height / 2, { steps: 4 }); await w.mouse.up();
+  ok('overlay: the divider can be dragged', await w.evaluate(() => parseFloat(document.querySelector('#ovSwipe').style.left) < 45), await w.evaluate(() => document.querySelector('#ovSwipe').style.left));
+  await w.click('#ovSw');
+  // pin a spot: click a point on the old map, then where it really is
+  const mapBox = await w.locator('#vMap').boundingBox(), cx = mapBox.x + mapBox.width / 2, cy = mapBox.y + mapBox.height / 2;
+  const llBefore = await w.evaluate(([x, y]) => { const m = RIM.map(); const ll = m.containerPointToLatLng([x, y]); return [ll.lat, ll.lng]; }, [mapBox.width / 2, mapBox.height / 2]);
+  await w.click('#ovPin'); await w.mouse.click(cx, cy); await settle(w, 200); await w.mouse.click(cx + 40, cy + 25); await settle(w, 500);
+  const pins = await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins || []);
+  ok('overlay: "Pin a spot" saves one pin per sheet (two clicks), no coordinates shown', pins.length === 1 && !/\d+\.\d{3,}/.test(await w.evaluate(() => document.querySelector('#vMsg').textContent + document.querySelector('#ovBar').innerText)), JSON.stringify(pins));
+  await w.click('#ovPin'); await w.mouse.click(cx - 120, cy - 80); await settle(w, 200); await w.mouse.click(cx - 110, cy - 60); await settle(w, 500);
+  ok('overlay: a second pin; undo removes it again', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 2 && await w.evaluate(() => { RIM.overlay().undo(); return JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length === 1; }));
+  await w.click('#ovReset'); await settle(w, 300);
+  ok('overlay: reset removes all pins (after confirming)', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 0);
+  await shot(w, '20-wide-overlay');
+  await w.keyboard.press('Escape'); await settle(w, 400);
+  ok('overlay: Esc leaves it and frees the map', await w.evaluate(() => !document.querySelector('.rim-warp') && document.querySelector('#viewer').classList.contains('hidden')));
+  await w.setViewportSize({ width: 700, height: 860 }); await settle(w, 400);
+  ok('narrow window: falls back to the single-column layout', await w.evaluate(() => !document.body.classList.contains('wide') && getComputedStyle(document.querySelector('#side')).display === 'none' && document.querySelector('#screen').innerText.length > 20));
+  ok('wide session: no page errors', w.errs.length === 0, w.errs.slice(0, 3).join(' | '));
+  await wctx.close();
+}
+{ // phone: touch input gets 44 px targets
+  const t = await mkCtx(); await mockWiki(t); const p = await openApp(t, '#/sheet/' + encodeURIComponent('ams:nc-43-03'));
+  ok('touch: 44 px buttons and the satellite button on AMS sheets', await p.evaluate(() => document.body.dataset.input === 'touch' && !document.body.classList.contains('wide') && [...document.querySelectorAll('.btns .chip')].every(b => b.getBoundingClientRect().height >= 44) && !!document.querySelector('[data-act="overlay"]')));
+  await t.close();
+}
 
 /* ---------- 13. LIVE Wikipedia from the browser (real CORS, real REST summary; no mocks) ---------- */
 if (!process.env.NO_LIVE) {

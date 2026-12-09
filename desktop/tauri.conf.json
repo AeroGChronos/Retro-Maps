@@ -11,7 +11,7 @@
     "withGlobalTauri": true,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu https://tiles.maps.eox.at; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
       "freezePrototype": true,
       "capabilities": [
         "main"

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu https://tiles.maps.eox.at; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5b3a1e">
 <title>Retro India Maps</title>
@@ -19,7 +19,11 @@
   </form>
   <button id="btnNear" class="ib" aria-label="Sheets near my location" title="Near me">◎</button>
 </header>
+<aside id="side" aria-label="List"></aside>
+<div class="split" id="splitL" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0"></div>
 <main id="screen"></main>
+<div class="split" id="splitR" role="separator" aria-orientation="vertical" aria-label="Resize the Wikipedia pane" tabindex="0"></div>
+<aside id="wikiPane" aria-label="Wikipedia"></aside>
 <nav id="tabs" aria-label="Sections">
   <a href="#/maps" data-tab="maps"><i>▤</i>Maps</a>
   <a href="#/places" data-tab="places"><i>⌂</i>Places</a>
@@ -28,19 +32,31 @@
   <a href="#/about" data-tab="about"><i>ⓘ</i>About</a>
 </nav>
 <section id="viewer" class="hidden">
-  <div class="vHead"><button id="vBack" class="ib" aria-label="Back">‹</button><h2 id="vTitle"></h2><button id="vSave" class="chip">⬇ Save</button></div>
-  <div id="vMap"></div>
+  <div class="vHead"><button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button><h2 id="vTitle"></h2><button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button><button id="vSave" class="chip">⬇ Save</button></div>
+  <div id="ovBar" class="ovbar hidden" role="toolbar" aria-label="Overlay">
+    <button id="ovOn" class="chip on" title="Show or hide the old sheet (O)">Sheet</button>
+    <label class="op" title="Opacity of the old sheet ([ and ])"><span>Opacity</span><input id="ovOp" type="range" min="10" max="100" step="5" value="75" aria-label="Opacity of the old sheet"></label>
+    <button id="ovSw" class="chip" title="Compare with a sliding divider">Swipe</button>
+    <button id="ovPin" class="chip" title="Fine-tune: pin a spot on the old map to where it is on the satellite picture">📍 Pin a spot</button>
+    <button id="ovUndo" class="chip" title="Remove the last pin" disabled>Undo</button>
+    <button id="ovReset" class="chip" title="Remove all pins" disabled>Reset</button>
+  </div>
+  <div id="vMap"><div id="ovSwipe" class="hidden" role="slider" aria-label="Swipe divider" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
   <div id="vMsg" class="vmsg"></div>
 </section>
 <div id="toast" class="hidden"></div>
+<div id="ctx" class="hidden" role="menu"></div>
 <script src="vendor/capacitor/capacitor.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="js/geo.js"></script>
+<script src="js/georef.js"></script>
 <script src="js/desktop.js"></script>
 <script src="js/store.js"></script>
 <script src="js/image.js"></script>
 <script src="js/data.js"></script>
 <script src="js/wiki.js"></script>
+<script src="js/overlay.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

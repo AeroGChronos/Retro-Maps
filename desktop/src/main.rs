@@ -347,6 +347,66 @@ fn data_root(app: &tauri::App) -> Result<(PathBuf, bool), Box<dyn std::error::Er
     Ok((d, false))
 }
 
+/// Puts the window back where it was last time (if that is still on a screen) and remembers it on close.
+fn restore_geometry(w: &tauri::WebviewWindow, saved: Option<policy::Geometry>, file: PathBuf) {
+    if let Some(g) = saved {
+        let mons: Vec<(i32, i32, u32, u32)> = w
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| {
+                (
+                    m.position().x,
+                    m.position().y,
+                    m.size().width,
+                    m.size().height,
+                )
+            })
+            .collect();
+        let _ = w.set_size(tauri::PhysicalSize::new(g.w, g.h));
+        if policy::geometry_visible(&g, &mons) {
+            let _ = w.set_position(tauri::PhysicalPosition::new(g.x, g.y));
+        }
+        if g.max {
+            let _ = w.maximize();
+        }
+        let _ = w.show();
+    }
+    let last = Arc::new(Mutex::new(saved));
+    let win = w.clone();
+    w.on_window_event(move |ev| {
+        let normal =
+            || !win.is_maximized().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
+        match ev {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) if normal() => {
+                if let (Ok(p), Ok(s)) = (win.outer_position(), win.inner_size()) {
+                    if let Ok(mut l) = last.lock() {
+                        *l = Some(policy::Geometry {
+                            x: p.x,
+                            y: p.y,
+                            w: s.width,
+                            h: s.height,
+                            max: false,
+                        });
+                    }
+                }
+            }
+            tauri::WindowEvent::CloseRequested { .. } => {
+                let max = win.is_maximized().unwrap_or(false);
+                let g = last
+                    .lock()
+                    .ok()
+                    .and_then(|l| *l)
+                    .map(|g| policy::Geometry { max, ..g });
+                if let Some(json) = g.and_then(|g| serde_json::to_string(&g).ok()) {
+                    let _ = std::fs::write(&file, json);
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
 fn main() {
     #[cfg(windows)]
     if !webview2::available() {
@@ -405,8 +465,10 @@ fn main() {
                     ));
                 }
             }
+            let saved = std::fs::read_to_string(root.join("window.json")).ok().and_then(|s| policy::parse_geometry(&s));
             let main_window = win
                 .title("Retro India Maps")
+                .visible(saved.is_none())
                 .inner_size(1100.0, 800.0)
                 .min_inner_size(360.0, 520.0)
                 .background_color(tauri::window::Color(0xf4, 0xec, 0xd8, 0xff))
@@ -426,10 +488,9 @@ fn main() {
                 // the page never needs the webview's own download manager
                 .on_download(|_webview, _event| false)
                 .build()?;
+            restore_geometry(&main_window, saved, root.join("window.json"));
             #[cfg(target_os = "linux")]
             linux_webview_memory(&main_window);
-            #[cfg(not(target_os = "linux"))]
-            drop(main_window);
             Ok(())
         })
         .run(tauri::generate_context!())

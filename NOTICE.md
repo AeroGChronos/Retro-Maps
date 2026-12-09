@@ -14,6 +14,7 @@ The "CC BY 4.0" label on the Survey of India scans is the **scan uploader's** (J
 `www/data/catalog.json` contains only metadata (file names, sizes, links, computed footprints) taken from those collections' public listings and the Zenodo REST API.
 
 ## Base map and places
+* Satellite imagery (overlay view): **EOxCloudless 2016** https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shown from EOX's public WMTS; not bundled.
 * Locator-map tiles © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL, served by the OSM Foundation under its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) (no bulk prefetching; the app never pre-downloads tiles).
 * `www/data/gazetteer.json`: [GeoNames](https://www.geonames.org/) (CC BY 4.0), towns ≥ 5,000 people for India, Pakistan, Bangladesh, Nepal, Bhutan, Sri Lanka, Myanmar and Afghanistan, plus railway stations (`RSTN`/`RSTP`/`RJCT`) for India, Bangladesh and Nepal, plus `tools/ref/historic_places.json` (hand-made, approximate).
 * `tools/ref/iac_degree_sheets.json`: 4°×4° "India and Adjacent Countries" sheet bounds, derived from the KMZ published at <https://www.deeppradhan.heliohost.org/gis/map-numbering/iac.htm> and checked against known sheets.

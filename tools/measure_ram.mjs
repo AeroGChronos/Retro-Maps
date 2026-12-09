@@ -40,11 +40,21 @@ for (const id of ids) {
 }
 await sleep(10000);
 const three = measure('3 sheets saved and opened in the viewer one after another (third still open), 10 s settle');
+// 1.3.1: the third sheet on satellite imagery (Tauri builds that have it), panned and zoomed a little
+let overlay = null;
+if (await d.eval(() => !!(window.RIM && RIM.canOverlay))) {
+  await go('#/overlay/' + encodeURIComponent(ids[2]));
+  await d.waitFor(() => !!document.body.dataset.overlay, null, 90000);
+  await sleep(4000);
+  for (const z of [1, 1, -1]) { await d.eval(k => { const m = RIM.map(); if (k > 0) m.zoomIn(); else m.zoomOut(); return true; }, z); await sleep(2500); }
+  await d.eval(() => { RIM.map().panBy([300, 200]); return true; }); await sleep(10000);
+  overlay = measure('third sheet "On satellite" (zoomed in twice, out once, panned), 10 s settle');
+}
 await go('#/maps'); await sleep(10000);
 const closed = measure('viewer closed, back on the home screen, 10 s settle');
 const saved = await d.eval(() => Object.values(RIM.ST.downloads()).map(r => r.no + ':' + r.bytes));
 console.log(JSON.stringify({ kind, sheets: saved }));
-fs.writeFileSync(path.join(process.env.RAM_OUT || '.', `ram-${kind}.json`), JSON.stringify({ kind, bin: path.basename(bin), idle: { pss: idle.pssMB, rss: idle.rssMB, procs: idle.procs }, three: { pss: three.pssMB, rss: three.rssMB, procs: three.procs }, closed: { pss: closed.pssMB, rss: closed.rssMB, procs: closed.procs }, sheets: saved }, null, 1));
+fs.writeFileSync(path.join(process.env.RAM_OUT || '.', `ram-${kind}.json`), JSON.stringify({ kind, bin: path.basename(bin), idle: { pss: idle.pssMB, rss: idle.rssMB, procs: idle.procs }, three: { pss: three.pssMB, rss: three.rssMB, procs: three.procs }, overlay: overlay && { pss: overlay.pssMB, rss: overlay.rssMB, procs: overlay.procs }, closed: { pss: closed.pssMB, rss: closed.rssMB, procs: closed.procs }, sheets: saved }, null, 1));
 if (stopElectron) await stopElectron(); else await d.close();
 await sleep(1000); fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(0);

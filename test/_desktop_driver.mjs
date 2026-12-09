@@ -81,7 +81,8 @@ export async function launch(bin, { env = process.env, args } = {}) {
   };
   d.click = sel => d.eval(s => { const e = document.querySelector(s); if (!e) throw new Error('no ' + s); e.click(); return true; }, sel);
   d.fill = (sel, v) => d.eval((s, x) => { const e = document.querySelector(s); e.focus(); e.value = x; e.dispatchEvent(new Event('input', { bubbles: true })); return true; }, sel, v);
-  d.text = (sel = '#screen') => d.eval(s => (document.querySelector(s) || {}).innerText || '', sel);
+  // default: everything the app shows (wide windows split it over the list, middle and Wikipedia panes)
+  d.text = (sel = '#side, #screen, #wikiPane') => d.eval(s => [...document.querySelectorAll(s)].map(e => e.innerText || '').join('\n'), sel);
   d.url = () => d.eval(() => location.href);
   d.go = async h => {   // set the hash, wait until that route has rendered
     await d.eval(x => { location.hash = x; }, h);

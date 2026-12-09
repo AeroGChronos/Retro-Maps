@@ -27,7 +27,7 @@
   const plugin = name => DK ? (DESKTOP_PLUGINS[name] || null) : capNative ? (Cap.Plugins[name] || Cap.registerPlugin(name)) : null;
   const FS = plugin('Filesystem');
   const toSrc = uri => DK ? uri : Cap.convertFileSrc(uri);   // a URL the page can load (rimfile://localhost/… or http://rimfile.localhost/… on desktop)
-  const VERSION = '1.2.1';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
+  const VERSION = '1.3.1';   // keep in sync with package.json and android/app/build.gradle (test/version.test.mjs checks)
   const REPO_URL = 'https://github.com/AeroGChronos/Retro-Maps';
   const PLATFORM = DK ? ({win32: 'Windows', darwin: 'macOS'}[DK.platform] || 'Linux') : 'Android';
   const APP_UA = `RetroIndiaMaps/${VERSION} (${PLATFORM}; open-source historical map viewer; +${REPO_URL})`;   // desktop/src/policy.rs builds the same string

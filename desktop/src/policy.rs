@@ -279,6 +279,46 @@ pub fn devtools_port(args: &str) -> Option<u16> {
         .filter(|&p| p >= 1024)
 }
 
+/// Saved main-window geometry (physical pixels), kept in <data>/window.json between runs.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    #[serde(default)]
+    pub max: bool,
+}
+
+/// Reads saved geometry; anything odd (wrong types, absurd sizes or positions) is ignored.
+pub fn parse_geometry(s: &str) -> Option<Geometry> {
+    let g: Geometry = serde_json::from_str(s).ok()?;
+    let sane = (200..=16384).contains(&g.w)
+        && (200..=16384).contains(&g.h)
+        && g.x.abs() <= 100_000
+        && g.y.abs() <= 100_000;
+    sane.then_some(g)
+}
+
+/// True when the window's title bar would be on one of the monitors (x, y, width, height), so it can be grabbed.
+pub fn geometry_visible(g: &Geometry, monitors: &[(i32, i32, u32, u32)]) -> bool {
+    let (tx0, tx1, ty0, ty1) = (
+        g.x as i64 + 40,
+        g.x as i64 + g.w as i64 - 40,
+        g.y as i64,
+        g.y as i64 + 40,
+    );
+    monitors.iter().any(|&(mx, my, mw, mh)| {
+        let (mx0, my0, mx1, my1) = (
+            mx as i64,
+            my as i64,
+            mx as i64 + mw as i64,
+            my as i64 + mh as i64,
+        );
+        tx1 > mx0 && tx0 < mx1 && ty1 > my0 && ty0 < my1
+    })
+}
+
 #[cfg(test)]
 /// The CSP from the meta tag in index.html (the same policy is set in tauri.conf.json; a test checks they match).
 pub fn csp_from_html(html: &str) -> Option<&str> {
@@ -557,5 +597,75 @@ mod tests {
         ] {
             assert_eq!(tile_from_uri_path(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn window_geometry() {
+        let g = parse_geometry(r#"{"x":100,"y":80,"w":1400,"h":900,"max":false}"#).unwrap();
+        assert_eq!(
+            g,
+            Geometry {
+                x: 100,
+                y: 80,
+                w: 1400,
+                h: 900,
+                max: false
+            }
+        );
+        assert!(
+            parse_geometry(r#"{"x":100,"y":80,"w":1400,"h":900}"#).is_some(),
+            "max is optional"
+        );
+        for bad in [
+            r#"{"x":0,"y":0,"w":50,"h":900}"#,
+            r#"{"x":0,"y":0,"w":1400,"h":99999}"#,
+            r#"{"x":-900000,"y":0,"w":800,"h":600}"#,
+            "nonsense",
+            r#"{"x":"a"}"#,
+        ] {
+            assert!(parse_geometry(bad).is_none(), "{bad}");
+        }
+        let mons = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)];
+        assert!(geometry_visible(&g, &mons));
+        assert!(
+            geometry_visible(
+                &Geometry {
+                    x: 3000,
+                    y: 100,
+                    w: 800,
+                    h: 600,
+                    max: false
+                },
+                &mons
+            ),
+            "second monitor"
+        );
+        assert!(
+            !geometry_visible(
+                &Geometry {
+                    x: 5000,
+                    y: 100,
+                    w: 800,
+                    h: 600,
+                    max: false
+                },
+                &mons
+            ),
+            "unplugged monitor"
+        );
+        assert!(
+            !geometry_visible(
+                &Geometry {
+                    x: 100,
+                    y: -500,
+                    w: 800,
+                    h: 600,
+                    max: false
+                },
+                &mons
+            ),
+            "title bar above the screen"
+        );
+        assert!(!geometry_visible(&g, &[]));
     }
 }

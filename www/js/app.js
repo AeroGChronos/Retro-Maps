@@ -1,7 +1,7 @@
 /* Retro India Maps — a directory of old Indian survey sheets, places and stations (MIT). Plain JS, no build step. */
 (function () {
   'use strict';
-  const GEO = window.RIM_GEO, ST = window.RIM_STORE, IMG = window.RIM_IMAGE || {}, VERSION = ST.VERSION;
+  const GEO = window.RIM_GEO, ST = window.RIM_STORE, IMG = window.RIM_IMAGE || {}, GR = window.RIM_GEOREF, OV = window.RIM_OVERLAY, VERSION = ST.VERSION;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const enc = encodeURIComponent;
@@ -19,37 +19,48 @@
   const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
   /* ---------------- tiny view helpers ---------------- */
-  const row = o => `<div class="row" data-href="${esc(o.href)}">${o.ic ? `<div class="ic ${o.icc || ''}">${esc(o.ic)}</div>` : ''}<div class="tx"><b>${esc(o.title)}</b>${o.sub ? `<small${o.wrap ? ' class="wrap"' : ''}>${o.subHtml ? o.sub : esc(o.sub)}</small>` : ''}${o.html || ''}</div>${o.right ? `<span class="cnt">${esc(o.right)}</span>` : ''}<span class="go">›</span></div>`;
+  const row = o => `<div class="row" data-href="${esc(o.href)}" tabindex="0" role="link" title="${esc(o.title + (o.sub && !o.subHtml ? ' — ' + o.sub : ''))}">${o.ic ? `<div class="ic ${o.icc || ''}">${esc(o.ic)}</div>` : ''}<div class="tx"><b>${esc(o.title)}</b>${o.sub ? `<small${o.wrap ? ' class="wrap"' : ''}>${o.subHtml ? o.sub : esc(o.sub)}</small>` : ''}${o.html || ''}</div>${o.right ? `<span class="cnt">${esc(o.right)}</span>` : ''}<span class="go">›</span></div>`;
   const yrChips = eds => eds.map(e => `<a class="yr${ST.isDownloaded(e.id) ? ' on' : ''}" data-href="#/sheet/${enc(e.id)}" title="${esc(e.name)}">${e.y || '—'}${ST.isDownloaded(e.id) ? ' ✓' : ''}</a>`).join('');
   const placeIc = p => p.kind === 'historic' ? ['DHR', 'hist'] : p.kind === 'station' ? ['RLY', 'st'] : [(p.name[0] || '·').toUpperCase(), ''];
   const placeSub = p => [p.kind === 'town' ? (p.pop ? 'pop. ' + n0(p.pop) : '') : p.kind === 'historic' ? 'historic railway site' : 'station', p.district, p.state, p.cc !== 'IN' ? D.countries[p.cc] : ''].filter(Boolean).join(' · ');
   const placeRow = (p, extra) => { const [ic, icc] = placeIc(p); return row({href: '#/place/' + p.i, title: p.name, sub: placeSub(p) + (extra ? ' · ' + extra : ''), ic, icc}); };
-  const page = (html, opts) => { const s = $('#screen'); s.innerHTML = html; if (!(opts && opts.keepScroll)) s.scrollTop = 0; };
+  // Wide windows (desktop.js/ui.js set body.wide): lists render in the left pane (#side), details in the middle (#screen), Wikipedia on the right.
+  let paneId = 'screen', listCleanup = null;
+  const scr = () => document.getElementById(paneId);
+  const page = (html, opts) => { const s = scr(); s.innerHTML = html; if (!(opts && opts.keepScroll)) s.scrollTop = 0; };
   const scrollMem = {};
   // Hide a Wikipedia picture that fails to load. Capture phase because 'error' does not bubble; no inline handlers (see the CSP in index.html).
   document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.wikibox')) t.style.display = 'none'; }, true);
 
   /* ---------------- router ---------------- */
+  const DETAIL = new Set(['sheet', 'view', 'overlay', 'place', 'at']);
   const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', saved: 'saved', about: 'about'};
   const ROOTS = new Set(['maps', 'places', 'stations', 'saved', 'about', 'search']);
   let lastHash = null;
   function route() {
     if (!D) return;
-    if (lastHash != null) scrollMem[lastHash] = $('#screen').scrollTop;
+    if (lastHash != null) scrollMem[lastHash] = scr().scrollTop;
     if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
     const h = (location.hash || '#/maps').slice(1);
     const [path, qs] = h.split('?'); const parts = path.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch (e) { return x; } });
     const q = new URLSearchParams(qs || ''); const r = parts[0] || 'maps';
-    $('#viewer').classList.add('hidden');
+    const wide = document.body.classList.contains('wide'), isList = wide && !DETAIL.has(r);
+    if (listCleanup && (isList || !wide)) { try { listCleanup(); } catch (e) {} listCleanup = null; }
+    if (!wide) $('#side').innerHTML = '';
+    paneId = isList ? 'side' : 'screen';
+    $('#wikiPane').innerHTML = ''; delete document.body.dataset.wiki;
+    if (isList) { $('#screen').innerHTML = `<div class="empty welcome"><img src="img/icon.svg" alt="" width="72" height="72"><br>Pick a sheet, place or station on the left.<br><span class="hint">${ST.desktop ? 'Ctrl+F or / to search · ↑ ↓ and Enter to move through a list · right-click for more' : ''}</span></div>`; $('#screen').scrollTop = 0; }
+    $('#viewer').classList.add('hidden'); $('#viewer').classList.remove('ov');
     document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (TABS[r] || '')));
     const root = ROOTS.has(r);
     $('#btnBack').classList.toggle('hidden', root); $('#logo').classList.toggle('hidden', !root);
-    const V = {maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, place: vPlace, at: vAt,
+    const V = {maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, overlay: vOverlay, place: vPlace, at: vAt,
       places: () => vPlaces(parts, q, ['town'], 'places', 'Places'), stations: () => vPlaces(parts, q, ['station', 'historic'], 'stations', 'Stations'),
       search: vSearch, saved: vSaved, about: vAbout}[r] || vMaps;
     try { V(parts, q); } catch (e) { console.error(e); page(`<div class="empty">Something went wrong: ${esc(e.message)}</div>`); }
-    if (scrollMem[h] != null) $('#screen').scrollTop = scrollMem[h];
-    lastHash = h;
+    if (scrollMem[h] != null) scr().scrollTop = scrollMem[h];
+    if (isList) { listCleanup = cleanup; cleanup = null; }
+    lastHash = h; document.body.dataset.pane = paneId;
     document.body.dataset.route = r; document.body.dataset.at = location.hash; document.body.dataset.ready = '1';
   }
   window.addEventListener('hashchange', route);
@@ -130,7 +141,7 @@
     const s = D.byId[parts[1]]; if (!s) return go('#/maps'); const S = D.src[s.src];
     const eds = D.editions(s.src, s.no);
     page(`<h1>${esc(s.no)} · ${s.y || ''}</h1><p class="sub">${esc(s.name)}</p>
-      <div class="btns"><button class="chip pri" data-act="view">🔍 View map</button><button class="chip" id="saveBtn" data-act="save"></button></div>
+      <div class="btns"><button class="chip pri" data-act="view" title="Open the scan (V)">🔍 View map</button>${canOverlay(s) ? '<button class="chip" data-act="overlay" title="Lay this sheet over today\'s satellite picture (O)">🛰 On satellite</button>' : ''}<button class="chip" id="saveBtn" data-act="save"></button></div>
       <div id="saveProg"></div>
       ${s.y && s.y >= 1966 ? `<div class="card hint"><b>Copyright note.</b> “${esc(S.licence)}” is the scan uploader's label. This map was published in ${s.y}, so the underlying Survey of India / Government of India copyright may still apply. For personal and research use; any reuse is your own responsibility.</div>` : ''}
       <div class="card"><table class="kv">
@@ -144,9 +155,9 @@
       ${eds.length > 1 ? `<h2>Other editions</h2><div>${yrChips(eds)}</div>` : ''}
       ${placesOnHtml(s.b, 'Places on this sheet')}`);
     refreshSave(s);
-    $('#screen').onclick = e => { const b = e.target.closest('[data-act]'); if (!b) return;
-      if (b.dataset.act === 'view') go('#/view/' + enc(s.id)); else if (b.dataset.act === 'save') toggleSave(s, $('#saveBtn'), $('#saveProg')); };
-    const prev = cleanup; cleanup = () => { $('#screen').onclick = null; if (prev) prev(); };
+    scr().onclick = e => { const b = e.target.closest('[data-act]'); if (!b) return;
+      if (b.dataset.act === 'view') go('#/view/' + enc(s.id)); else if (b.dataset.act === 'overlay') go('#/overlay/' + enc(s.id)); else if (b.dataset.act === 'save') toggleSave(s, $('#saveBtn'), $('#saveProg')); };
+    const prev = cleanup, el = scr(); cleanup = () => { el.onclick = null; if (prev) prev(); };
   }
   function refreshSave(s) { const b = $('#saveBtn'); if (!b) return; const dl = ST.isDownloaded(s.id); b.textContent = dl ? '✓ Saved offline · tap to delete' : '⬇ Save offline'; b.classList.toggle('ok', dl); }
   async function toggleSave(s, btn, prog) {
@@ -184,7 +195,7 @@
     const s = D.byId[parts[1]]; if (!s) return go('#/maps');
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
-    vCur = s; updVSave(s);
+    vCur = s; updVSave(s); $('#vOv').classList.toggle('hidden', !canOverlay(s)); $('#ovBar').classList.add('hidden');
     const mine = {dead: false}; cleanup = () => { mine.dead = true; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
     if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
@@ -217,6 +228,99 @@
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5)); document.body.dataset.viewer = w + 'x' + h;
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
+
+  /* ---------------- the sheet on satellite imagery ---------------- */
+  const canOverlay = s => !!(s && s.src === 'ams' && GR && OV && GR.amsBounds(s.no));
+  const ovs = {on: true, op: Math.min(1, Math.max(0.1, +ST.get('rim.ovop', 0.75) || 0.75)), swipe: false, sx: 0.5, pin: 0, pend: null};
+  let ovApi = null;   // the open overlay's controls, for the keyboard shortcuts
+  async function vOverlay(parts) {
+    const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
+    page('<div class="empty">Opening…</div>');
+    const V = $('#viewer'); V.classList.remove('hidden'); V.classList.add('ov');
+    $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — on satellite`; $('#vMsg').textContent = 'Loading…';
+    vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null;
+    const mine = {dead: false};
+    cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
+      $('#ovSwipe').classList.add('hidden'); $('#ovBar').classList.add('hidden'); V.classList.add('hidden'); V.classList.remove('ov'); };
+    // 1. the scan: the Rust tile pyramid on the desktop, a downscaled copy elsewhere
+    let src;
+    if (ST.tilesAvailable) {
+      if (!ST.isDownloaded(s.id) && !state.online) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
+      let t; try { t = await ST.tiles(s, (got, tot) => { if (!mine.dead) $('#vMsg').textContent = `Fetching ${s.no}: ${tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB'}`; }); }
+      catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not open this scan: ' + ST.errText(e); return; }
+      if (mine.dead || !t) return; src = {kind: 'tiles', url: t.url, tileSize: t.tileSize, maxZoom: t.maxZoom, width: t.width, height: t.height};
+    } else {
+      let url; try { url = await sheetUrl(s, VIEW_MAX); } catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not open this scan: ' + ST.errText(e); return; }
+      if (mine.dead) { if (url && IMG.release) IMG.release(url); return; }
+      if (!url) { $('#vMsg').textContent = url === false ? 'Could not fetch the sheet.' : 'Not saved on this device, and you are offline.'; return; }
+      vUrl = url;
+      const im = await new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
+      if (mine.dead) return; if (!im) { $('#vMsg').textContent = 'Could not load the image.'; return; }
+      src = {kind: 'image', url, width: im.naturalWidth, height: im.naturalHeight, dispW: im.naturalWidth, dispH: im.naturalHeight};
+    }
+    // 2. where it goes: from the sheet number, with the collar trimmed at the neatline
+    $('#vMsg').textContent = 'Finding the sheet border…';
+    const pl = await OV.place(ST, s, src); if (mine.dead) return;
+    const W = src.width, store = () => OV.load(ST, s.id), pinsPx = () => (store().pins || []).map(p => ({px: [p.p[0] * W, p.p[1] * W], ll: p.ll}));
+    const geoNow = () => GR.Georef(pl.bounds, pl.corners, pinsPx());
+    let geo = geoNow();
+    // 3. the map: satellite underneath, the sheet in its own pane above
+    vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false});
+    vmap.attributionControl.setPrefix(false);
+    L.tileLayer(OV.SAT.url, {maxNativeZoom: OV.SAT.maxNativeZoom, maxZoom: 18, attribution: OV.SAT.attribution, keepBuffer: 1}).addTo(vmap);
+    const pane = vmap.createPane('sheet'); pane.style.zIndex = 350; pane.style.pointerEvents = 'none';
+    const Warp = OV.makeLayer(L), layer = new Warp(src, geo, {pane: 'sheet'}).addTo(vmap);
+    const nl = pl.corners.map(c => geo.toLatLng(c[0], c[1]));
+    vmap.fitBounds(L.latLngBounds(nl), {padding: [12, 12]});
+    const pinLayer = L.layerGroup().addTo(vmap);
+    const drawPins = () => { pinLayer.clearLayers(); (store().pins || []).forEach(p => L.circleMarker(p.ll, {radius: 7, color: '#fff', weight: 2, fillColor: '#9c2a1b', fillOpacity: 1, interactive: false}).addTo(pinLayer));
+      if (ovs.pend) L.circleMarker(geo.toLatLng(ovs.pend[0], ovs.pend[1]), {radius: 9, color: '#9c2a1b', weight: 3, fill: false, dashArray: '3 3', interactive: false}).addTo(pinLayer);
+      const n = (store().pins || []).length; $('#ovUndo').disabled = !n; $('#ovReset').disabled = !n; $('#ovPin').classList.toggle('on', !!ovs.pin); };
+    const paint = () => { pane.style.opacity = ovs.on ? String(ovs.pin === 2 ? Math.min(ovs.op, 0.35) : ovs.pin === 1 ? 1 : ovs.op) : '0'; $('#ovOp').value = Math.round(ovs.op * 100); $('#ovOn').classList.toggle('on', ovs.on); $('#ovSw').classList.toggle('on', ovs.swipe); clip(); };
+    // swipe: the sheet shows left of the divider, the satellite picture right of it
+    const clip = () => {
+      const sw = $('#ovSwipe'); sw.classList.toggle('hidden', !ovs.swipe || !vmap);
+      if (!ovs.swipe || !vmap) { pane.style.clipPath = ''; return; }
+      const sz = vmap.getSize(), x = vmap.containerPointToLayerPoint([sz.x * ovs.sx, 0]).x, B = 1e6;
+      pane.style.clipPath = `polygon(${-B}px ${-B}px, ${x}px ${-B}px, ${x}px ${B}px, ${-B}px ${B}px)`; sw.style.left = (ovs.sx * 100) + '%';
+    };
+    vmap.on('move zoom resize viewreset', clip);
+    const hint = () => { $('#vMsg').textContent = ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
+      (pl.found ? '' : 'Could not find the sheet border, so its position is approximate. Pin two spots to line it up. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
+    const refit = () => { geo = geoNow(); layer.setGeoref(geo); drawPins(); };
+    vmap.on('click', e => {
+      if (ovs.pin === 1) { const p = geo.toPx(e.latlng.lat, e.latlng.lng); if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > src.height) return toast('That is outside the sheet'); ovs.pend = p; ovs.pin = 2; }
+      else if (ovs.pin === 2) { const v = store(); v.pins = (v.pins || []).concat([{p: [ovs.pend[0] / W, ovs.pend[1] / W].map(x => Math.round(x * 1e6) / 1e6), ll: [+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]}]); OV.save(ST, s.id, v); ovs.pend = null; ovs.pin = 0; refit(); toast(v.pins.length === 1 ? 'Pinned. One more pin also fixes the size and angle.' : 'Pinned'); }
+      else return;
+      paint(); hint(); drawPins();
+    });
+    ovApi = {
+      toggle() { ovs.on = !ovs.on; paint(); },
+      opacity(d) { ovs.op = Math.min(1, Math.max(0.1, Math.round((ovs.op + d) * 20) / 20)); ovs.on = true; ST.set('rim.ovop', ovs.op); paint(); },
+      setOpacity(v) { ovs.op = Math.min(1, Math.max(0.1, v)); ovs.on = true; ST.set('rim.ovop', ovs.op); paint(); },
+      swipe() { ovs.swipe = !ovs.swipe; paint(); },
+      pin() { ovs.pin = ovs.pin ? 0 : 1; ovs.pend = null; paint(); hint(); drawPins(); },
+      undo() { const v = store(); if (!(v.pins || []).length) return; v.pins.pop(); OV.save(ST, s.id, v); refit(); paint(); toast('Removed the last pin'); },
+      reset() { const v = store(); if (!(v.pins || []).length) return; if (!confirm('Remove all pins on this sheet and go back to the automatic position?')) return; v.pins = []; OV.save(ST, s.id, v); refit(); paint(); },
+      cancel() { if (!ovs.pin) return false; ovs.pin = 0; ovs.pend = null; paint(); hint(); drawPins(); return true; },
+      dragSwipe(fx) { ovs.sx = Math.min(0.98, Math.max(0.02, fx)); clip(); },
+    };
+    paint(); hint(); drawPins();
+    document.body.dataset.viewer = W + 'x' + src.height; document.body.dataset.overlay = pl.found ? 'neatline' : 'approx';
+  }
+  $('#ovOn').onclick = () => ovApi && ovApi.toggle();
+  $('#ovOp').oninput = e => ovApi && ovApi.setOpacity(e.target.value / 100);
+  $('#ovSw').onclick = () => ovApi && ovApi.swipe();
+  $('#ovPin').onclick = () => ovApi && ovApi.pin();
+  $('#ovUndo').onclick = () => ovApi && ovApi.undo();
+  $('#ovReset').onclick = () => ovApi && ovApi.reset();
+  $('#vOv').onclick = () => vCur && go('#/overlay/' + enc(vCur.id));
+  $('#wikiPane').addEventListener('click', e => { const h = $('#screen').onclick; if (h) h(e); });   // the place page's Wikipedia controls, moved to the right pane
+  $('#ovSwipe').addEventListener('pointerdown', e => {
+    const el = e.currentTarget, box = $('#vMap').getBoundingClientRect(); el.setPointerCapture(e.pointerId); e.preventDefault();
+    const mv = ev => ovApi && ovApi.dragSwipe((ev.clientX - box.left) / box.width), up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
   $('#vBack').onclick = () => (history.length > 1 ? history.back() : go('#/maps'));
   $('#vSave').onclick = () => vCur && toggleSave(vCur, $('#vSave'), null);
 
@@ -282,12 +386,15 @@
       ${p ? `<h2>Wikipedia</h2><div class="card" id="wiki"><div class="empty">Loading…</div></div>` : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
       ${near.length ? `<h2>Nearby</h2>${near.map(n => placeRow(n.p, n.d < 1 ? '<1 km' : Math.round(n.d) + ' km')).join('')}` : ''}`);
+    if (p && document.body.classList.contains('wide')) {   // wide window: Wikipedia gets its own pane on the right
+      const wp = $('#wikiPane'), w = $('#wiki'); wp.innerHTML = '<h2>Wikipedia</h2>'; wp.appendChild(w); $('#screen').querySelectorAll('h2').forEach(h => { if (h.textContent === 'Wikipedia') h.remove(); }); document.body.dataset.wiki = '1';
+    }
     // locator map: plain modern base map, no overlays
     const m = L.map('loc', {zoomControl: true, attributionControl: true, dragging: !L.Browser.mobile, scrollWheelZoom: false, tap: false}).setView([lat, lon], p && p.kind === 'town' ? 11 : 13);
     m.attributionControl.setPrefix('');
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(m);
     L.marker([lat, lon], {icon: L.divIcon({className: '', html: '<div class="tapPin"></div>'}), interactive: false}).addTo(m);
-    cleanup = () => { m.remove(); $('#screen').onclick = null; };
+    const el = scr(); cleanup = () => { m.remove(); el.onclick = null; };
     $('#copyLL').onclick = () => { const t = lat.toFixed(5) + ', ' + lon.toFixed(5); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied ' + t), () => toast(t)); };
     if (!p) return;
     const wk = {title: null, res: null};
@@ -325,7 +432,7 @@
       const box = $('#wiki'); if (!box) return; const my = ++wseq; box.innerHTML = '<div class="empty">Loading…</div>';
       const r = await WIKI.load(p, state.lang, wk.title); if (my !== wseq || !$('#wiki')) return; wk.res = r; box.innerHTML = wikiHtml(r); box.dataset.status = r.status;
     };
-    $('#screen').onclick = e => {
+    scr().onclick = e => {
       const l = e.target.closest('[data-lang]'); if (l) { state.lang = l.dataset.lang; ST.set('rim.lang', state.lang); loadWiki(); return; }
       if (e.target.closest('[data-retry]')) return loadWiki();
       const t = e.target.closest('[data-title]'); if (t) { wk.title = t.dataset.title === p.wiki[0] ? null : t.dataset.title; loadWiki(); }
@@ -383,11 +490,12 @@
       <h2>Sheets</h2>${ids.length ? ids.map(id => { const s = D.byId[id]; return `<div class="shr" data-href="#/view/${enc(id)}"><span class="y">${s.y || '—'}</span><div class="tx"><b>${esc(s.no)} · ${esc(s.name)}</b><small>${esc(D.seriesLabel(s.src))} · ${fmtBytes(dl[id].bytes || 0)}</small></div><button class="info" data-href="#/sheet/${enc(id)}" aria-label="Details">ⓘ</button><button class="info" data-del="${esc(id)}" aria-label="Delete">🗑</button></div>`; }).join('') : '<div class="empty">No sheets saved yet. Open a sheet and tap “Save offline”.</div>'}
       ${ids.length > 1 ? '<div class="btns"><button class="chip" id="delAll">Delete all saved sheets</button></div>' : ''}
       <h2>Places</h2>${pl.length ? pl.map(p => { const q = D.findPlace(p.name, p.lat, p.lon); return row({href: q ? '#/place/' + q.i : `#/at/${p.lat},${p.lon}`, title: p.name, sub: [p.district, p.state].filter(Boolean).join(' · ') + ' · with Wikipedia summary', ic: p.kind === 'town' ? '⌂' : '⇌'}); }).join('') : '<div class="empty">Save a place from its page to keep its Wikipedia summary offline.</div>'}`);
-    $('#screen').onclick = async e => {
-      const d = e.target.closest('[data-del]'); if (d) { e.stopPropagation(); const s = D.byId[d.dataset.del]; if (confirm(`Delete ${s.no} (${s.y}) from this device?`)) { await ST.remove(s.id); vSaved(); } return; }
-      if (e.target.closest('#delAll') && confirm('Delete all saved sheets?')) { for (const id of ids) await ST.remove(id); vSaved(); }
+    const pane = paneId, again = () => { const was = paneId, wc = cleanup; paneId = pane; try { vSaved(); } finally { paneId = was; if (pane !== was) { listCleanup = cleanup; cleanup = wc; } } };
+    scr().onclick = async e => {
+      const d = e.target.closest('[data-del]'); if (d) { e.stopPropagation(); const s = D.byId[d.dataset.del]; if (confirm(`Delete ${s.no} (${s.y}) from this device?`)) { await ST.remove(s.id); again(); } return; }
+      if (e.target.closest('#delAll') && confirm('Delete all saved sheets?')) { for (const id of ids) await ST.remove(id); again(); }
     };
-    cleanup = () => { $('#screen').onclick = null; };
+    const el = scr(); cleanup = () => { el.onclick = null; };
   }
 
   /* ---------------- about ---------------- */
@@ -396,9 +504,10 @@
       <p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
       <h2>Map collections</h2><div class="card"><table class="kv">${D.cat.sources.map(s => `<tr><td>${n0(s.count)}</td><td><b>${esc(s.title)}</b><br>${esc(s.holder)}<br>${ext(s.url)}<br><small>${esc(s.licence)} · ${esc(s.credit)}</small></td></tr>`).join('')}</table></div>
       <h2>Places &amp; Wikipedia</h2><p>Towns and railway stations: ${ext('https://www.geonames.org/', 'GeoNames')} (CC BY 4.0), plus a hand-made list of historic DHR sites with approximate positions. Summaries and pictures: ${ext('https://www.wikipedia.org/', 'Wikipedia')} contributors, CC BY-SA 4.0, fetched live and cached. Locator maps © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors.</p>
-      <h2>How sheets are found</h2><p>No scan is georeferenced. Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
+      <h2>How sheets are found</h2><p>Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
+      <h2>On satellite (AMS sheets)</h2><p>An AMS sheet is placed from its number, with its collar trimmed at the printed neatline found in the scan, and converted from its polyconic projection on the Everest spheroid (Indian datum) to WGS84. Expect it to be within a few hundred metres; pin two or more spots to line it up exactly. Satellite imagery: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017), CC BY 4.0. Screenshots and videos that show it must carry that credit.</p>
       <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
-      <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
+      <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), EOX (satellite tiles, only in the “On satellite” view), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
       <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://tauri.app', 'Tauri')} (MIT/Apache-2.0, Rust) with the system web view (${ST.platform === 'Windows' ? 'Microsoft Edge WebView2' : ext('https://webkitgtk.org', 'WebKitGTK') + ' (LGPL-2.1)'}); its JPEG tile encoder is based in part on the work of the Independent JPEG Group` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
   }
 
@@ -411,7 +520,7 @@
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);
     WIKI = window.RIM_WIKI.create({cache: ST.wikiCache, online: () => state.online});
-    window.RIM = {D, ST, WIKI, state, go, route, search: q => D.search(q)};
+    window.RIM = {D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
     route();
   }
   boot().catch(e => { console.error(e); page(`<div class="empty">Failed to load the catalogue: ${esc(ST.errText(e))}</div>`); });

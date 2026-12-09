@@ -69,6 +69,17 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 
 ## Changelog
 
+### 1.3.1 (beta): old sheets on satellite imagery; desktop layout for mouse and keyboard
+* **🛰 On satellite** (every AMS 1:250,000 sheet, desktop and Android): the sheet is laid over today's Sentinel-2 satellite picture with no setup. Its position comes from the sheet number (the IMW grid block, e.g. `NG 45-7` = 26–27°N, 87–88.5°E); the app finds the printed neatline in the scan and trims the collar (frame, margin notes, legend) off; the sheet's polyconic projection on the Everest spheroid (Indian datum) is converted to WGS84 (NIMA's Indian-datum shift, a few hundred metres in Assam), and every 256 px piece of the scan is bent onto the Web-Mercator map, so the sheet follows the map to well under a pixel of the scan.
+* One **opacity** slider, **Swipe** to compare with a sliding divider, and **📍 Pin a spot** to fine-tune: tap a place on the old map, then where it really is on the satellite picture. Two pins fix position, size and angle; three or more allow a slight skew (best fit). **Undo** and **Reset**; pins are kept per sheet on the device and no numbers are shown.
+* Typical placement before any pins, measured against today's railway lines (OpenStreetMap) on five sheets: **about 150–350 m** in Assam and North Bengal (4–10 px of a 5,000 px scan, 0.6–1.4 mm on the paper sheet), under 40 m at Calicut. See "How sheets are placed".
+* Imagery: **EOxCloudless 2016** by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0, credited on the map. The 2016 mosaic is the one EOX licenses for free use including commercial use with attribution; the newer mosaics are non-commercial only (CC BY-NC-SA), so screenshots and videos made with the overlay can be published freely with the credit.
+* **Desktop layout.** Wide windows (1,100 px and more) show three panes: the list on the left, the sheet, viewer or place in the middle, and Wikipedia on the right; drag the dividers to resize them (double-click resets, arrow keys work on a focused divider). Narrow windows keep the single-column layout.
+* **Mouse and keyboard:** denser lists, hover tooltips, right-click menus on list rows (open, view, on satellite, save or delete, copy), mouse-wheel zoom, focus rings, and shortcuts: **Ctrl+F** or **/** search, **↑ ↓** and **Enter** in lists, **+ / −** zoom, **Esc** back, **O** sheet on satellite (or show/hide the sheet there), **[ ]** opacity, **V** view the scan.
+* **Touch and pen** get 44 px targets and gestures. The app switches live with the input you use (pointer/hover media queries plus Pointer Events), so a touchscreen laptop works both ways. Dark mode follows the system setting.
+* The desktop app remembers its window size, position and maximised state (in `window.json` in the data folder; ignored if that screen is gone).
+* The page may now load images from `tiles.maps.eox.at` (CSP `img-src` only, desktop and Android); nothing else changed in the app's permissions. Android versionCode 9, same signing key.
+
 ### 1.2.1: Linux desktop memory fix (tiled viewer)
 * **The desktop viewer now shows scans as tiles.** When a sheet is saved (or first opened), the Rust side cuts it once into a zoom pyramid of 256 px JPEG tiles under `tiles/` in the data folder, and the viewer loads only the tiles on screen. The web view never decodes a whole scan any more, and big scans are shown at **full resolution** instead of being reduced to 4096 px. Sheets saved with 1.2.0 are tiled the first time they are opened (a few seconds for a large scan); deleting a sheet deletes its tiles.
 * **Memory on Linux** (AppImage, three large AMS scans opened one after another): **about 320 MiB instead of 1,610 MiB** in 1.2.0 and 557 MiB in the Electron-based 1.1.3, and it no longer grows with each scan or stays high after closing the viewer. Measured with `tools/measure_ram.mjs`; details in the release notes.
@@ -136,6 +147,8 @@ Fix for `ENOENT` when opening a sheet on a real phone: `@capacitor/filesystem` 6
 * Directory screens: Maps (browse), Places, Stations, Saved, About, plus Search and the place, sheet and viewer pages.
 * Search by place or railway station, by sheet number (`78 B/6`, `72N16`, `NG 45-7`), by sheet name or by coordinates (`26.71, 88.43`). The **◎** button lists everything for your GPS position.
 * Full-screen pinch-zoom viewer for the whole scan, margins included.
+* **AMS sheets on satellite imagery** (1.3.1 beta): placed automatically, collar trimmed, opacity, swipe and pins (see below).
+* Desktop: three-pane layout on wide windows, keyboard shortcuts, right-click menus; touch and pen get bigger targets.
 * Offline: save sheets to device storage (Capacitor Filesystem on Android, IndexedDB in a browser), reopen them with no network, delete them from Saved. Saved places keep their Wikipedia text.
 
 ## Wikipedia
@@ -180,6 +193,13 @@ Fix for `ENOENT` when opening a sheet on a real phone: `@capacitor/filesystem` 6
 * **Survey of India ("India and Adjacent Countries" numbering).** A degree sheet such as `72` or `78` covers 4°×4°; the bounds are in `tools/ref/iac_degree_sheets.json`. Letters **A–P** are 1°×1° sheets counted *down* each column, then east (`A` is the NW sheet, `D` the SW one, `M` the NE one). Numbers **/1–/16** are 15′×15′ sheets in the same order. Half-inch sheets are the NE/NW/SE/SW 30′ quarters of a letter sheet. Checks: Kishanganj (26.10 N, 87.95 E) falls in `72 N` and `72 N/16`, and Siliguri (26.71 N, 88.43 E) in `78 B` and `78 B/6`.
 * **AMS U502.** Each sheet is a 1°×1.5° cell of the International Map of the World grid, numbered 1–16 from the NW inside a 4°×6° cell. For example `NG 45-7` covers 26–27 N, 87–88.5 E.
 * A place is "covered" when its coordinates fall inside the sheet footprint, so sheets can overlap a place near the edge by a few kilometres.
+
+## How sheets are placed on satellite imagery (AMS)
+* **Block:** from the sheet number (above). The catalogue footprints agree with the grid for all 273 AMS map faces (checked by `test/georef.test.mjs`).
+* **Neatline:** a copy of the scan about 2,500 px wide is searched near each edge for long, straight, dark lines (neutral ink only, so the blue grid and brown contours don't count). Among the candidates, the app picks the four whose rectangle has the sheet's expected shape (±1.5%, paper shrinks a little), preferring lines with the map inside and bare collar outside, then the innermost. Found corners are kept per sheet. If none fits, the whole scan is placed and the app says so (pins then line it up).
+* **Projection and datum:** AMS U502 sheets are polyconic on the Everest spheroid, Indian datum. The four neatline corners and the polyconic graticule define a homography; scan pixels are turned into Indian-datum latitude/longitude and shifted to WGS84 with the standard Molodensky formulas and NIMA's "Indian (India, Nepal)" parameters (dX 295, dY 736, dZ 257 m).
+* **Accuracy check** (1.3.1, OpenStreetMap railways projected onto the scans and matched with the printed line): Kishanganj 230 m, Karimganj 150 m, Badarpur 310 m, Lumding 335 m, Diphu 330 m, Calicut under 40 m. Without the datum shift the east–west error grows by 150–400 m. The remaining error is mostly north–south in the north-east, from the old survey itself, and is what the pins are for. (Siliguri shows about 840 m, but its railways were rebuilt since 1955.)
+* **Imagery:** EOxCloudless 2016 (Sentinel-2 cloudless mosaic), `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/…`, CC BY 4.0; about 10 m pixels, so the app zooms in to level 18 by enlarging level-15 tiles.
 
 ## Repository layout
 ```
@@ -266,6 +286,7 @@ cargo build --manifest-path desktop/Cargo.toml && xvfb-run -a npm run test:deskt
 * **UT Austin (AMS) and browsers.** maps.lib.utexas.edu shows an Anubis proof-of-work page to anything with a browser User-Agent, including the Android WebView. The APK therefore never loads scans in the WebView. It downloads them natively with an honest app User-Agent (`RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`), which the site serves, then displays the local file. In a plain browser build, AMS sheets can't be opened. The app says so; it does not try to get around the bot check.
 * **Zenodo and browser User-Agents.** Zenodo sometimes refuses browser User-Agents from data-centre networks, so the APK uses the same native-download path for its scans. Zenodo also sends no CORS headers, so the web build can show Zenodo scans but can't save them for offline use. Android has no such restriction.
 * **Sheet footprints are approximate.** They come from sheet numbers, not from the printed neatlines, so a sheet may cover a few hundred metres more or less than listed.
+* **Overlay (beta).** Only AMS 1:250,000 sheets can be shown on satellite imagery; Survey of India sheets have no overlay yet. The automatic position is typically 150–350 m off in the north-east; use pins. The satellite picture is from 2016–2017 and needs a connection (it isn't saved for offline use).
 * **Wikipedia matches are best-effort.** A town can get no article, or a neighbouring one; some DHR halts have no article at all.
 * **Offline base map.** OpenStreetMap tiles aren't downloaded in bulk (tile policy), so the locator map is blank offline.
 * **Large scans.** On Android and in the web app, big scans (5,000–8,000 px, up to about 30 MB) are reduced to 4096 px for display; the saved file is untouched, and on Android a scan whose size can't be read is refused rather than risked. The desktop app shows them at full size as tiles; the tiles take about as much disk space as the scan itself.

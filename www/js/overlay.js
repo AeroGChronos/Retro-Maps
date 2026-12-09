@@ -1,0 +1,128 @@
+/* Retro India Maps — an old sheet laid over satellite imagery (MIT).
+   The scan is cut into tiles (the desktop's Rust tile pyramid, or pieces of one downscaled image on Android), and each
+   tile is bent onto the map with a CSS matrix3d, so the polyconic sheet follows the Web-Mercator map to well under a pixel.
+   The collar outside the neatline is clipped away. */
+(function (G) {
+  'use strict';
+  const GR = G.RIM_GEOREF;
+  // EOxCloudless 2016 (Sentinel-2): CC BY 4.0, so pictures and videos made with the overlay can be shared freely, with credit.
+  const SAT = {
+    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
+    attribution: 'Satellite: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017), CC BY 4.0',
+    maxNativeZoom: 15,
+  };
+  const KEY = 'rim.ov.';
+  const load = (ST, id) => { const v = ST.get(KEY + id, null); return v && typeof v === 'object' ? v : {}; };
+  const save = (ST, id, v) => ST.set(KEY + id, v);
+
+  // Source description → uniform "levels" of tiles.
+  //  tiles: {kind:'tiles', url:'…/{z}/{x}_{y}.jpg', tileSize, maxZoom, width, height}
+  //  image: {kind:'image', url, width, height (full scan size), dispW, dispH (the downscaled picture)}
+  function levels(src) {
+    if (src.kind === 'tiles') {
+      const Z = src.maxZoom;
+      return {
+        pick(r) { return Math.max(0, Math.min(Z, Z - Math.floor(Math.log2(Math.max(r, 1))))); },
+        level(z) { const f = Math.pow(2, Z - z); return {f, ts: src.tileSize, w: Math.ceil(src.width / f), h: Math.ceil(src.height / f)}; },
+        el(z, x, y, tw, th) { const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'async'; i.src = src.url.replace('{z}', z).replace('{x}', x).replace('{y}', y); i.style.width = tw + 'px'; i.style.height = th + 'px'; return i; },
+      };
+    }
+    const f = src.width / src.dispW, ts = 512;
+    return {
+      pick() { return 0; },
+      level() { return {f, ts, w: src.dispW, h: src.dispH}; },
+      el(z, x, y, tw, th) { const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.backgroundImage = `url("${src.url}")`; d.style.backgroundSize = `${src.dispW}px ${src.dispH}px`; d.style.backgroundPosition = `${-x * ts}px ${-y * ts}px`; return d; },
+    };
+  }
+
+  function makeLayer(L) {
+    return L.Layer.extend({
+      initialize(src, geo, opts) { this._src = src; this._lv = levels(src); this._geo = geo; this._tiles = new Map(); L.setOptions(this, opts); },
+      setGeoref(geo) { this._geo = geo; this._tiles.forEach(t => { t.key = null; }); this._update(); },
+      getEvents() { return {moveend: this._update, zoomend: this._update, resize: this._update, viewreset: this._update, zoomanim: this._anim}; },
+      onAdd(map) {
+        this._el = L.DomUtil.create('div', 'rim-warp leaflet-zoom-animated');
+        this.getPane().appendChild(this._el); this._update();
+      },
+      onRemove() { this._tiles.forEach(t => this._drop(t)); this._tiles.clear(); L.DomUtil.remove(this._el); this._el = null; },
+      _drop(t) { if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else t.el.style.backgroundImage = ''; t.el.remove(); },
+      _anim(e) { if (!this._anchor) return; L.DomUtil.setTransform(this._el, this._map._latLngToNewLayerPoint(this._anchor, e.zoom, e.center), this._map.getZoomScale(e.zoom)); },
+      _update() {
+        const map = this._map, g = this._geo; if (!map || !this._el) return;
+        const size = map.getSize(); this._anchor = map.containerPointToLatLng([0, 0]); const A = map.latLngToLayerPoint(this._anchor);
+        L.DomUtil.setPosition(this._el, A);
+        const toCP = (x, y) => { const ll = g.toLatLng(x, y); return map.latLngToContainerPoint(ll); };
+        // scan pixels per screen pixel, measured at the screen centre
+        const cc = map.containerPointToLatLng([size.x / 2, size.y / 2]), cpx = g.toPx(cc.lat, cc.lng);
+        const p0 = toCP(cpx[0], cpx[1]), p1 = toCP(cpx[0] + 64, cpx[1]), r = 64 / Math.max(1e-6, p0.distanceTo(p1));
+        const z = this._lv.pick(r * (window.devicePixelRatio > 1.5 ? 0.6 : 1)), lv = this._lv.level(z), F = lv.f * lv.ts;
+        // the part of the scan on screen (with a margin), limited to the neatline
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+          const ll = map.containerPointToLatLng([size.x * (-0.15 + 1.3 * i / 4), size.y * (-0.15 + 1.3 * j / 4)]), q = g.toPx(ll.lat, ll.lng);
+          x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
+        }
+        const C = g.corners; x0 = Math.max(x0, Math.min(...C.map(c => c[0])) - 2); y0 = Math.max(y0, Math.min(...C.map(c => c[1])) - 2);
+        x1 = Math.min(x1, Math.max(...C.map(c => c[0])) + 2); y1 = Math.min(y1, Math.max(...C.map(c => c[1])) + 2);
+        const want = new Set(), cols = Math.ceil(lv.w / lv.ts), rows = Math.ceil(lv.h / lv.ts);
+        const tx0 = Math.max(0, Math.floor(x0 / F)), tx1 = Math.min(cols - 1, Math.floor(x1 / F)), ty0 = Math.max(0, Math.floor(y0 / F)), ty1 = Math.min(rows - 1, Math.floor(y1 / F));
+        const vtx = new Map(), V = (vx, vy) => { const k = vx + ',' + vy; let p = vtx.get(k); if (!p) { const cp = map.latLngToLayerPoint(g.toLatLng(vx, vy)); p = [cp.x - A.x, cp.y - A.y]; vtx.set(k, p); } return p; };
+        if (x1 > x0 && y1 > y0 && (tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 400) {
+          for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+            const id = z + '/' + tx + '/' + ty; want.add(id);
+            const tw = Math.min(lv.ts, lv.w - tx * lv.ts), th = Math.min(lv.ts, lv.h - ty * lv.ts);
+            // corners in full-scan pixels; tiles overlap by a hair so no seams show between them
+            const fx0 = tx * F, fy0 = ty * F, fx1 = fx0 + tw * lv.f, fy1 = fy0 + th * lv.f;
+            const q = [V(fx0, fy0), V(fx1, fy0), V(fx1, fy1), V(fx0, fy1)], m = GR.cssQuad(tw, th, q);
+            let t = this._tiles.get(id);
+            if (!t) { t = {el: this._lv.el(z, tx, ty, tw, th)}; t.el.className = 'rim-wt'; this._el.appendChild(t.el); this._tiles.set(id, t); }
+            if (m) t.el.style.transform = m;
+          }
+        }
+        this._tiles.forEach((t, id) => { if (!want.has(id)) { this._drop(t); this._tiles.delete(id); } });
+        // trim the collar: clip to the neatline
+        const nl = C.map(c => V(c[0], c[1]));
+        this._el.style.clipPath = 'polygon(' + nl.map(p => p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px').join(',') + ')';
+        this._el.dataset.tiles = String(this._tiles.size); this._el.dataset.level = String(z);
+      },
+    });
+  }
+
+  // A small RGBA copy of the scan (about 2500 px wide) for finding the neatline. Returns {data, width, height, scale} (scale: full px per copy px).
+  async function sampleImage(src, maxW) {
+    maxW = maxW || 2600;
+    const draw = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently: true}); paint(x); const d = x.getImageData(0, 0, w, h); c.width = c.height = 0; return d; };
+    const img = url => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.decoding = 'async'; i.onload = () => ok(i); i.onerror = () => no(new Error('tile failed')); i.src = url; });
+    if (src.kind === 'tiles') {
+      const Z = src.maxZoom; let z = Z; while (z > 0 && Math.ceil(src.width / Math.pow(2, Z - z)) > maxW) z--;
+      const f = Math.pow(2, Z - z), w = Math.ceil(src.width / f), h = Math.ceil(src.height / f), ts = src.tileSize, cols = Math.ceil(w / ts), rows = Math.ceil(h / ts);
+      const jobs = []; for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) jobs.push([x, y]);
+      const got = [];
+      for (let i = 0; i < jobs.length; i += 8) got.push(...await Promise.all(jobs.slice(i, i + 8).map(([x, y]) => img(src.url.replace('{z}', z).replace('{x}', x).replace('{y}', y)).then(im => [x, y, im]))));
+      const d = draw(w, h, c => { for (const [x, y, im] of got) c.drawImage(im, x * ts, y * ts); });
+      got.forEach(g => { g[2].src = ''; });
+      return {data: d.data, width: w, height: h, scale: f};
+    }
+    const im = await img(src.url), s = Math.min(1, maxW / im.naturalWidth), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
+    const d = draw(w, h, c => { c.imageSmoothingQuality = 'high'; c.drawImage(im, 0, 0, w, h); });
+    return {data: d.data, width: w, height: h, scale: src.width / w};
+  }
+
+  // Where the sheet goes: the saved fine-tune if any, else the neatline found in the scan, else the whole scan (no trim).
+  async function place(ST, s, src) {
+    const b = GR.amsBounds(s.no) || s.b, saved = load(ST, s.id);
+    let corners = saved.c && saved.c.length === 4 && saved.w === src.width ? saved.c : null, found = !!corners;
+    if (!corners) {
+      try {
+        const im = await sampleImage(src), r = GR.detectNeatline(im, {ratio: GR.blockRatio(b)});
+        if (r.ok) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; }
+        im.data = null;
+      } catch (e) { /* fall back below */ }
+      if (corners) { saved.c = corners.map(c => c.map(v => Math.round(v * 10) / 10)); saved.w = src.width; save(ST, s.id, saved); }
+    }
+    if (!corners) corners = [[0, 0], [src.width, 0], [src.width, src.height], [0, src.height]];
+    return {bounds: b, corners, found, pins: saved.pins || []};
+  }
+
+  G.RIM_OVERLAY = {SAT, makeLayer, sampleImage, place, load, save, levels};
+})(typeof window !== 'undefined' ? window : globalThis);

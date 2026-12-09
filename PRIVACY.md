@@ -16,6 +16,7 @@ The app only contacts these when the matching feature is used. Each of them sees
 | Service | When | What it receives |
 |---|---|---|
 | OpenStreetMap tile servers (`tile.openstreetmap.org`) | A place or location page is opened (the small locator map) | The map tiles around that place or position. Using "near me" therefore reveals to OpenStreetMap, as a map tile, roughly where you are. See the [OSMF privacy policy](https://osmfoundation.org/wiki/Privacy_Policy). |
+| EOX IT Services (`tiles.maps.eox.at`, EOxCloudless satellite imagery) | You open an AMS sheet "On satellite" | The satellite tiles for the area on screen, which is the area of the sheet you are looking at. Pins you place stay on the device. |
 | Wikipedia and Wikimedia (`en`, `bn`, `hi` `.wikipedia.org`, `upload.wikimedia.org`) | A place or station page is opened | The name and coordinates of the **catalogued place** being shown (never your own GPS position), the language you picked, and the picture request. See the [Wikimedia privacy policy](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). |
 | Zenodo (`zenodo.org`) | You open or save a Survey of India sheet | The file you asked for, with the User-Agent `RetroIndiaMaps/<version> (…; +https://github.com/AeroGChronos/Retro-Maps)`. |
 | UT Austin Libraries (`maps.lib.utexas.edu`) | You open or save a U.S. Army Map Service sheet | The same as above. |
