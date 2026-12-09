@@ -159,7 +159,10 @@ await d.go('#/maps');
 ok('viewer: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('#vMap img') && !document.body.dataset.viewer && document.querySelector('#viewer').classList.contains('hidden')));
 
 /* ---------- 6b. 1.3.1: wide layout and the sheet on satellite imagery ---------- */
-ok('wide window: three-pane layout with a list pane and a divider', await d.eval(() => document.body.classList.contains('wide') && getComputedStyle(document.querySelector('#side')).display === 'block' && getComputedStyle(document.querySelector('#splitL')).display === 'block'));
+// The window is 1100 logical px, but Windows CI runners have a 1024 px screen and shrink it; the layout is wide from 1100 CSS px.
+const wideInfo = await d.eval(() => ({ w: innerWidth, wide: document.body.classList.contains('wide'), side: getComputedStyle(document.querySelector('#side')).display, split: getComputedStyle(document.querySelector('#splitL')).display }));
+if (wideInfo.w >= 1100) ok('wide window: three-pane layout with a list pane and a divider', wideInfo.wide && wideInfo.side === 'block' && wideInfo.split === 'block', JSON.stringify(wideInfo));
+else ok('window narrower than 1100 px (small screen): single-column layout, no list pane', !wideInfo.wide && wideInfo.side === 'none', JSON.stringify(wideInfo));
 const ovId = await d.eval(() => RIM.D.sheets.find(s => s.no === 'NG 46-11').id);
 await d.go('#/overlay/' + encodeURIComponent(ovId));
 await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
