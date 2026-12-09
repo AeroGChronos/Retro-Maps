@@ -145,3 +145,13 @@ reason = "tar (dev, via @capacitor/cli 6): build-time only, trusted bundled arch
 id = "GHSA-xm6h-2993-3ch9"
 ignoreUntil = 2027-06-30
 reason = "tar (dev, via @capacitor/cli 6): build-time only, trusted bundled archives"
+
+[[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+ignoreUntil = 2027-06-30
+reason = "tar (dev, via @capacitor/cli 6): build-time only, trusted bundled archives"
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
+ignoreUntil = 2027-06-30
+reason = "tar (dev, via @capacitor/cli 6): build-time only, trusted bundled archives"

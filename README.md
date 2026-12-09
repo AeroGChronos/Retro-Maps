@@ -79,6 +79,15 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 * **Touch and pen** get 44 px targets and gestures. The app switches live with the input you use (pointer/hover media queries plus Pointer Events), so a touchscreen laptop works both ways. Dark mode follows the system setting.
 * The desktop app remembers its window size, position and maximised state (in `window.json` in the data folder; ignored if that screen is gone).
 * The page may now load images from `tiles.maps.eox.at` (CSP `img-src` only, desktop and Android); nothing else changed in the app's permissions. Android versionCode 9, same signing key.
+* **Memory (Linux x64 AppImage from CI, under Xvfb; total PSS / RSS of the app process tree, web-driver processes excluded). Same three AMS sheets (NG 45-1/2/3).**
+
+  | | Idle (home screen) | 3 sheets saved and opened (third still open) | Third sheet on satellite | Viewer closed, back on home |
+  |---|---:|---:|---:|---:|
+  | 1.2.1 Tauri | 289 / 467 MiB | 314 / 500 MiB | (no overlay) | 308 / 495 MiB |
+  | 1.3.1 beta Tauri, run 1 | 287 / 468 MiB | 318 / 507 MiB | 375 / 570 MiB | 363 / 557 MiB |
+  | 1.3.1 beta Tauri, run 2 | 292 / 471 MiB | 311 / 499 MiB | 367 / 561 MiB | 354 / 549 MiB |
+
+  Idle and the plain viewer are unchanged; the overlay adds about 55 MiB (the bent scan tiles and the satellite tiles), and about 45 MiB of that stays after going back home.
 
 ### 1.2.1: Linux desktop memory fix (tiled viewer)
 * **The desktop viewer now shows scans as tiles.** When a sheet is saved (or first opened), the Rust side cuts it once into a zoom pyramid of 256 px JPEG tiles under `tiles/` in the data folder, and the viewer loads only the tiles on screen. The web view never decodes a whole scan any more, and big scans are shown at **full resolution** instead of being reduced to 4096 px. Sheets saved with 1.2.0 are tiled the first time they are opened (a few seconds for a large scan); deleting a sheet deletes its tiles.
