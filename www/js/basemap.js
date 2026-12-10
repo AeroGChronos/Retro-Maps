@@ -100,6 +100,9 @@
   async function streetLayer() {
     const style = await prepareMaplibre();
     const l = G.L.maplibreGL({style, interactive: false, attributionControl: {customAttribution: STREET_ATTR}, pane: 'tilePane'});
+    // A tile that fails or is cancelled (offline, or the page changed while it loaded) is not an app error:
+    // MapLibre would otherwise print it with console.error. The map simply stays blank there.
+    l.on('add', () => { const g = l.getMaplibreMap && l.getMaplibreMap(); if (g) g.on('error', e => { if (G.RIM_DEBUG) console.warn('street map:', e && e.error); }); });
     return l;
   }
 

@@ -147,6 +147,14 @@
       return p;
     }
 
+    // centre a spot in the part of the map not covered by an open panel (panels sit on the right on wide screens)
+    function showBesidePanel(ll, zoom) {
+      map.setView(ll, zoom, {animate: false});
+      const open = panels.map(id => document.getElementById(id)).find(p => p && !p.classList.contains('hidden'));
+      if (!open) return;
+      const mr = map.getContainer().getBoundingClientRect(), pr = open.getBoundingClientRect();
+      if (pr.left > mr.left + mr.width * 0.3 && pr.top < mr.top + mr.height * 0.6) map.panBy([(mr.right - pr.left) / 2, 0], {animate: false});
+    }
     /* ----- go to coordinates ----- */
     let gotoMark = null;
     function gotoLL(lat, lon, zoom) {
@@ -342,8 +350,8 @@
       q.oninput = runSearch;
       p.onclick = e => {
         const b = e.target.closest('button'); if (!b) return;
-        if (b.dataset.ocr != null) { const w = p.querySelector('#ocrRes')._items[+b.dataset.ocr]; const ll = wordLL(w); drawHits([w]); map.setView(ll, Math.max(map.getZoom(), 14)); cur = {lat: ll[0], lon: ll[1]}; paintCoord(); }
-        if (b.dataset.gz != null) { const pl = p.querySelector('#ocrGaz')._items[+b.dataset.gz]; gotoLL(pl.lat, pl.lon, 14); }
+        if (b.dataset.ocr != null) { const w = p.querySelector('#ocrRes')._items[+b.dataset.ocr]; const ll = wordLL(w); drawHits([w]); showBesidePanel(ll, Math.max(map.getZoom(), 14)); cur = {lat: ll[0], lon: ll[1]}; paintCoord(); }
+        if (b.dataset.gz != null) { const pl = p.querySelector('#ocrGaz')._items[+b.dataset.gz]; gotoLL(pl.lat, pl.lon, 14); showBesidePanel([pl.lat, pl.lon], map.getZoom()); }
       };
       runSearch();
     }
