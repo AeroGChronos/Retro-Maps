@@ -84,7 +84,7 @@ table.kv td:first-child{color:var(--mute);width:34%}
 .ovbar input[type=range]{width:140px;accent-color:var(--brass)}
 #vMap{position:relative}
 .rim-warp{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}
-.rim-warp .rim-wt{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none;backface-visibility:hidden;outline:1px solid transparent}
+.rim-warp .rim-wt{position:absolute;left:var(--m,0);top:var(--m,0);transform-origin:0 0;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none;backface-visibility:hidden;outline:1px solid transparent}
 #ovSwipe{position:absolute;z-index:800;top:0;bottom:0;left:50%;width:44px;margin-left:-22px;cursor:ew-resize;touch-action:none}
 #ovSwipe i{position:absolute;left:21px;top:0;bottom:0;width:3px;background:#fff;box-shadow:0 0 4px #000}
 #ovSwipe::after{content:'⇔';position:absolute;top:50%;left:4px;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:#fff;color:var(--sepia);display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 1px 4px #0008}

@@ -79,6 +79,7 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 * **📌 Saved finds** with a name, a note, coordinates and accuracy, kept on the device; export all as **KML, KMZ, GPX or CSV**.
 * **Open in Google Earth:** the placed sheet is saved as a KMZ GroundOverlay (with its exact corners) and opened with Google Earth Pro on the desktop, or sent to the Google Earth app on Android (with Share / save as a fallback). Nothing is uploaded.
 * **◎ My location:** a "you are here" dot with its accuracy circle on the street map and on the old sheet, with the GPS and sheet errors combined in the readout. Android asks for precise location (approximate also works). The position never leaves the device.
+* **Fixed (also in 1.3.1):** in the Linux **AppImage** the old sheet stayed invisible in the overlay (its bundled web view clipped the sheet away). The .deb, Windows and Android builds were not affected.
 * The app is larger because the OCR engine and models are bundled (about 28 MB uncompressed).
 
 ### 1.3.1 (beta): old sheets on satellite imagery; desktop layout for mouse and keyboard

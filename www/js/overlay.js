@@ -38,6 +38,24 @@
   function makeLayer(L) {
     return L.Layer.extend({
       initialize(src, geo, opts) { this._src = src; this._lv = levels(src); this._geo = geo; this._tiles = new Map(); L.setOptions(this, opts); },
+      // Swipe: show the sheet only left of a vertical line at container x (null: whole sheet). Combined with the neatline clip.
+      setSwipe(cx) { this._swipe = cx == null ? null : cx; this._clip(); },
+      _clip() {
+        if (!this._el || !this._nl || !this._map) return;
+        const M = this._M || 0; let poly = this._nl.map(p => [p[0] + M, p[1] + M]);
+        if (this._swipe != null) {
+          // the swipe line in this container's coordinates (the container sits where the view's top-left was at the last update)
+          const lx = this._map.containerPointToLayerPoint([this._swipe, 0]).x - this._A.x + M;
+          const out = [];
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length], ain = a[0] <= lx, bin = b[0] <= lx;
+            if (ain) out.push(a);
+            if (ain !== bin) { const t = (lx - a[0]) / (b[0] - a[0]); out.push([lx, a[1] + t * (b[1] - a[1])]); }
+          }
+          poly = out.length >= 3 ? out : [[0, 0], [0, 0], [0, 0]];
+        }
+        this._el.style.clipPath = 'polygon(' + poly.map(p => p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px').join(',') + ')';
+      },
       setGeoref(geo) { this._geo = geo; this._tiles.forEach(t => { t.key = null; }); this._update(); },
       getEvents() { return {moveend: this._update, zoomend: this._update, resize: this._update, viewreset: this._update, zoomanim: this._anim}; },
       onAdd(map) {
@@ -81,8 +99,13 @@
         }
         this._tiles.forEach((t, id) => { if (!want.has(id)) { this._drop(t); this._tiles.delete(id); } });
         // trim the collar: clip to the neatline
-        const nl = C.map(c => V(c[0], c[1]));
-        this._el.style.clipPath = 'polygon(' + nl.map(p => p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px').join(',') + ')';
+        this._nl = C.map(c => V(c[0], c[1])); this._A = A;
+        // Older WebKitGTK (the AppImage's) clips to the element's own box, so the container must really cover the view
+        // (plus a margin for panning); the tiles are shifted back by the same margin (--m).
+        const M = Math.round(Math.max(size.x, size.y) * 0.6);
+        this._M = M; this._el.style.left = -M + 'px'; this._el.style.top = -M + 'px';
+        this._el.style.width = (size.x + 2 * M) + 'px'; this._el.style.height = (size.y + 2 * M) + 'px'; this._el.style.setProperty('--m', M + 'px');
+        this._clip();
         this._el.dataset.tiles = String(this._tiles.size); this._el.dataset.level = String(z);
       },
     });

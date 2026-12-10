@@ -280,9 +280,9 @@
     // swipe: the sheet shows left of the divider, the satellite picture right of it
     const clip = () => {
       const sw = $('#ovSwipe'); sw.classList.toggle('hidden', !ovs.swipe || !vmap);
-      if (!ovs.swipe || !vmap) { pane.style.clipPath = ''; return; }
-      const sz = vmap.getSize(), x = vmap.containerPointToLayerPoint([sz.x * ovs.sx, 0]).x, B = 1e6;
-      pane.style.clipPath = `polygon(${-B}px ${-B}px, ${x}px ${-B}px, ${x}px ${B}px, ${-B}px ${B}px)`; sw.style.left = (ovs.sx * 100) + '%';
+      if (!ovs.swipe || !vmap) { layer.setSwipe(null); return; }
+      // 1.3.2: the swipe is cut into the sheet layer's own clip (a clip on the pane breaks in the AppImage's WebKit)
+      layer.setSwipe(vmap.getSize().x * ovs.sx); sw.style.left = (ovs.sx * 100) + '%';
     };
     vmap.on('move zoom resize viewreset', clip);
     const hint = () => { $('#vMsg').textContent = ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :

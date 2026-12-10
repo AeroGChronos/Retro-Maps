@@ -172,7 +172,7 @@ ok('overlay: sheet placed from its number, collar trimmed at the detected neatli
 ok('overlay: the scan is drawn as rimfile tiles bent onto the map, clipped to the neatline, over the street map with its OpenStreetMap credit (1.3.2 default)', ov.n > 0 && ov.rim && ov.bent && ov.clip && ov.att, JSON.stringify(ov));
 const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.getCenter(), key = 'rim.ov.' + RIM.current().id, n = () => (JSON.parse(localStorage.getItem(key)).pins || []).length;
   o.pin(); m.fire('click', { latlng: c }); m.fire('click', { latlng: L.latLng(c.lat + 0.01, c.lng + 0.01) }); const one = n();
-  o.opacity(-0.2); const op = document.querySelector('.leaflet-sheet-pane').style.opacity; o.swipe(); const sw = /polygon/.test(document.querySelector('.leaflet-sheet-pane').style.clipPath); o.swipe();
+  o.opacity(-0.2); const op = document.querySelector('.leaflet-sheet-pane').style.opacity; const c0 = document.querySelector('.rim-warp').style.clipPath; o.swipe(); const sw = /polygon/.test(document.querySelector('.rim-warp').style.clipPath) && document.querySelector('.rim-warp').style.clipPath !== c0; o.swipe();
   o.undo(); return { one, after: n(), op, sw }; });
 ok('overlay: pin a spot saves a pin for the sheet, undo removes it; opacity and swipe work', pin.one === 1 && pin.after === 0 && +pin.op < 0.75 && pin.sw, JSON.stringify(pin));
 await sleep(800); await shot(d, '05-overlay');
