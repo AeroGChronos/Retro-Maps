@@ -27,7 +27,6 @@ Summaries, descriptions and thumbnails come live from the Wikipedia REST API (`e
 |---|---|---|
 | [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE` |
 | [MapLibre GL JS](https://maplibre.org) 5.24.1 (CSP build) and [@maplibre/maplibre-gl-leaflet](https://github.com/maplibre/maplibre-gl-leaflet) 0.1.4 | BSD-3-Clause / ISC | `www/vendor/maplibre/LICENSE`, `www/vendor/maplibre/LICENSE-leaflet-maplibre-gl` |
-| [ONNX Runtime Web](https://onnxruntime.ai) (WASM, SIMD) and [eSearch-OCR](https://github.com/xushengfeng/eSearch-OCR) 8.5.2 with PaddleOCR PP-OCRv3 detection and recognition models | MIT / Apache-2.0 | On-device text search of map labels; `www/vendor/ocr/LICENSE-*` and `www/vendor/ocr/README.md`. ONNX Runtime Web 1.31.1 (MIT); models Apache-2.0. The models run only on the device. |
 | [Capacitor](https://capacitorjs.com) 6 core, Android runtime and the App, Filesystem and Geolocation plugins | MIT | `www/vendor/capacitor/LICENSE` |
 | AndroidX libraries (appcompat, core, activity, fragment, lifecycle, webkit, splashscreen and others) | Apache-2.0 | <https://developer.android.com/jetpack/androidx> |
 | Kotlin standard library and kotlinx.coroutines | Apache-2.0 | <https://kotlinlang.org> |
@@ -45,6 +44,5 @@ Apache-2.0 licence text: <https://www.apache.org/licenses/LICENSE-2.0>. A full t
 | [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows) | Microsoft software licence terms | Part of Windows; not shipped in the .exe. The small WebView2 loader is linked in through the `webview2-com` crate (MIT). |
 | [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE`, embedded in the program |
 | [MapLibre GL JS](https://maplibre.org) 5.24.1 (CSP build) and [@maplibre/maplibre-gl-leaflet](https://github.com/maplibre/maplibre-gl-leaflet) 0.1.4 | BSD-3-Clause / ISC | `www/vendor/maplibre/LICENSE`, `www/vendor/maplibre/LICENSE-leaflet-maplibre-gl` |
-| [ONNX Runtime Web](https://onnxruntime.ai) (WASM, SIMD) and [eSearch-OCR](https://github.com/xushengfeng/eSearch-OCR) 8.5.2 with PaddleOCR PP-OCRv3 detection and recognition models | MIT / Apache-2.0 | On-device text search of map labels; `www/vendor/ocr/LICENSE-*` and `www/vendor/ocr/README.md`. ONNX Runtime Web 1.31.1 (MIT); models Apache-2.0. The models run only on the device. |
 
 The desktop app contains no Google Play services, no Electron, Chromium or Node.js, and no Capacitor native code (only the unused Capacitor web core script that `www/index.html` loads). It is built with the [Tauri CLI](https://github.com/tauri-apps/tauri) (MIT/Apache-2.0), which is not shipped. The Windows portable .exe is the program itself (no self-extracting launcher).

@@ -632,11 +632,8 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(meta));
         assert!(
-            // 1.3.2: WebAssembly (on-device OCR) is allowed, JavaScript eval is not
-            meta.contains("script-src 'self' 'wasm-unsafe-eval';")
-                && !meta
-                    .replace("'wasm-unsafe-eval'", "")
-                    .contains("unsafe-eval")
+            // OCR was dropped: no WebAssembly allowance any more, and no JavaScript eval
+            meta.contains("script-src 'self';") && !meta.contains("unsafe-eval") && !meta.contains("wasm")
                 && meta.contains("object-src 'none'")
         );
     }

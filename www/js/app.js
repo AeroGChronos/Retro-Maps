@@ -540,6 +540,18 @@
   const AppP = ST.plugin('App');
   if (ST.native && AppP) AppP.addListener('backButton', ev => { if ((ev && ev.canGoBack) || history.length > 1 && !ROOTS.has(document.body.dataset.route)) history.back(); else AppP.exitApp(); });
   if ('serviceWorker' in navigator && !ST.native && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Dropped OCR (after 1.3.2 beta): one-time cleanup of the text index database 'rim-ocr' that earlier builds kept, to reclaim its space.
+  function dropOcrDb() {
+    let has = false; try { has = typeof indexedDB !== 'undefined' && !!indexedDB; } catch (_) {}
+    try {
+      if (!localStorage.getItem('rim.ocrCleanup') && has) {
+        const del = indexedDB.deleteDatabase('rim-ocr');
+        del.onsuccess = () => { try { localStorage.setItem('rim.ocrCleanup', '1'); } catch (_) {} };
+      }
+    } catch (_) { /* storage unavailable */ }
+  }
+  dropOcrDb();
+
   async function boot() {
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);

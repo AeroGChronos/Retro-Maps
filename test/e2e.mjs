@@ -276,7 +276,7 @@ await ctx.close();
   const f0 = await w.evaluate(() => document.querySelectorAll('.leaflet-sheet-pane').length && document.querySelector('.leaflet-sheet-pane').style.visibility);
   await w.keyboard.press('f'); await settle(w, 700); const fv = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.visibility); await w.keyboard.press('f');
   ok('flicker: F blinks the sheet', fv === 'hidden' || (await w.evaluate(() => document.querySelector('#ovFlick').classList.contains('on'))) === false && fv !== f0, `${f0} → ${fv}`);
-  ok('toolbar: Find text, Finds, Google Earth and My location buttons', await w.evaluate(() => ['#ovFind', '#ovFinds', '#ovEarth', '#ovGps', '#ovFlick'].every(q => !!document.querySelector(q))));
+  ok('toolbar: Finds, Google Earth and My location buttons; no Find text (OCR dropped)', await w.evaluate(() => !document.querySelector('#ovFind') && !document.querySelector('#ocrPanel') && ['#ovFinds', '#ovEarth', '#ovGps', '#ovFlick'].every(q => !!document.querySelector(q))));
   await shot(w, '20-wide-overlay');
   await w.keyboard.press('Escape'); await settle(w, 400);
   ok('overlay: Esc leaves it and frees the map', await w.evaluate(() => !document.querySelector('.rim-warp') && document.querySelector('#viewer').classList.contains('hidden')));

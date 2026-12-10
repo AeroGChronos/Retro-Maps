@@ -1,9 +1,9 @@
 /* Retro India Maps 1.3.2 — tools on the "sheet on modern map" view (MIT):
    base map switch (street/satellite), flicker, live coordinate readout with accuracy, copy / open in other map apps,
-   go-to-coordinates, saved finds with export, Open in Google Earth (KMZ), GPS dot, OCR text search, place-name jump. */
+   go-to-coordinates, saved finds with export, Open in Google Earth (KMZ), GPS dot, place-name jump. */
 (function (G) {
   'use strict';
-  const C = G.RIM_COORDS, EX = G.RIM_EXPORT, OCR = G.RIM_OCR, BM = G.RIM_BASEMAP, ST = G.RIM_STORE;
+  const C = G.RIM_COORDS, EX = G.RIM_EXPORT, BM = G.RIM_BASEMAP, ST = G.RIM_STORE;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
@@ -138,7 +138,7 @@
     }
 
     /* ----- panels ----- */
-    const panels = ['ocrPanel', 'gotoPanel', 'findsPanel', 'earthPanel'];
+    const panels = ['gotoPanel', 'findsPanel', 'earthPanel'];
     function closePanels(except) { panels.forEach(p => { if (p !== except) $('#' + p).classList.add('hidden'); }); }
     function panel(id, title, html) {
       closePanels(id); const p = $('#' + id);
@@ -299,64 +299,6 @@
     }
     $('#ovEarth').onclick = earthPanel;
 
-    /* ----- OCR text search ----- */
-    const hitLayer = L.layerGroup().addTo(map);
-    let ocrWords = null;
-    const wordLL = w => { const g = ctx.geo(); return g.toLatLng((w.b[0] + w.b[2]) / 2, (w.b[1] + w.b[3]) / 2); };
-    function drawHits(list) {
-      hitLayer.clearLayers();
-      const g = ctx.geo();
-      for (const w of list) {
-        const c = [[w.b[0], w.b[1]], [w.b[2], w.b[1]], [w.b[2], w.b[3]], [w.b[0], w.b[3]]].map(([x, y]) => g.toLatLng(x, y));
-        L.polygon(c, {className: 'ocrhit', color: '#c98a00', weight: 2, fillColor: '#ffd84a', fillOpacity: 0.35, interactive: false}).addTo(hitLayer);
-      }
-    }
-    async function ocrPanel() {
-      const p = panel('ocrPanel', 'Find text on this sheet', `
-        <div class="row2"><input type="search" id="ocrQ" placeholder="A name printed on the old sheet…" aria-label="Text to find"></div>
-        <div id="ocrStat" class="hint"></div><div class="prog" id="ocrProg"><i></i></div>
-        <div class="row2" id="ocrCtl"></div>
-        <div id="ocrGaz"></div>
-        <div id="ocrRes"></div>`);
-      const q = p.querySelector('#ocrQ'); q.focus();
-      const stat = p.querySelector('#ocrStat'), prog = p.querySelector('#ocrProg i'), ctl = p.querySelector('#ocrCtl');
-      const refreshIdx = async () => { const ix = await OCR.indexOf(s.id); ocrWords = ix ? ix.words : null; return ix; };
-      const paintStatus = st => {
-        if (!p.isConnected || p.classList.contains('hidden')) return;
-        if (!st) { stat.textContent = 'This sheet has not been read yet. Reading it finds the printed names on this device (a few minutes for a full sheet).'; prog.style.width = '0'; ctl.innerHTML = '<button class="chip pri" id="ocrStart">Read this sheet</button>'; }
-        else if (st.state === 'running') { stat.textContent = `Reading the sheet… ${Math.round(100 * st.done / Math.max(1, st.total))}% · ${st.words} text lines found`; prog.style.width = (100 * st.done / Math.max(1, st.total)) + '%'; ctl.innerHTML = '<button class="chip" id="ocrCancel">Cancel</button>'; }
-        else if (st.state === 'cancelled' || st.state === 'partial') { stat.textContent = `Stopped at ${Math.round(100 * st.done / Math.max(1, st.total))}% · ${st.words} text lines found. Search works on what was read.`; prog.style.width = (100 * st.done / Math.max(1, st.total)) + '%'; ctl.innerHTML = '<button class="chip pri" id="ocrStart">Continue reading</button>'; }
-        else if (st.state === 'error') { stat.textContent = 'Could not read the sheet: ' + (OCR.status(s.id) && '' || 'error'); ctl.innerHTML = '<button class="chip" id="ocrStart">Try again</button>'; }
-        else { stat.textContent = `Sheet read · ${st.words} text lines indexed (kept on this device).`; prog.style.width = '100%'; ctl.innerHTML = '<button class="chip" id="ocrDrop">Delete this index</button>'; }
-        const st1 = ctl.querySelector('#ocrStart'); if (st1) st1.onclick = () => { OCR.start(s.id, ctx.src, onProg); };
-        const c1 = ctl.querySelector('#ocrCancel'); if (c1) c1.onclick = () => OCR.cancel(s.id);
-        const d1 = ctl.querySelector('#ocrDrop'); if (d1) d1.onclick = async () => { await OCR.dropIndex(s.id); ocrWords = null; paintStatus(null); runSearch(); };
-      };
-      const onProg = st => { paintStatus(st); if (st.state !== 'running' || st.done % 2 === 0) { OCR.indexOf(s.id).then(ix => { ocrWords = ix ? ix.words : ocrWords; runSearch(); }); } };
-      const ix = await refreshIdx();
-      const live = OCR.status(s.id);
-      paintStatus(live || (ix ? {state: ix.complete ? 'done' : 'partial', done: (ix.pieces || []).length, total: OCR.pieces(ctx.src.width, ctx.src.height).length, words: (ix.words || []).length} : null));
-      function runSearch() {
-        const v = q.value.trim(); const res = p.querySelector('#ocrRes'), gaz = p.querySelector('#ocrGaz');
-        if (v.length < 2) { res.innerHTML = ''; gaz.innerHTML = ''; drawHits([]); return; }
-        // gazetteer places on this sheet (town/station lists)
-        const inSheet = ctx.placesOnSheet(v).slice(0, 6);
-        gaz.innerHTML = inSheet.length ? '<div class="hint">From the place and station lists:</div>' + inSheet.map((pl, i) => `<button class="res" data-gz="${i}"><b>${esc(pl.name)}</b><small>${esc(pl.sub)}</small></button>`).join('') : '';
-        gaz._items = inSheet;
-        const hits = ocrWords ? OCR.search(ocrWords, v, 40) : [];
-        res.innerHTML = (ocrWords ? `<div class="hint">Printed on the sheet (OCR)${hits.length ? '' : ': no match'}:</div>` : '') + hits.map((w, i) => `<button class="res" data-ocr="${i}"><b>${esc(w.t)}</b><small>${esc(C.decimal(...wordLL(w)))} · match ${Math.round(w.score * 100)}%</small></button>`).join('');
-        res._items = hits; drawHits(hits);
-      }
-      q.oninput = runSearch;
-      p.onclick = e => {
-        const b = e.target.closest('button'); if (!b) return;
-        if (b.dataset.ocr != null) { const w = p.querySelector('#ocrRes')._items[+b.dataset.ocr]; const ll = wordLL(w); drawHits([w]); showBesidePanel(ll, Math.max(map.getZoom(), 14)); cur = {lat: ll[0], lon: ll[1]}; paintCoord(); }
-        if (b.dataset.gz != null) { const pl = p.querySelector('#ocrGaz')._items[+b.dataset.gz]; gotoLL(pl.lat, pl.lon, 14); showBesidePanel([pl.lat, pl.lon], map.getZoom()); }
-      };
-      runSearch();
-    }
-    $('#ovFind').onclick = ocrPanel;
-
     /* ----- place-name jump ----- */
     if (ctx.jump) { gotoLL(ctx.jump[0], ctx.jump[1], 14); }
     centre(); paintCoord();
@@ -369,7 +311,6 @@
         map.off('contextmenu');
       },
       flicker() { setFlicker(!flick); },
-      search: ocrPanel,
       base: () => base,
       setBase,
       gpsOn: () => gps.on,
