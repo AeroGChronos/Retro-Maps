@@ -242,6 +242,99 @@ fn file_url(webview: Webview, directory: String, path: String) -> Result<String,
     Ok(policy::file_url(&t, WINDOWS))
 }
 
+/// Only calls from the app's own page in the main window.
+fn guard_app(webview: &Webview) -> Result<(), String> {
+    let from_app = webview.label() == "main"
+        && webview
+            .url()
+            .map(|u| policy::is_app_url(&u))
+            .unwrap_or(false);
+    if from_app {
+        Ok(())
+    } else {
+        Err("refused".into())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    opened: bool,
+}
+
+/// Saves an export (KMZ for Google Earth, finds as KML/KMZ/GPX/CSV) into <data>/exports and, if asked, opens it with the
+/// system's default app for that file type (Google Earth Pro for .kmz if installed). The file never leaves the computer.
+#[tauri::command]
+async fn save_export(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    name: String,
+    data: String,
+    open: bool,
+) -> Result<ExportResult, String> {
+    guard_app(&webview)?;
+    if !policy::is_export_name(&name) {
+        return Err("bad file name".into());
+    }
+    let bytes = policy::b64_decode(&data).ok_or_else(|| "bad data".to_string())?;
+    if bytes.is_empty() || bytes.len() > 150 * 1024 * 1024 {
+        return Err("bad size".into());
+    }
+    let dir = rim.root.join("exports");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("could not create the exports folder: {e}"))?;
+    let file = dir.join(&name);
+    tokio::fs::write(&file, &bytes)
+        .await
+        .map_err(|e| format!("could not save the file: {e}"))?;
+    let mut opened = false;
+    if open {
+        if rim.test {
+            rim.record("test-opened.log", &format!("file:{}", file.display()));
+        } else {
+            opened = open::that_detached(&file).is_ok();
+        }
+    }
+    Ok(ExportResult {
+        path: file.display().to_string(),
+        opened,
+    })
+}
+
+/// Opens the exports folder in the file manager (fallback when no app opens KMZ files).
+#[tauri::command]
+async fn show_exports(webview: Webview, rim: State<'_, Rim>) -> Result<String, String> {
+    guard_app(&webview)?;
+    let dir = rim.root.join("exports");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("could not create the exports folder: {e}"))?;
+    if rim.test {
+        rim.record("test-opened.log", &format!("folder:{}", dir.display()));
+    } else {
+        let _ = open::that_detached(&dir);
+    }
+    Ok(dir.display().to_string())
+}
+
+/// "Open in…": hands a coordinate link (Google Maps URL on desktop, geo: URI) to the system. Only those forms are allowed.
+#[tauri::command]
+fn open_map_link(webview: Webview, rim: State<'_, Rim>, url: String) -> Result<bool, String> {
+    guard_app(&webview)?;
+    if !policy::is_map_app_link(&url) {
+        rim.record("test-blocked.log", &url);
+        return Err("refused".into());
+    }
+    if rim.test {
+        rim.record("test-opened.log", &url);
+    } else {
+        let _ = open::that_detached(&url);
+    }
+    Ok(true)
+}
+
 /// rimfile://localhost/<sheets|view>/<name> and /tiles/<sheets|view>/<stem>/<z>/<x>_<y>.jpg
 /// (Windows: http://rimfile.localhost/...): saved scans and their tiles, for the main window only.
 async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -426,7 +519,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";

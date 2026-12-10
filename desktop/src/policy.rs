@@ -329,6 +329,112 @@ pub fn csp_from_html(html: &str) -> Option<&str> {
     Some(&rest[c..c + end])
 }
 
+/* ---------- 1.3.2: exports (KMZ for Google Earth, finds as KML/GPX/CSV) and "open in other map apps" ---------- */
+
+/// Export file names made by the page: letters, digits, space, '_', '-', '.', '(', ')', ending in .kmz .kml .gpx or .csv.
+pub fn is_export_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(ext, "kmz" | "kml" | "gpx" | "csv") {
+        return false;
+    }
+    (1..=100).contains(&stem.chars().count())
+        && !stem.starts_with('.')
+        && !stem.contains("..")
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '(' | ')'))
+}
+
+/// Links that open a spot in another map app: https Google Maps URLs of the search form, or geo: URIs with coordinates.
+pub fn is_map_app_link(u: &str) -> bool {
+    if let Some(rest) = u.strip_prefix("geo:") {
+        let coords = rest.split('?').next().unwrap_or("");
+        let mut it = coords.split(',');
+        let ok = |s: Option<&str>| {
+            s.is_some_and(|v| {
+                !v.is_empty()
+                    && v.len() <= 20
+                    && v.bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
+                    && v.parse::<f64>().is_ok()
+            })
+        };
+        return ok(it.next())
+            && ok(it.next())
+            && it.next().is_none()
+            && rest.len() <= 120
+            && rest.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'.' | b',' | b'-' | b'?' | b'=' | b'(' | b')' | b'+')
+            });
+    }
+    let Ok(url) = Url::parse(u) else { return false };
+    https_host(u).is_some_and(|h| h == "www.google.com")
+        && url.path() == "/maps/search/"
+        && url.query().is_some_and(|q| {
+            q.strip_prefix("api=1&query=").is_some_and(|ll| {
+                let mut it = ll.split(',');
+                let num = |s: Option<&str>| {
+                    s.is_some_and(|v| {
+                        !v.is_empty()
+                            && v.len() <= 20
+                            && v.bytes()
+                                .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
+                            && v.parse::<f64>().is_ok()
+                    })
+                };
+                num(it.next()) && num(it.next()) && it.next().is_none()
+            })
+        })
+}
+
+/// Standard base64 (with padding) → bytes.
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |b: u8| -> Option<u32> {
+        Some(match b {
+            b'A'..=b'Z' => (b - b'A') as u32,
+            b'a'..=b'z' => (b - b'a' + 26) as u32,
+            b'0'..=b'9' => (b - b'0' + 52) as u32,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    };
+    let s = s.as_bytes();
+    if s.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    for (i, chunk) in s.chunks(4).enumerate() {
+        let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 0 && i != s.len() / 4 - 1 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (k, &b) in chunk.iter().enumerate() {
+            let v = if b == b'=' {
+                if k < 2 {
+                    return None;
+                }
+                0
+            } else {
+                val(b)?
+            };
+            n = (n << 6) | v;
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,8 +632,11 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(meta));
         assert!(
-            meta.contains("script-src 'self'")
-                && !meta.contains("unsafe-eval")
+            // 1.3.2: WebAssembly (on-device OCR) is allowed, JavaScript eval is not
+            meta.contains("script-src 'self' 'wasm-unsafe-eval';")
+                && !meta
+                    .replace("'wasm-unsafe-eval'", "")
+                    .contains("unsafe-eval")
                 && meta.contains("object-src 'none'")
         );
     }
@@ -667,5 +776,42 @@ mod tests {
             "title bar above the screen"
         );
         assert!(!geometry_visible(&g, &[]));
+    }
+
+    #[test]
+    fn export_names() {
+        assert!(is_export_name("RetroIndiaMaps-NG 46-14-Sylhet.kmz"));
+        assert!(is_export_name("RetroIndiaMaps-finds-2026-12-10.csv"));
+        for bad in [
+            "../x.kmz", "a/b.kml", "x.exe", ".kmz", "x.kmz\0", "a\\b.gpx", "", "noext",
+        ] {
+            assert!(!is_export_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn map_app_links() {
+        assert!(is_map_app_link(
+            "https://www.google.com/maps/search/?api=1&query=24.865200,92.556300"
+        ));
+        assert!(is_map_app_link(
+            "geo:24.865200,92.556300?q=24.865200,92.556300"
+        ));
+        for bad in [
+            "https://evil.example/maps/search/?api=1&query=1,2",
+            "http://www.google.com/maps/search/?api=1&query=1,2",
+            "https://www.google.com/maps/search/?api=1&query=javascript:alert(1)",
+            "geo:abc,def",
+            "file:///etc/passwd",
+            "geo:1,2,3",
+        ] {
+            assert!(!is_map_app_link(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn base64() {
+        assert_eq!(b64_decode("aGVsbG8=").as_deref(), Some(&b"hello"[..]));
+        assert!(b64_decode("a").is_none());
     }
 }

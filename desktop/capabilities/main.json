@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The app's own page in the main window may call the five file commands, nothing else (no plugins, no shell, no fs).",
+  "description": "The app's own page in the main window may call the file, tile, export and open-map-link commands, nothing else (no plugins, no shell, no fs).",
   "windows": [
     "main"
   ],
@@ -11,6 +11,9 @@
     "allow-stat",
     "allow-remove",
     "allow-file-url",
-    "allow-tiles"
+    "allow-tiles",
+    "allow-save-export",
+    "allow-show-exports",
+    "allow-open-map-link"
   ]
 }

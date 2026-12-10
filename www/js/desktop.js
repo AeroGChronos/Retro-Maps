@@ -27,6 +27,10 @@
     fileUrl: (directory, path) => call('file_url', target(directory, path)),
     // {width, height, tileSize, maxZoom, url}: the scan cut into 256 px tiles (made on save, or now on first open)
     tiles: (directory, path) => call('tiles', target(directory, path)),
+    // 1.3.2: exports. data is base64. open=true asks the system to open the file (Google Earth Pro for .kmz if installed).
+    saveExport: (name, data, open) => call('save_export', {name: String(name), data: String(data), open: !!open}),
+    showExports: () => call('show_exports'),
+    openMapLink: url => call('open_map_link', {url: String(url)}),
     onProgress(cb) {
       if (typeof cb !== 'function') return () => {};
       listeners.add(cb);

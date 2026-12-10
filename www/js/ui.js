@@ -93,6 +93,7 @@
       const s = r.current() || (/^#\/sheet\/(.+)$/.exec(location.hash) && r.D.byId[decodeURIComponent(location.hash.slice(8))]);
       if (s && r.canOverlay(s)) r.go('#/overlay/' + encodeURIComponent(s.id)); return;
     }
+    if (ov && ov.tools && (e.key === 'f' || e.key === 'F')) { ov.tools.flicker(); return; }
     if (ov && e.key === '[') { ov.opacity(-0.1); return; }
     if (ov && e.key === ']') { ov.opacity(0.1); return; }
     if ((e.key === 'v' || e.key === 'V') && /^#\/sheet\//.test(location.hash)) { r.go('#/view/' + location.hash.slice(8)); return; }

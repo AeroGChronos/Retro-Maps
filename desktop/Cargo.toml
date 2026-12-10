@@ -1,6 +1,6 @@
 [package]
 name = "retro-india-maps"
-version = "1.3.1"
+version = "1.3.2"
 description = "Retro India Maps: old Survey of India and US Army Map Service sheets, places and railway stations of India"
 authors = ["AeroGChronos <152822521+AeroGChronos@users.noreply.github.com>"]
 license = "MIT"

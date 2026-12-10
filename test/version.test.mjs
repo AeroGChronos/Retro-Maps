@@ -11,6 +11,6 @@ ok('User-Agent carries the version and the repository URL', store.includes('Retr
 ok('README has a changelog entry for this version', new RegExp(`### ${v.replace(/\./g, '\\.')}\\b`).test(readme));
 ok('README shows the release certificate SHA-256', /01fb70f11c85f51395e79b32eb22579443562fb3abd6f7e518b8d98008e529af/i.test(readme));
 ok('manifest: backup off, cleartext off, no ACCESS_NETWORK_STATE', /allowBackup="false"/.test(manifest) && /usesCleartextTraffic="false"/.test(manifest) && !/ACCESS_NETWORK_STATE/.test(manifest));
-ok('manifest: fine location only up to Android 11', /ACCESS_FINE_LOCATION"\s+android:maxSdkVersion="30"/.test(manifest) && /ACCESS_COARSE_LOCATION/.test(manifest));
+ok('manifest: precise location declared for the GPS dot (1.3.2)', /ACCESS_FINE_LOCATION" \/>/.test(manifest) && /ACCESS_COARSE_LOCATION/.test(manifest));
 ok('no personal real name in the working tree', !/片平/.test(fs.readFileSync('LICENSE', 'utf8') + readme + fs.readFileSync('NOTICE.md', 'utf8') + JSON.stringify(pkg)));
 done();

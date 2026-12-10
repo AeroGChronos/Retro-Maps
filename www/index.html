@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://tile.openstreetmap.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu https://tiles.maps.eox.at; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: rimfile: http://rimfile.localhost https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu https://tiles.maps.eox.at; connect-src 'self' ipc: http://ipc.localhost rimfile: http://rimfile.localhost blob: data: https://tiles.openfreemap.org https://tiles.maps.eox.at https://*.wikipedia.org https://*.wikimedia.org https://zenodo.org https://maps.lib.utexas.edu; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5b3a1e">
 <title>Retro India Maps</title>
 <link rel="icon" href="img/icon.svg">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -41,13 +42,31 @@
     <button id="ovUndo" class="chip" title="Remove the last pin" disabled>Undo</button>
     <button id="ovReset" class="chip" title="Remove all pins" disabled>Reset</button>
   </div>
-  <div id="vMap"><div id="ovSwipe" class="hidden" role="slider" aria-label="Swipe divider" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
+  <div id="toolBar" class="ovbar tools hidden" role="toolbar" aria-label="Search, coordinates and finds">
+    <span class="seg" role="group" aria-label="Modern base map"><button id="bmStreet" class="chip on" title="OpenStreetMap street map (OpenFreeMap)">Street</button><button id="bmSat" class="chip" title="Satellite imagery (EOxCloudless)">Satellite</button></span>
+    <button id="ovFlick" class="chip" title="Flicker between the old sheet and the modern map (F)">Flicker</button>
+    <button id="ovFind" class="chip" title="Find text printed on this sheet (OCR)">🔎 Find text</button>
+    <button id="ovGoto" class="chip" title="Go to coordinates">Go to…</button>
+    <button id="ovFinds" class="chip" title="Saved finds on this device">📌 Finds</button>
+    <button id="ovEarth" class="chip" title="Open this placed sheet in Google Earth (KMZ)">Google Earth</button>
+    <button id="ovGps" class="chip" title="Show where I am (stays on this device)">◎ My location</button>
+  </div>
+  <div id="vMap"><div id="ovSwipe" class="hidden" role="slider" aria-label="Swipe divider" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div id="xhair" class="xhair hidden" aria-hidden="true"><i></i><b></b></div>
+    <div id="coordBox" class="coordbox hidden" aria-live="polite"><span id="coordTxt"></span><span id="coordAcc" class="acc"></span><button id="coordFmt" class="mini" title="Switch decimal / degrees-minutes-seconds">DMS</button><button id="coordCopy" class="mini" title="Copy coordinates">Copy</button><button id="coordOpen" class="mini" title="Open in another map app">Open in…</button><button id="coordSave" class="mini" title="Save this spot as a find">📌</button></div>
+    <div id="ocrPanel" class="panel hidden" role="dialog" aria-label="Find text on this sheet"></div>
+    <div id="gotoPanel" class="panel hidden" role="dialog" aria-label="Go to coordinates"></div>
+    <div id="findsPanel" class="panel hidden" role="dialog" aria-label="Saved finds"></div>
+    <div id="earthPanel" class="panel hidden" role="dialog" aria-label="Open in Google Earth"></div>
+  </div>
   <div id="vMsg" class="vmsg"></div>
 </section>
 <div id="toast" class="hidden"></div>
 <div id="ctx" class="hidden" role="menu"></div>
 <script src="vendor/capacitor/capacitor.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/maplibre/maplibre-gl-csp.js"></script>
+<script src="vendor/maplibre/leaflet-maplibre-gl.js"></script>
 <script src="js/geo.js"></script>
 <script src="js/georef.js"></script>
 <script src="js/desktop.js"></script>
@@ -56,6 +75,11 @@
 <script src="js/data.js"></script>
 <script src="js/wiki.js"></script>
 <script src="js/overlay.js"></script>
+<script src="js/basemap.js"></script>
+<script src="js/coords.js"></script>
+<script src="js/export.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/maptools.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/app.js"></script>
 </body>

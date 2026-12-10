@@ -62,7 +62,7 @@ ok('launch: window shows the app from the app origin', APP_RE.test(await d.url()
 ok('launch: home lists the collections', /Survey of India/.test(await d.text()) && /Army Map Service/.test(await d.text()));
 ok('page has no Node or shell: no require, process or module', await d.eval(() => typeof require === 'undefined' && typeof process === 'undefined' && typeof module === 'undefined'));
 ok('portable data folder: data lives in RetroIndiaMaps-data next to the "exe"', fs.existsSync(path.join(dataDir, 'webview')), fs.existsSync(dataDir) ? fs.readdirSync(dataDir).join() : 'missing');
-ok('desktop bridge is the small frozen API', await d.eval(() => Object.isFrozen(window.RIM_DESKTOP) && Object.keys(window.RIM_DESKTOP).sort().join() === 'download,fileUrl,onProgress,platform,remove,stat,tiles' && RIM.ST.desktop && RIM.ST.native));
+ok('desktop bridge is the small frozen API', await d.eval(() => Object.isFrozen(window.RIM_DESKTOP) && Object.keys(window.RIM_DESKTOP).sort().join() === 'download,fileUrl,onProgress,openMapLink,platform,remove,saveExport,showExports,stat,tiles' && RIM.ST.desktop && RIM.ST.native));
 const priv = await d.eval(async () => { const out = {}; const T = window.__TAURI__.core;
   for (const c of ['plugin:app|version', 'plugin:path|resolve_directory', 'plugin:window|close', 'plugin:webview|create_webview_window', 'plugin:event|emit']) {
     try { await T.invoke(c, {}); out[c] = 'allowed'; } catch (e) { out[c] = /not allowed|denied|not found/i.test(String(e)) ? 'refused' : String(e); } }
@@ -167,15 +167,37 @@ const ovId = await d.eval(() => RIM.D.sheets.find(s => s.no === 'NG 46-11').id);
 await d.go('#/overlay/' + encodeURIComponent(ovId));
 await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
 await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
-const ov = await d.eval(() => { const imgs = [...document.querySelectorAll('.rim-warp img')]; return { how: document.body.dataset.overlay, n: imgs.length, rim: imgs.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)), bent: imgs.every(i => /matrix3d/.test(i.style.transform)), clip: /polygon/.test(document.querySelector('.rim-warp').style.clipPath), att: /EOxCloudless/.test(document.querySelector('.leaflet-control-attribution').textContent), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; });
+const ov = await d.eval(() => { const imgs = [...document.querySelectorAll('.rim-warp img')]; return { how: document.body.dataset.overlay, n: imgs.length, rim: imgs.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)), bent: imgs.every(i => /matrix3d/.test(i.style.transform)), clip: /polygon/.test(document.querySelector('.rim-warp').style.clipPath), att: /OpenStreetMap.*contributors/.test(document.querySelector('.leaflet-control-attribution').textContent) && !!document.querySelector('#vMap .leaflet-gl-layer'), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; });
 ok('overlay: sheet placed from its number, collar trimmed at the detected neatline (scan read from rimfile tiles via CORS)', ov.how === 'neatline' && ov.saved, JSON.stringify(ov));
-ok('overlay: the scan is drawn as rimfile tiles bent onto the map, clipped to the neatline, with the satellite credit', ov.n > 0 && ov.rim && ov.bent && ov.clip && ov.att, JSON.stringify(ov));
+ok('overlay: the scan is drawn as rimfile tiles bent onto the map, clipped to the neatline, over the street map with its OpenStreetMap credit (1.3.2 default)', ov.n > 0 && ov.rim && ov.bent && ov.clip && ov.att, JSON.stringify(ov));
 const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.getCenter(), key = 'rim.ov.' + RIM.current().id, n = () => (JSON.parse(localStorage.getItem(key)).pins || []).length;
   o.pin(); m.fire('click', { latlng: c }); m.fire('click', { latlng: L.latLng(c.lat + 0.01, c.lng + 0.01) }); const one = n();
   o.opacity(-0.2); const op = document.querySelector('.leaflet-sheet-pane').style.opacity; o.swipe(); const sw = /polygon/.test(document.querySelector('.leaflet-sheet-pane').style.clipPath); o.swipe();
   o.undo(); return { one, after: n(), op, sw }; });
 ok('overlay: pin a spot saves a pin for the sheet, undo removes it; opacity and swipe work', pin.one === 1 && pin.after === 0 && +pin.op < 0.75 && pin.sw, JSON.stringify(pin));
 await sleep(800); await shot(d, '05-overlay');
+/* 1.3.2: coordinates, Open in…, finds export, Open in Google Earth (KMZ), bridge checks */
+{
+  const r = await d.eval(() => { const m = RIM.map(), c = m.getCenter(); m.fire('mousemove', { latlng: c, containerPoint: m.latLngToContainerPoint(c) }); return document.querySelector('#coordTxt').textContent + ' ' + document.querySelector('#coordAcc').textContent; });
+  ok('coordinates: live readout to 6 decimals with accuracy', /^-?\d+\.\d{6}, -?\d+\.\d{6}/.test(r) && /±/.test(r), r);
+  await d.eval(() => document.querySelector('#coordOpen').click()); await sleep(600);
+  ok('Open in…: Google Maps search link handed to the system (allowlisted)', /^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=-?\d+\.\d{6},-?\d+\.\d{6}$/.test(logLines('test-opened.log').at(-1) || ''), logLines('test-opened.log').at(-1));
+  const bad = await d.eval(() => { window.__mb = null; RIM_DESKTOP.openMapLink('https://evil.example/maps/search/?api=1&query=1,2').then(() => window.__mb = 'opened', e => window.__mb = 'refused: ' + e.message); return true; });
+  await sleep(400); ok('Open in…: other links refused by the Rust side', /refused/.test(await d.eval(() => window.__mb)), await d.eval(() => window.__mb));
+  await d.eval(() => { localStorage.setItem('rim.finds', JSON.stringify([{ id: 'f1', name: 'Test find', note: 'n', lat: 24.5, lon: 92.25, acc: 300, sheet: 'NG 46-11', at: '2026-12-10T00:00:00Z' }])); document.querySelector('#ovFinds').click(); });
+  await sleep(400);
+  for (const k of ['kml', 'gpx', 'csv', 'kmz']) { await d.eval(k => document.querySelector(`#findsPanel button[data-exp="${k}"]`).click(), k); await sleep(700); }
+  const ex = fs.existsSync(path.join(dataDir, 'exports')) ? fs.readdirSync(path.join(dataDir, 'exports')) : [];
+  ok('finds export: KML, GPX, CSV and KMZ written to the exports folder', ['kml', 'gpx', 'csv', 'kmz'].every(k => ex.some(f => f.endsWith('.' + k) && /finds/.test(f))), ex.join());
+  await d.eval(() => document.querySelector('#ovEarth').click());
+  await d.waitFor(() => /KMZ was saved/.test(document.querySelector('#earthPanel').innerText), null, 60000).catch(() => {});
+  const kmz = (fs.existsSync(path.join(dataDir, 'exports')) ? fs.readdirSync(path.join(dataDir, 'exports')) : []).find(f => f.endsWith('.kmz') && !/finds/.test(f));
+  const head = kmz ? fs.readFileSync(path.join(dataDir, 'exports', kmz)).subarray(0, 4).toString('hex') : '';
+  ok('Open in Google Earth: sheet KMZ (zip) saved and handed to the system opener', !!kmz && head === '504b0304' && logLines('test-opened.log').some(l => l.startsWith('file:') && l.endsWith('.kmz')), String(kmz));
+  const badName = await d.eval(() => { window.__bn = null; RIM_DESKTOP.saveExport('../evil.kmz', 'AAAA', false).then(() => window.__bn = 'saved', e => window.__bn = 'refused: ' + e.message); return true; });
+  await sleep(400); ok('exports: path-like file names are refused', /refused|bad file name/.test(await d.eval(() => window.__bn)), await d.eval(() => window.__bn));
+  await d.eval(() => document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden')));
+}
 await d.go('#/maps');
 ok('overlay: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('.rim-warp') && !document.body.dataset.overlay && document.querySelector('#viewer').classList.contains('hidden')));
 ok('no page errors so far', (await d.errors()).length === 0, (await d.errors()).join(' | '));

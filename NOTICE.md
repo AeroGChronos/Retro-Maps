@@ -15,7 +15,7 @@ The "CC BY 4.0" label on the Survey of India scans is the **scan uploader's** (J
 
 ## Base map and places
 * Satellite imagery (overlay view): **EOxCloudless 2016** https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Shown from EOX's public WMTS; not bundled.
-* Locator-map tiles © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL, served by the OSM Foundation under its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) (no bulk prefetching; the app never pre-downloads tiles).
+* Street map (1.3.2, the default modern base map under the old sheet, and the small locator map): map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL, drawn from vector tiles by [OpenFreeMap](https://openfreemap.org) (free, no key; © [OpenMapTiles](https://openmaptiles.org)). International and disputed boundaries are removed from the style. Only the tiles in view are fetched; the app never pre-downloads an area. The app no longer uses `tile.openstreetmap.org`.
 * `www/data/gazetteer.json`: [GeoNames](https://www.geonames.org/) (CC BY 4.0), towns ≥ 5,000 people for India, Pakistan, Bangladesh, Nepal, Bhutan, Sri Lanka, Myanmar and Afghanistan, plus railway stations (`RSTN`/`RSTP`/`RJCT`) for India, Bangladesh and Nepal, plus `tools/ref/historic_places.json` (hand-made, approximate).
 * `tools/ref/iac_degree_sheets.json`: 4°×4° "India and Adjacent Countries" sheet bounds, derived from the KMZ published at <https://www.deeppradhan.heliohost.org/gis/map-numbering/iac.htm> and checked against known sheets.
 
@@ -26,6 +26,8 @@ Summaries, descriptions and thumbnails come live from the Wikipedia REST API (`e
 | Component | Licence | Notes |
 |---|---|---|
 | [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE` |
+| [MapLibre GL JS](https://maplibre.org) 5.24.1 (CSP build) and [@maplibre/maplibre-gl-leaflet](https://github.com/maplibre/maplibre-gl-leaflet) 0.1.4 | BSD-3-Clause / ISC | `www/vendor/maplibre/LICENSE`, `www/vendor/maplibre/LICENSE-leaflet-maplibre-gl` |
+| [ONNX Runtime Web](https://onnxruntime.ai) (WASM, SIMD) and [eSearch-OCR](https://github.com/xushengfeng/eSearch-OCR) 8.5.2 with PaddleOCR PP-OCRv3 detection and recognition models | MIT / Apache-2.0 | On-device text search of map labels; `www/vendor/ocr/LICENSE-*` and `www/vendor/ocr/README.md`. ONNX Runtime Web 1.31.1 (MIT); models Apache-2.0. The models run only on the device. |
 | [Capacitor](https://capacitorjs.com) 6 core, Android runtime and the App, Filesystem and Geolocation plugins | MIT | `www/vendor/capacitor/LICENSE` |
 | AndroidX libraries (appcompat, core, activity, fragment, lifecycle, webkit, splashscreen and others) | Apache-2.0 | <https://developer.android.com/jetpack/androidx> |
 | Kotlin standard library and kotlinx.coroutines | Apache-2.0 | <https://kotlinlang.org> |
@@ -42,5 +44,7 @@ Apache-2.0 licence text: <https://www.apache.org/licenses/LICENSE-2.0>. A full t
 | [WebKitGTK](https://webkitgtk.org) and GTK 3 (Linux) | LGPL-2.1-or-later and BSD-2-Clause (WebKit) | Used from the system by the .deb. The AppImage carries the Ubuntu 24.04 builds of these and their dependencies, unmodified; their sources are in the Ubuntu archive (`apt source webkit2gtk gtk+3.0`). |
 | [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows) | Microsoft software licence terms | Part of Windows; not shipped in the .exe. The small WebView2 loader is linked in through the `webview2-com` crate (MIT). |
 | [Leaflet](https://leafletjs.com) 1.9.4 | BSD-2-Clause | `www/vendor/leaflet/LICENSE`, embedded in the program |
+| [MapLibre GL JS](https://maplibre.org) 5.24.1 (CSP build) and [@maplibre/maplibre-gl-leaflet](https://github.com/maplibre/maplibre-gl-leaflet) 0.1.4 | BSD-3-Clause / ISC | `www/vendor/maplibre/LICENSE`, `www/vendor/maplibre/LICENSE-leaflet-maplibre-gl` |
+| [ONNX Runtime Web](https://onnxruntime.ai) (WASM, SIMD) and [eSearch-OCR](https://github.com/xushengfeng/eSearch-OCR) 8.5.2 with PaddleOCR PP-OCRv3 detection and recognition models | MIT / Apache-2.0 | On-device text search of map labels; `www/vendor/ocr/LICENSE-*` and `www/vendor/ocr/README.md`. ONNX Runtime Web 1.31.1 (MIT); models Apache-2.0. The models run only on the device. |
 
 The desktop app contains no Google Play services, no Electron, Chromium or Node.js, and no Capacitor native code (only the unused Capacitor web core script that `www/index.html` loads). It is built with the [Tauri CLI](https://github.com/tauri-apps/tauri) (MIT/Apache-2.0), which is not shipped. The Windows portable .exe is the program itself (no self-extracting launcher).

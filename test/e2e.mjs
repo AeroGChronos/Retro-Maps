@@ -14,12 +14,14 @@ const mkCtx = () => browser.newContext({ viewport: { width: 412, height: 860 }, 
 const CORS = { 'access-control-allow-origin': '*' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const BIG = fs.readFileSync('test/fixtures/bigsheet.jpg');
-const net = { scans: 0, wiki: [], tiles: 0 };
+const net = { scans: 0, wiki: [], tiles: 0, osm: 0 };
 // Deterministic Wikipedia for most tests (CORS like the real thing). The live check at the end uses the real service.
 const ARTICLES = { Siliguri: ['Siliguri', 'City in West Bengal, India', 26.71, 88.43], Darjeeling_Himalayan_Railway: ['Darjeeling Himalayan Railway', 'Heritage railway in India', 27.04, 88.26],
   Kishanganj_railway_station: ['Kishanganj railway station', 'Railway station in Bihar', 26.098, 87.95], Sevoke: ['Sevoke', 'Village in West Bengal', 26.88, 88.47] };
 async function mockWiki(ctx) {
-  await ctx.route(/tile\.openstreetmap\.org/, r => { net.tiles++; r.fulfill({ status: 200, body: PNG, contentType: 'image/png' }); });
+  await ctx.route(/tile\.openstreetmap\.org/, r => { net.osm++; r.fulfill({ status: 200, body: PNG, contentType: 'image/png' }); });
+  // 1.3.2: the street map (locator and overlay) comes from OpenFreeMap; let it through and count it
+  await ctx.route(/tiles\.openfreemap\.org/, r => { net.tiles++; r.continue(); });
   await ctx.route(/upload\.wikimedia\.org|thumb\.wikimedia\.org/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png', headers: CORS }));
   await ctx.route(/(zenodo\.org|maps\.lib\.utexas\.edu)\/.*\.jpg|zenodo\.org\/records\/.*\/files\//, r => { net.scans++; r.fulfill({ status: 200, body: BIG, contentType: 'image/jpeg', headers: CORS }); });
   await ctx.route(/\.wikipedia\.org\//, r => {
@@ -111,7 +113,8 @@ await page.click('#lst .row:has-text("Siliguri") >> nth=0'); await hashIs(page, 
 await page.waitForSelector('#wiki[data-status]');
 { const t = await text(page);
   ok('place page: name, state, coordinates', /Siliguri/.test(t) && /West Bengal/.test(t) && /26\.7\d+°N 88\.4\d+°E/.test(t));
-  ok('locator map: plain base map, no overlay layers', (await page.$$('#loc .leaflet-tile-pane img')).length > 0 && (await page.$$('#loc .leaflet-image-layer')).length === 0 && (await page.$$('#loc .leaflet-marker-pane *')).length >= 1);
+  await page.waitForSelector('#loc .leaflet-gl-layer canvas', { timeout: 15000 }).catch(() => {});
+  ok('locator map: OpenFreeMap street map (not tile.openstreetmap.org), no overlay layers', (await page.$$('#loc .leaflet-gl-layer canvas')).length > 0 && net.tiles > 0 && net.osm === 0 && (await page.$$('#loc .leaflet-image-layer:not(.maplibregl-canvas)')).length === 0 && (await page.$$('#loc .leaflet-marker-pane *')).length >= 1, JSON.stringify({ gl: (await page.$$('#loc .leaflet-gl-layer canvas')).length, ofm: net.tiles, osm: net.osm, img: (await page.$$('#loc .leaflet-image-layer')).length, mk: (await page.$$('#loc .leaflet-marker-pane *')).length }));
   ok('wiki section: title, description, extract, thumbnail, Open on Wikipedia', /Siliguri mock extract paragraph/.test(await text(page, '#wiki')) && /City in West Bengal/.test(t) && !!(await page.$('#wiki img')) && !!(await page.$('#wiki a[href*="en.wikipedia.org/wiki/Siliguri"]')));
   ok('wiki mapped by coordinates (geosearch) for an unlisted town', net.wiki.some(u => /list=geosearch/.test(u)));
   ok('old sheets grouped by source, scale and year', /Survey of India · One-inch/.test(t) && /Survey of India · Half-inch/.test(t) && /US Army Map Service/.test(t) && /1:63,360/.test(t) && /1:250,000/.test(t) && /Old sheets covering this place \(\d+\)/.test(t));
@@ -141,7 +144,7 @@ await page.click('#tabs a[data-tab=stations]'); await hashIs(page, /#\/stations/
 await page.click('#screen .row:has-text("Kishanganj branch")'); await hashIs(page, /d=__hist/);
 { const t = await text(page); ok('historic list includes Siliguri Road, Kishanganj City, Sevoke', /Siliguri Road/.test(t) && /Kishanganj City/.test(t) && /Sevoke/.test(t) && /Hatighisa/.test(t)); }
 await page.click('#lst .row:has-text("Kishanganj City")'); await hashIs(page, /#\/place\//); await page.waitForSelector('#wiki[data-status]');
-{ const t = await text(page); ok('historic page: hand-written article link (DHR) with note, locator map and covering sheets', /historic site/i.test(t) && /Darjeeling Himalayan Railway|Kishanganj railway station/.test(await text(page, '#wiki')) && /72 N\/16/.test(t) && /72 N\b/.test(t) && !!(await page.$('#loc .leaflet-tile-pane img')), (await text(page, '#wiki')).slice(0, 60));
+{ const t = await text(page); ok('historic page: hand-written article link (DHR) with note, locator map and covering sheets', /historic site/i.test(t) && /Darjeeling Himalayan Railway|Kishanganj railway station/.test(await text(page, '#wiki')) && /72 N\/16/.test(t) && /72 N\b/.test(t) && !!(await page.$('#loc .leaflet-gl-layer')), (await text(page, '#wiki')).slice(0, 60));
   ok('historic page links its related DHR article', !!(await page.$('#wiki [data-title]')));
   await shot(page, '09-place-kishanganj-city'); }
 await page.evaluate(() => location.hash = '#/stations?cc=IN&st=Bihar&d=__hist'); await settle(page);
@@ -233,11 +236,14 @@ await ctx.close();
   await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
   await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
   await settle(w, 1500);
-  const o = await w.evaluate(() => ({ how: document.body.dataset.overlay, n: document.querySelectorAll('.rim-warp .rim-wt').length, att: /EOxCloudless.*CC BY 4\.0/.test(document.querySelector('.leaflet-control-attribution').textContent), c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c }));
+  const o = await w.evaluate(() => ({ how: document.body.dataset.overlay, n: document.querySelectorAll('.rim-warp .rim-wt').length, att: /OpenStreetMap.*contributors/.test(document.querySelector('.leaflet-control-attribution').textContent) && !!document.querySelector('#vMap .leaflet-gl-layer'), c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c }));
   const truth = [[152.94, 155.99], [2352.93, 163.67], [2347.28, 1780.06], [147.3, 1772.38]].map(([x, y]) => [x + 0.5, y + 0.5]);
   const cerr = o.c ? Math.max(...o.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
   ok('overlay: neatline found in the scan (collar trimmed), corners within 3 px', o.how === 'neatline' && cerr < 3, `${o.how}, max corner error ${cerr.toFixed(2)} px`);
-  ok('overlay: scan drawn as bent tiles over EOxCloudless imagery, with its credit', o.n > 0 && sat.n > 0 && o.att, JSON.stringify({ n: o.n, sat: sat.n, att: o.att }));
+  ok('overlay: scan drawn as bent tiles over the OpenStreetMap street map (default), with its credit', o.n > 0 && o.att, JSON.stringify({ n: o.n, att: o.att }));
+  await w.click('#bmSat'); await settle(w, 1500);
+  ok('overlay: Satellite toggle shows EOxCloudless imagery with its credit', sat.n > 0 && await w.evaluate(() => /EOxCloudless.*CC BY 4\.0/.test(document.querySelector('.leaflet-control-attribution').textContent)), JSON.stringify({ sat: sat.n }));
+  await w.click('#bmStreet'); await settle(w, 500);
   const before = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
   await w.keyboard.press('['); const after = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
   await w.keyboard.press('o'); const hidden = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.opacity);
@@ -257,6 +263,19 @@ await ctx.close();
   ok('overlay: a second pin; undo removes it again', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 2 && await w.evaluate(() => { RIM.overlay().undo(); return JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length === 1; }));
   await w.click('#ovReset'); await settle(w, 300);
   ok('overlay: reset removes all pins (after confirming)', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 0);
+  /* 1.3.2 tools */
+  const mb = await w.locator('#vMap').boundingBox(); await w.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await settle(w, 200);
+  const ro = await w.evaluate(() => document.querySelector('#coordTxt').textContent + ' ' + document.querySelector('#coordAcc').textContent);
+  ok('coordinates: live readout to 6 decimals with the sheet accuracy', /^-?\d+\.\d{6}, -?\d+\.\d{6}/.test(ro) && /±\s?\d+ m/.test(ro), ro);
+  await w.click('#coordFmt'); const dmsTxt = await w.evaluate(() => document.querySelector('#coordTxt').textContent); await w.click('#coordFmt');
+  ok('coordinates: DMS option', /°.*'.*"[NS].*°.*'.*"[EW]/.test(dmsTxt), dmsTxt);
+  await w.click('#ovGoto'); await w.fill('#gotoIn', `24°52'08"N 92°34'41"E`); await w.press('#gotoIn', 'Enter'); await settle(w, 600);
+  const g = await w.evaluate(() => { const c = RIM.map().getCenter(); return [c.lat, c.lng, document.querySelector('#coordTxt').textContent]; });
+  ok('go to: DMS input moves the map there', Math.abs(g[0] - 24.86889) < 0.001 && Math.abs(g[1] - 92.57806) < 0.001, JSON.stringify(g));
+  const f0 = await w.evaluate(() => document.querySelectorAll('.leaflet-sheet-pane').length && document.querySelector('.leaflet-sheet-pane').style.visibility);
+  await w.keyboard.press('f'); await settle(w, 700); const fv = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.visibility); await w.keyboard.press('f');
+  ok('flicker: F blinks the sheet', fv === 'hidden' || (await w.evaluate(() => document.querySelector('#ovFlick').classList.contains('on'))) === false && fv !== f0, `${f0} → ${fv}`);
+  ok('toolbar: Find text, Finds, Google Earth and My location buttons', await w.evaluate(() => ['#ovFind', '#ovFinds', '#ovEarth', '#ovGps', '#ovFlick'].every(q => !!document.querySelector(q))));
   await shot(w, '20-wide-overlay');
   await w.keyboard.press('Escape'); await settle(w, 400);
   ok('overlay: Esc leaves it and frees the map', await w.evaluate(() => !document.querySelector('.rim-warp') && document.querySelector('#viewer').classList.contains('hidden')));

@@ -233,11 +233,11 @@
   const canOverlay = s => !!(s && s.src === 'ams' && GR && OV && GR.amsBounds(s.no));
   const ovs = {on: true, op: Math.min(1, Math.max(0.1, +ST.get('rim.ovop', 0.75) || 0.75)), swipe: false, sx: 0.5, pin: 0, pend: null};
   let ovApi = null;   // the open overlay's controls, for the keyboard shortcuts
-  async function vOverlay(parts) {
+  async function vOverlay(parts, q) {
     const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
     page('<div class="empty">Opening…</div>');
     const V = $('#viewer'); V.classList.remove('hidden'); V.classList.add('ov');
-    $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — on satellite`; $('#vMsg').textContent = 'Loading…';
+    $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — over the modern map`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null;
     const mine = {dead: false};
     cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
@@ -267,7 +267,7 @@
     // 3. the map: satellite underneath, the sheet in its own pane above
     vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false});
     vmap.attributionControl.setPrefix(false);
-    L.tileLayer(OV.SAT.url, {maxNativeZoom: OV.SAT.maxNativeZoom, maxZoom: 18, attribution: OV.SAT.attribution, keepBuffer: 1}).addTo(vmap);
+    // 1.3.2: the modern base map (OpenStreetMap street map by default, satellite as a toggle) is added by RIM_MAPTOOLS.
     const pane = vmap.createPane('sheet'); pane.style.zIndex = 350; pane.style.pointerEvents = 'none';
     const Warp = OV.makeLayer(L), layer = new Warp(src, geo, {pane: 'sheet'}).addTo(vmap);
     const nl = pl.corners.map(c => geo.toLatLng(c[0], c[1]));
@@ -307,6 +307,28 @@
     };
     paint(); hint(); drawPins();
     document.body.dataset.viewer = W + 'x' + src.height; document.body.dataset.overlay = pl.found ? 'neatline' : 'approx';
+    // 1.3.2 tools
+    const MT = window.RIM_MAPTOOLS;
+    const jump = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
+    const tools = MT ? MT.attach({
+      map: vmap, sheet: s, src, pane, toast, jump,
+      geo: () => geo,
+      pins: () => (store().pins || []).length,
+      placesOnSheet: query => {
+        const b = pl.bounds, fq = GEO.fold(query);
+        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
+          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
+      },
+      sheetImageBlob: async () => {
+        // the full-resolution scan file (saved, cached, or fetched), not the downscaled display copy
+        let u = await ST.localUrl(s.id);
+        if (!u && ST.native) u = await ST.fetchTemp(s);
+        if (!u) u = s.u;
+        const r = await fetch(u); if (!r.ok) throw new Error('could not read the scan');
+        return r.blob();
+      },
+    }) : null;
+    if (tools) { const prev = cleanup; cleanup = () => { try { tools.destroy(); } catch (e) {} prev(); }; ovApi.tools = tools; }
   }
   $('#ovOn').onclick = () => ovApi && ovApi.toggle();
   $('#ovOp').oninput = e => ovApi && ovApi.setOpacity(e.target.value / 100);
@@ -381,7 +403,7 @@
     page(`<h1>${esc(title)}</h1>
       <p class="sub">${kind}${p ? esc([p.district, p.state, p.cc !== 'IN' ? D.countries[p.cc] : '', p.kind === 'town' && p.pop ? 'pop. ' + n0(p.pop) : ''].filter(Boolean).join(' · ')) : 'Everything catalogued for this spot'}<br>${esc(GEO.fmtLL(lat, lon))}</p>
       ${p && p.note ? `<div class="card hint">${esc(p.note)}</div>` : ''}
-      <div class="btns">${p ? '<button class="chip" id="savePlace"></button>' : ''}<button class="chip" id="copyLL">Copy coordinates</button></div>
+      <div class="btns">${p ? '<button class="chip" id="savePlace"></button>' : ''}<button class="chip" id="copyLL">Copy coordinates</button>${(() => { const a = covering.find(x => canOverlay(x)); return a ? `<button class="chip" id="onOld" title="Jump to this spot on the old sheet ${esc(a.no)}, laid over the modern map">🗺 On old sheet ${esc(a.no)}</button>` : ''; })()}</div>
       <div id="loc" aria-label="Locator map"></div>
       ${p ? `<h2>Wikipedia</h2><div class="card" id="wiki"><div class="empty">Loading…</div></div>` : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
@@ -392,10 +414,12 @@
     // locator map: plain modern base map, no overlays
     const m = L.map('loc', {zoomControl: true, attributionControl: true, dragging: !L.Browser.mobile, scrollWheelZoom: false, tap: false}).setView([lat, lon], p && p.kind === 'town' ? 11 : 13);
     m.attributionControl.setPrefix('');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(m);
+    // 1.3.2: the locator uses the same OpenStreetMap street map (OpenFreeMap) as the overlay, not tile.openstreetmap.org
+    if (window.RIM_BASEMAP) window.RIM_BASEMAP.streetLayer().then(l => { if (m._loaded !== false && document.body.contains(m.getContainer())) l.addTo(m); }).catch(() => {});
     L.marker([lat, lon], {icon: L.divIcon({className: '', html: '<div class="tapPin"></div>'}), interactive: false}).addTo(m);
     const el = scr(); cleanup = () => { m.remove(); el.onclick = null; };
-    $('#copyLL').onclick = () => { const t = lat.toFixed(5) + ', ' + lon.toFixed(5); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied ' + t), () => toast(t)); };
+    const onOld = $('#onOld'); if (onOld) { const a = covering.find(x => canOverlay(x)); onOld.onclick = () => go(`#/overlay/${enc(a.id)}?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`); }
+    $('#copyLL').onclick = () => { const t = lat.toFixed(6) + ', ' + lon.toFixed(6); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied ' + t), () => toast(t)); };
     if (!p) return;
     const wk = {title: null, res: null};
     const sp = $('#savePlace');

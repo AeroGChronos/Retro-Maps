@@ -1,6 +1,6 @@
 /* App-shell cache for the web/PWA build (the Android APK bundles these files already). */
-const V = 'rim-shell-v5';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/geo.js', 'js/georef.js', 'js/overlay.js', 'js/ui.js', 'js/store.js', 'js/image.js', 'js/data.js', 'js/wiki.js', 'js/app.js', 'img/icon.svg', 'vendor/capacitor/capacitor.js',
+const V = 'rim-shell-v6';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/geo.js', 'js/georef.js', 'js/overlay.js', 'js/ui.js', 'js/store.js', 'js/image.js', 'js/data.js', 'js/wiki.js', 'js/basemap.js', 'js/coords.js', 'js/export.js', 'js/ocr.js', 'js/maptools.js', 'data/street-style.json', 'vendor/maplibre/maplibre-gl-csp.js', 'vendor/maplibre/maplibre-gl-csp-worker.js', 'vendor/maplibre/maplibre-gl.css', 'vendor/maplibre/leaflet-maplibre-gl.js', 'js/app.js', 'img/icon.svg', 'vendor/capacitor/capacitor.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/marker-icon.png', 'data/catalog.json', 'data/gazetteer.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
