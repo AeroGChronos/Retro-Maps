@@ -230,15 +230,20 @@
   }
 
   /* ---------------- the sheet on satellite imagery ---------------- */
-  const canOverlay = s => !!(s && s.src === 'ams' && GR && OV && GR.amsBounds(s.no));
-  const ovs = {on: true, op: Math.min(1, Math.max(0.1, +ST.get('rim.ovop', 0.75) || 0.75)), swipe: false, sx: 0.5, pin: 0, pend: null};
+  // AMS sheets and (1.3.3) every Survey of India / Survey of Pakistan sheet whose block is known from its number or footprint
+  const canOverlay = s => !!(s && GR && OV && GR.sheetBounds && GR.sheetBounds(s));
+  // 1.3.3: "On old sheet" picks the most detailed placeable sheet: one-inch, half-inch, AMS, quarter-inch, 1:1M; old editions before the 2012 Open Series
+  const OV_RANK = {'soi-1': 0, 'soi-h': 1, ams: 2, 'soi-q': 3, 'soi-m': 4};
+  const bestOverlay = list => list.filter(x => canOverlay(x)).sort((a, b) => (OV_RANK[a.src] ?? 9) - (OV_RANK[b.src] ?? 9) || (/\bOSM\b/.test(a.name) ? 1 : 0) - (/\bOSM\b/.test(b.name) ? 1 : 0) || (a.y || 9999) - (b.y || 9999))[0];
+  const ovs = {on: true, op: Math.min(1, Math.max(0.1, +ST.get('rim.ovop', 0.75) || 0.75)), swipe: false, sx: 0.5, pin: 0, pend: null, cn: null, margin: false};
+  const CORNER = ['top-left (north-west)', 'top-right (north-east)', 'bottom-right (south-east)', 'bottom-left (south-west)'];
   let ovApi = null;   // the open overlay's controls, for the keyboard shortcuts
   async function vOverlay(parts, q) {
     const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
     page('<div class="empty">Opening…</div>');
     const V = $('#viewer'); V.classList.remove('hidden'); V.classList.add('ov');
     $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — over the modern map`; $('#vMsg').textContent = 'Loading…';
-    vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null;
+    vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null; ovs.cn = null; ovs.margin = false;
     const mine = {dead: false};
     cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
       $('#ovSwipe').classList.add('hidden'); $('#ovBar').classList.add('hidden'); V.classList.add('hidden'); V.classList.remove('ov'); };
@@ -262,7 +267,7 @@
     $('#vMsg').textContent = 'Finding the sheet border…';
     const pl = await OV.place(ST, s, src); if (mine.dead) return;
     const W = src.width, store = () => OV.load(ST, s.id), pinsPx = () => (store().pins || []).map(p => ({px: [p.p[0] * W, p.p[1] * W], ll: p.ll}));
-    const geoNow = () => GR.Georef(pl.bounds, pl.corners, pinsPx());
+    const geoNow = () => GR.Georef(pl.bounds, pl.corners, pinsPx(), {datum: pl.datum});
     let geo = geoNow();
     // 3. the map: satellite underneath, the sheet in its own pane above
     vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false});
@@ -275,8 +280,9 @@
     const pinLayer = L.layerGroup().addTo(vmap);
     const drawPins = () => { pinLayer.clearLayers(); (store().pins || []).forEach(p => L.circleMarker(p.ll, {radius: 7, color: '#fff', weight: 2, fillColor: '#9c2a1b', fillOpacity: 1, interactive: false}).addTo(pinLayer));
       if (ovs.pend) L.circleMarker(geo.toLatLng(ovs.pend[0], ovs.pend[1]), {radius: 9, color: '#9c2a1b', weight: 3, fill: false, dashArray: '3 3', interactive: false}).addTo(pinLayer);
-      const n = (store().pins || []).length; $('#ovUndo').disabled = !n; $('#ovReset').disabled = !n; $('#ovPin').classList.toggle('on', !!ovs.pin); };
-    const paint = () => { pane.style.opacity = ovs.on ? String(ovs.pin === 2 ? Math.min(ovs.op, 0.35) : ovs.pin === 1 ? 1 : ovs.op) : '0'; $('#ovOp').value = Math.round(ovs.op * 100); $('#ovOn').classList.toggle('on', ovs.on); $('#ovSw').classList.toggle('on', ovs.swipe); clip(); };
+      (ovs.cn || []).forEach((p, i) => L.marker(geo.toLatLng(p[0], p[1]), {interactive: false, icon: L.divIcon({className: 'rim-corner', html: String(i + 1), iconSize: [22, 22], iconAnchor: [11, 11]})}).addTo(pinLayer));
+      const n = (store().pins || []).length; $('#ovUndo').disabled = !n; $('#ovReset').disabled = !n && !pl.manual; $('#ovPin').classList.toggle('on', !!ovs.pin); $('#ovCorners').classList.toggle('on', !!ovs.cn); $('#ovMargin').classList.toggle('on', ovs.margin); };
+    const paint = () => { pane.style.opacity = ovs.on || ovs.cn ? String(ovs.cn ? 1 : ovs.pin === 2 ? Math.min(ovs.op, 0.35) : ovs.pin === 1 ? 1 : ovs.op) : '0'; $('#ovOp').value = Math.round(ovs.op * 100); $('#ovOn').classList.toggle('on', ovs.on); $('#ovSw').classList.toggle('on', ovs.swipe); clip(); };
     // swipe: the sheet shows left of the divider, the satellite picture right of it
     const clip = () => {
       const sw = $('#ovSwipe'); sw.classList.toggle('hidden', !ovs.swipe || !vmap);
@@ -285,10 +291,24 @@
       layer.setSwipe(vmap.getSize().x * ovs.sx); sw.style.left = (ovs.sx * 100) + '%';
     };
     vmap.on('move zoom resize viewreset', clip);
-    const hint = () => { $('#vMsg').textContent = ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
-      (pl.found ? '' : 'Could not find the sheet border, so its position is approximate. Pin two spots to line it up. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
+    const hint = () => { $('#vMsg').textContent = ovs.cn ? `Mark the border: tap the ${CORNER[ovs.cn.length]} corner of the map, where its edge lines meet (${ovs.cn.length + 1} of 4). Zoom in for precision · Esc cancels` : ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
+      (pl.found ? '' : 'Could not find the sheet border, so its position is approximate. Tap ⌗ Corners to mark the 4 corners of the map, or pin two spots. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
     const refit = () => { geo = geoNow(); layer.setGeoref(geo); drawPins(); };
+    // marking the 4 corners by hand (when the border was not found, or was found wrongly): the whole scan is shown, each tap is
+    // turned into a scan pixel through the current placement, and the 4 corners then replace the automatic ones (kept per sheet)
+    const startCorners = () => { ovs.pin = 0; ovs.pend = null; ovs.cn = []; layer.setFull(true); paint(); hint(); drawPins(); };
+    const endCorners = () => { ovs.cn = null; layer.setFull(ovs.margin); paint(); hint(); drawPins(); };
+    const cornerTap = ll => {
+      const p = geo.toPx(ll.lat, ll.lng); if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > src.height) return toast('That is outside the scan');
+      ovs.cn.push(p); if (ovs.cn.length < 4) { hint(); drawPins(); return; }
+      const q = ovs.cn, cross = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const turns = q.map((a, i) => cross(a, q[(i + 1) % 4], q[(i + 2) % 4])), area = Math.abs(q.reduce((t, a, i) => t + a[0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * a[1], 0)) / 2;
+      if (!turns.every(t => t > 0) || area < 0.1 * W * src.height) { toast('Those corners do not make the map’s outline (tap them in order: top-left, top-right, bottom-right, bottom-left). Try again.'); ovs.cn = []; hint(); drawPins(); return; }
+      OV.saveCorners(ST, s.id, q, W); pl.corners = q.map(c => c.slice()); pl.found = true; pl.manual = true; document.body.dataset.overlay = 'manual';
+      endCorners(); refit(); vmap.fitBounds(L.latLngBounds(pl.corners.map(c => geo.toLatLng(c[0], c[1]))), {padding: [12, 12]}); toast('Corners saved for this sheet');
+    };
     vmap.on('click', e => {
+      if (ovs.cn) return cornerTap(e.latlng);
       if (ovs.pin === 1) { const p = geo.toPx(e.latlng.lat, e.latlng.lng); if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > src.height) return toast('That is outside the sheet'); ovs.pend = p; ovs.pin = 2; }
       else if (ovs.pin === 2) { const v = store(); v.pins = (v.pins || []).concat([{p: [ovs.pend[0] / W, ovs.pend[1] / W].map(x => Math.round(x * 1e6) / 1e6), ll: [+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]}]); OV.save(ST, s.id, v); ovs.pend = null; ovs.pin = 0; refit(); toast(v.pins.length === 1 ? 'Pinned. One more pin also fixes the size and angle.' : 'Pinned'); }
       else return;
@@ -299,19 +319,27 @@
       opacity(d) { ovs.op = Math.min(1, Math.max(0.1, Math.round((ovs.op + d) * 20) / 20)); ovs.on = true; ST.set('rim.ovop', ovs.op); paint(); },
       setOpacity(v) { ovs.op = Math.min(1, Math.max(0.1, v)); ovs.on = true; ST.set('rim.ovop', ovs.op); paint(); },
       swipe() { ovs.swipe = !ovs.swipe; paint(); },
-      pin() { ovs.pin = ovs.pin ? 0 : 1; ovs.pend = null; paint(); hint(); drawPins(); },
+      pin() { if (ovs.cn) endCorners(); ovs.pin = ovs.pin ? 0 : 1; ovs.pend = null; paint(); hint(); drawPins(); },
+      corners() { if (ovs.cn) return endCorners(); startCorners(); },
+      margin() { ovs.margin = !ovs.margin; if (!ovs.cn) layer.setFull(ovs.margin); paint(); },
+      cornerTap(lat, lon) { if (ovs.cn) cornerTap({lat, lng: lon}); },
+      placement: () => ({found: pl.found, manual: pl.manual, why: pl.why, datum: pl.datum, corners: pl.corners.map(c => c.slice()), bounds: pl.bounds.slice()}),
+      geo: () => geo,
       undo() { const v = store(); if (!(v.pins || []).length) return; v.pins.pop(); OV.save(ST, s.id, v); refit(); paint(); toast('Removed the last pin'); },
-      reset() { const v = store(); if (!(v.pins || []).length) return; if (!confirm('Remove all pins on this sheet and go back to the automatic position?')) return; v.pins = []; OV.save(ST, s.id, v); refit(); paint(); },
-      cancel() { if (!ovs.pin) return false; ovs.pin = 0; ovs.pend = null; paint(); hint(); drawPins(); return true; },
+      reset() { const v = store(); if (!(v.pins || []).length && !pl.manual) return; if (!confirm(pl.manual ? 'Remove all pins and the corners you marked on this sheet, and go back to the automatic position?' : 'Remove all pins on this sheet and go back to the automatic position?')) return;
+        v.pins = []; OV.save(ST, s.id, v); if (pl.manual) { OV.clearCorners(ST, s.id); return route(); } refit(); paint(); },
+      cancel() { if (ovs.cn) { endCorners(); return true; } if (!ovs.pin) return false; ovs.pin = 0; ovs.pend = null; paint(); hint(); drawPins(); return true; },
       dragSwipe(fx) { ovs.sx = Math.min(0.98, Math.max(0.02, fx)); clip(); },
     };
     paint(); hint(); drawPins();
-    document.body.dataset.viewer = W + 'x' + src.height; document.body.dataset.overlay = pl.found ? 'neatline' : 'approx';
+    document.body.dataset.viewer = W + 'x' + src.height; document.body.dataset.overlay = pl.manual ? 'manual' : pl.found ? 'neatline' : 'approx';
     // 1.3.2 tools
     const MT = window.RIM_MAPTOOLS;
     const jump = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
     const tools = MT ? MT.attach({
       map: vmap, sheet: s, src, pane, toast, jump,
+      // typical placement error before pins: one-inch SoI sheets are drawn 4× larger than AMS ones
+      baseErr: !pl.found ? 1000 : s.src === 'soi-1' ? 100 : s.src === 'soi-h' ? 150 : s.src === 'soi-m' ? 800 : 300,
       geo: () => geo,
       pins: () => (store().pins || []).length,
       placesOnSheet: query => {
@@ -336,6 +364,8 @@
   $('#ovPin').onclick = () => ovApi && ovApi.pin();
   $('#ovUndo').onclick = () => ovApi && ovApi.undo();
   $('#ovReset').onclick = () => ovApi && ovApi.reset();
+  $('#ovCorners').onclick = () => ovApi && ovApi.corners();
+  $('#ovMargin').onclick = () => ovApi && ovApi.margin();
   $('#vOv').onclick = () => vCur && go('#/overlay/' + enc(vCur.id));
   $('#wikiPane').addEventListener('click', e => { const h = $('#screen').onclick; if (h) h(e); });   // the place page's Wikipedia controls, moved to the right pane
   $('#ovSwipe').addEventListener('pointerdown', e => {
@@ -403,7 +433,7 @@
     page(`<h1>${esc(title)}</h1>
       <p class="sub">${kind}${p ? esc([p.district, p.state, p.cc !== 'IN' ? D.countries[p.cc] : '', p.kind === 'town' && p.pop ? 'pop. ' + n0(p.pop) : ''].filter(Boolean).join(' · ')) : 'Everything catalogued for this spot'}<br>${esc(GEO.fmtLL(lat, lon))}</p>
       ${p && p.note ? `<div class="card hint">${esc(p.note)}</div>` : ''}
-      <div class="btns">${p ? '<button class="chip" id="savePlace"></button>' : ''}<button class="chip" id="copyLL">Copy coordinates</button>${(() => { const a = covering.find(x => canOverlay(x)); return a ? `<button class="chip" id="onOld" title="Jump to this spot on the old sheet ${esc(a.no)}, laid over the modern map">🗺 On old sheet ${esc(a.no)}</button>` : ''; })()}</div>
+      <div class="btns">${p ? '<button class="chip" id="savePlace"></button>' : ''}<button class="chip" id="copyLL">Copy coordinates</button>${(() => { const a = bestOverlay(covering); return a ? `<button class="chip" id="onOld" title="Jump to this spot on the old sheet ${esc(a.no)}, laid over the modern map">🗺 On old sheet ${esc(a.no)}</button>` : ''; })()}</div>
       <div id="loc" aria-label="Locator map"></div>
       ${p ? `<h2>Wikipedia</h2><div class="card" id="wiki"><div class="empty">Loading…</div></div>` : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
@@ -418,7 +448,7 @@
     if (window.RIM_BASEMAP) window.RIM_BASEMAP.streetLayer().then(l => { if (m._loaded !== false && document.body.contains(m.getContainer())) l.addTo(m); }).catch(() => {});
     L.marker([lat, lon], {icon: L.divIcon({className: '', html: '<div class="tapPin"></div>'}), interactive: false}).addTo(m);
     const el = scr(); cleanup = () => { m.remove(); el.onclick = null; };
-    const onOld = $('#onOld'); if (onOld) { const a = covering.find(x => canOverlay(x)); onOld.onclick = () => go(`#/overlay/${enc(a.id)}?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`); }
+    const onOld = $('#onOld'); if (onOld) { const a = bestOverlay(covering); onOld.onclick = () => go(`#/overlay/${enc(a.id)}?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`); }
     $('#copyLL').onclick = () => { const t = lat.toFixed(6) + ', ' + lon.toFixed(6); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied ' + t), () => toast(t)); };
     if (!p) return;
     const wk = {title: null, res: null};

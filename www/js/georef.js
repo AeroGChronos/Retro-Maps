@@ -20,6 +20,58 @@
     const north = -band * 4 - row; return [north - 1, west0 + col * 1.5, north, west0 + col * 1.5 + 1.5];
   }
 
+  /* ---------- Survey of India sheet numbers ---------- */
+  // The "India and Adjacent Countries" index: 4° sheets numbered down columns of 4° of longitude from 40°N; each column's first
+  // number (the sheet at 36–40°N): columns 44°E … 100°E.
+  const SOI_COL = {44: 1, 48: 8, 52: 15, 56: 22, 60: 28, 64: 32, 68: 37, 72: 42, 76: 51, 80: 60, 84: 69, 88: 75, 92: 80, 96: 89, 100: 98};
+  const SOI_LEN = {44: 7, 48: 7, 52: 7, 56: 6, 60: 4, 64: 5, 68: 5, 72: 9, 76: 9, 80: 9, 84: 6, 88: 5, 92: 9, 96: 9, 100: 9};
+  function soiIndex(n) {   // 4° sheet n → [south, west, north, east]
+    for (const w of Object.keys(SOI_COL)) { const k = n - SOI_COL[w]; if (k >= 0 && k < SOI_LEN[w]) return [36 - 4 * k, +w, 40 - 4 * k, +w + 4]; }
+    return null;
+  }
+  // "78" (1:1M, 4°), "78 B" (quarter-inch, 1°: letters A–P down the columns from the north-west), "78 B/NE" (half-inch, 30′),
+  // "78 B/6" (one-inch or 1:50,000, 15′: 1–16 down the columns from the north-west). "35 P + 36 M": the joined blocks.
+  // Returns [south, west, north, east] in degrees, or null.
+  function soiBounds(no) {
+    const parts = String(no || '').split('+').map(t => t.trim()); if (!parts[0]) return null;
+    let idx = null, letter = null, out = null;
+    for (const p of parts) {
+      const m = /^(?:(\d{1,3})\s*)?(?:([A-P])\s*)?(?:\/\s*(\d{1,2}|NE|NW|SE|SW))?$/i.exec(p.replace(/\s*\/\s*/, '/'));
+      if (!m || !(m[1] || m[2] || m[3])) return null;
+      if (m[1]) { idx = +m[1]; letter = null; } if (m[2]) letter = m[2].toUpperCase();
+      if (idx == null || (m[3] && !letter)) return null;
+      let b = soiIndex(idx); if (!b) return null;
+      if (letter) { const i = letter.charCodeAt(0) - 65, col = Math.floor(i / 4), row = i % 4; b = [b[2] - row - 1, b[1] + col, b[2] - row, b[1] + col + 1]; }
+      else if (m[3]) return null;
+      if (m[3]) {
+        const q = m[3].toUpperCase();
+        if (/^\d+$/.test(q)) { const k = +q - 1; if (k < 0 || k > 15) return null; const col = Math.floor(k / 4), row = k % 4; b = [b[2] - (row + 1) / 4, b[1] + col / 4, b[2] - row / 4, b[1] + (col + 1) / 4]; }
+        else { const s = q[0] === 'S', e = q[1] === 'E'; b = [s ? b[0] : b[0] + 0.5, e ? b[1] + 0.5 : b[1], s ? b[0] + 0.5 : b[2], e ? b[3] : b[1] + 0.5]; }
+      }
+      out = out ? [Math.min(out[0], b[0]), Math.min(out[1], b[1]), Math.max(out[2], b[2]), Math.max(out[3], b[3])] : b;
+    }
+    return out;
+  }
+
+  /* ---------- which sheets can be placed, and how ---------- */
+  const SOI_SRC = {'soi-1': 1, 'soi-q': 1, 'soi-h': 1, 'soi-m': 1};
+  const isSoi = s => !!(s && SOI_SRC[s.src]);
+  // The sheet's block [s, w, n, e] in its own graticule: from the sheet number (AMS, Survey of India), else the catalogue's
+  // footprint when it is a sane size (joined sheets "78 A/4 + M/16"); null when the sheet cannot be placed automatically.
+  function sheetBounds(s) {
+    if (!s) return null;
+    if (s.src === 'ams') return amsBounds(s.no);
+    if (!isSoi(s)) return null;
+    const own = /\+/.test(s.no) ? null : soiBounds(s.no), b = own || s.b;
+    if (!b || b.length !== 4 || !b.every(isFinite)) return null;
+    const dLat = b[2] - b[0], dLon = b[3] - b[1], max = s.src === 'soi-m' ? 4.01 : s.src === 'soi-q' ? 2.01 : 1.01;
+    if (!(dLat > 0 && dLon > 0 && dLat <= max && dLon <= max)) return null;   // a joined sheet whose footprint spans the map is a catalogue slip
+    return b;
+  }
+  // Datum of the sheet's graticule: the 2012 Open Series Maps (1:50,000 "OSM" editions) are on WGS84; everything older is on the
+  // Indian datum (Everest spheroid), as are the Survey of Pakistan reprints.
+  const sheetDatum = s => (isSoi(s) && /\bOSM\b/.test(s.name || '') ? 'wgs84' : 'indian');
+
   /* ---------- ellipsoids, polyconic, datum ---------- */
   const ELL = {
     wgs84: {a: 6378137, f: 1 / 298.257223563},
@@ -100,12 +152,13 @@
   /* ---------- neatline detection ---------- */
   // img: {data: RGBA bytes, width, height}. Looks for the innermost long, straight, dark (black, not blue/brown) line near each edge:
   // on AMS sheets that is the neatline, with the collar (frame, tick labels, legend) outside it. Returns corners TL, TR, BR, BL in image pixels.
-  function detectNeatline(img, opts) {
+  // Candidate straight dark lines near each edge of a scan (shared by the AMS and the Survey of India neatline finders).
+  function lineCandidates(img, opts) {
     opts = opts || {}; const w = img.width, h = img.height, px = img.data, dk = new Uint8Array(w * h);
     // darkness of neutral (black/grey) ink; coloured lines (blue grid, brown contours) count for much less
     for (let i = 0, j = 0; i < dk.length; i++, j += 4) { const m = Math.max(px[j], px[j + 1], px[j + 2]), n = Math.min(px[j], px[j + 1], px[j + 2]); dk[i] = (255 - m) * (1 - (m - n) / (m + 1)); }
     const k = Math.max(2, Math.ceil(w / 1700) + 1), S = 16, PEAK = opts.peak || 30, CONTRAST = opts.contrast == null ? 3 : opts.contrast;
-    const sides = {top: 0.2, bottom: 0.2, left: 0.2, right: 0.28};
+    const sides = opts.sides || {top: 0.2, bottom: 0.2, left: 0.2, right: 0.28};
     const lines = {};
     for (const side of Object.keys(sides)) {
       const horiz = side === 'top' || side === 'bottom', L = horiz ? w : h, A = horiz ? h : w, Dm = Math.floor(sides[side] * A);
@@ -143,9 +196,26 @@
       }
       found.sort((x, y) => y.mid - x.mid);   // innermost first
       if (opts.debug) opts.debug[side] = found.map(t => [t.mid.toFixed(1), t.n, t.con.toFixed(1)]);
-      lines[side] = found.slice(0, 6);
-      if (!lines[side].length) return {ok: false, why: 'no ' + side + ' line'};
+      lines[side] = found.slice(0, opts.keep || 6);
     }
+    // How far outside a found line the printed frame (a dark band at least bwid px thick) starts, between dmin and dmax px; null if none.
+    function bandOutside(side, l, dmin, dmax, bwid) {
+      const horiz = side === 'top' || side === 'bottom', A = horiz ? h : w, L = horiz ? w : h, prof = new Float32Array(dmax + bwid + 1);
+      for (let t = 0; t < prof.length; t++) { let s = 0, n = 0;
+        for (let q = 0; q < 40; q++) { const sp = L * (0.1 + 0.8 * q / 39), dd = Math.round(l.a + l.b * sp) - t; if (dd < 0) continue;
+          const D = side === 'top' || side === 'left' ? dd : A - 1 - dd, S = Math.round(sp); s += horiz ? dk[D * w + S] : dk[S * w + D]; n++; }
+        prof[t] = n ? s / n : 0; }
+      let best = -1, bt = -1;
+      for (let t = dmin; t <= dmax; t++) { let m = 0; for (let u = 0; u < bwid; u++) m += prof[t + u]; m /= bwid; if (m > best) { best = m; bt = t; } }
+      if (best < 90) return null;
+      let t0 = bt; while (t0 > dmin && prof[t0 - 1] > best / 2) t0--;   // the band's inner edge
+      return t0;
+    }
+    return {lines, w, h, k, CONTRAST, bandOutside};
+  }
+  function detectNeatline(img, opts) {
+    opts = opts || {}; const cl = lineCandidates(img, opts), {lines, w, h, CONTRAST} = cl;
+    for (const side of ['top', 'bottom', 'left', 'right']) if (!lines[side].length) return {ok: false, why: 'no ' + side + ' line'};
     // one line per side: the shape must match the sheet (paper shrinks a little: ±1.5%); prefer lines with the map on their
     // inner side and bare collar outside, then the innermost
     const SD = ['top', 'bottom', 'left', 'right'], order = [];
@@ -162,6 +232,65 @@
     if (res.ok) return res;
     res.ok = !opts.ratio; res.why = res.ok ? '' : 'unexpected shape'; return res;
   }
+  // Survey of India sheets (one-inch, half-inch, quarter-inch, 1:1M and the Survey of Pakistan reprints): the neatline is a thin
+  // line with the degree/minute figures outside it, then a printed frame (a thick double border) at the same distance on every
+  // side. Legends and notes below or beside the map can be deep, so the search goes further in than on AMS sheets. A line is
+  // only taken as the neatline when its four sides make the sheet's shape: either directly (±2%, paper shrink), or, when the
+  // frame was found on all four sides, after allowing for a scan that was stretched more one way than the other (the gap to
+  // the frame stretches by the same factor, which tells us how much).
+  // Two passes: the 20 innermost line candidates per side, kept only if all four sides have the printed frame at a consistent
+  // distance (lettering or hatching in the collar can chain into slanted lines, and after JPEG re-encoding, as in the desktop
+  // tile pyramid, a dozen of them can crowd the neatline out of a shorter list); otherwise the 12 innermost, as before (a longer
+  // list lets the ruled squares of gridded sheets pass as a neatline).
+  function detectSoiNeatline(img, opts) {
+    opts = opts || {}; if (opts.keep) return detectSoiNeatline1(img, opts);
+    const a = detectSoiNeatline1(img, Object.assign({}, opts, {keep: 20}));
+    return a.ok && a.framed ? a : detectSoiNeatline1(img, Object.assign({}, opts, {keep: 12}));
+  }
+  function detectSoiNeatline1(img, opts) {
+    // (peak 20: the neatline is sometimes overprinted by a coloured grid line, which counts as fainter ink)
+    const cl = lineCandidates(img, Object.assign({peak: 20}, opts, {sides: opts.sides || {top: 0.3, bottom: 0.4, left: 0.4, right: 0.32}, keep: opts.keep})), {lines, w, h, k, CONTRAST, bandOutside} = cl;
+    const SD = ['top', 'bottom', 'left', 'right'];
+    for (const side of SD) if (!lines[side].length) return {ok: false, why: 'no ' + side + ' line'};
+    const gmin = Math.max(5, 3 * k, 0.012 * Math.min(w, h)), gmax = 0.06 * Math.min(w, h), ratio = opts.ratio, tol = opts.tol || 0.02;
+    // each candidate with the gap to the frame outside it (the ruled grid lines of later editions are single lines and do not count)
+    const opt = {};
+    // the thick printed frame ends, on its inner side, in a line with bare paper inside and the dark band outside (strongly
+    // negative contrast): that line, and the lines just outside it (the band and its outer edge), are the frame, not the neatline
+    const FR = 40, bw = Math.max(3, 0.008 * Math.min(w, h));
+    // a frame line: the inner edge of a dark band, or one of the close pair/triple of lines a printed frame is drawn with
+    // (the gap is measured to the dark band's edge when there is one, the same way on every side, else to a found frame line)
+    const band = (side, f) => f.con <= -FR || lines[side].some(o => o !== f && Math.abs(o.mid - f.mid) < bw);
+    for (const side of SD) opt[side] = lines[side].map((l, i) => { let g = null, lone = l.con > -FR; for (const f of lines[side]) { const d = l.mid - f.mid; if (d >= gmin && d <= gmax && band(side, f) && (g == null || d < g)) g = d; if (d < 0 && d > -gmin && f.con <= -FR) lone = false; } if (lone) { const gb = bandOutside(side, l, Math.ceil(gmin), Math.floor(gmax), Math.max(2, Math.round(0.0025 * Math.min(w, h)))); if (gb != null) g = gb; } return {l, g, i, lone}; }).filter(o => o.lone);
+    for (const side of SD) if (!opt[side].length) return {ok: false, why: 'no ' + side + ' neatline'};
+    let res = null, best = Infinity, first = null;
+    const pick = [];
+    const visit = j => {
+      if (j < 4) { for (const o of opt[SD[j]]) { pick[j] = o; visit(j + 1); } return; }
+      const [t, b, l, r] = pick, q = quad({top: t.l, bottom: b.l, left: l.l, right: r.l}, w, h);
+      if (!(q.ratio > 0)) return;
+      const area = Math.abs(q.corners.reduce((s, p, i) => { const n = q.corners[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2 / (w * h);
+      if (area < 0.4) return;   // an inner block of the 15′ graticule has the right shape too, but it is a small part of the scan
+      if (!first) first = q;
+      const dev = ratio ? Math.abs(q.ratio / ratio - 1) : 0;
+      let fdev = Infinity, framed = false;
+      if (ratio && t.g && b.g && l.g && r.g && Math.abs(t.g / b.g - 1) < 0.15 && Math.abs(l.g / r.g - 1) < 0.15) {
+        framed = true; const an = (l.g + r.g) / (t.g + b.g); fdev = Math.abs(q.ratio / ratio / an - 1);
+      }
+      if (pick.filter(o => o.g).length < 3) return;   // the frame must be found outside at least 3 sides: a quad of lines inside the map has none
+      const okShape = !ratio || dev < tol || (framed && fdev < 0.03 && dev < 0.2 && area > 0.5);
+      if (!okShape) return;
+      // prefer: the printed frame just outside (graticule lines inside the map have none), map inside and bare collar outside, the innermost
+      const c = pick.reduce((s, o) => s + 0.5 * o.i + (o.l.con > CONTRAST ? 0 : 2) - (o.g ? 3 : 0), 0) + 300 * Math.min(dev, framed && fdev < 0.03 ? fdev : Infinity) + (framed && fdev < 0.03 ? 0 : 1000);   // four sides with the frame at a consistent distance beat everything else
+      if (c < best) { best = c; res = q; q.ok = true; q.dev = dev; q.framed = framed; q.aniso = framed ? (l.g + r.g) / (t.g + b.g) : null; q.gaps = pick.map(o => o.g); }
+    };
+    visit(0);
+    if (opts.debug) opts.debug.soi = res ? {dev: res.dev, framed: res.framed, aniso: res.aniso, gaps: res.gaps} : null;
+    if (res) { res.why = ''; return res; }
+    if (!first) return {ok: false, why: 'no lines'};
+    first.ok = false; first.why = 'unexpected shape'; return first;
+  }
+
   function fitLine(pts, k, A) {   // least squares depth = a + b·s, dropping outliers
     let fit;
     for (let it = 0; it < 3; it++) {
@@ -193,8 +322,9 @@
   /* ---------- the georeference ---------- */
   // bounds [s, w, n, e] in the sheet's own (Indian datum) graticule; corners TL, TR, BR, BL in scan pixels; pins [{px:[x,y], ll:[lat,lon]}] in WGS84.
   function Georef(bounds, corners, pins, opt) {
-    opt = opt || {}; const [s, wl, n, e] = bounds, lon0 = (wl + e) / 2, datum = opt.datum === false ? null : INDIAN;
-    const proj = (lat, lon) => polyconic(lat, lon, lon0, datum ? datum.ell : ELL.everest1830);
+    opt = opt || {}; const [s, wl, n, e] = bounds, lon0 = (wl + e) / 2, datum = opt.datum === false || opt.datum === 'wgs84' ? null : INDIAN;
+    // datum 'wgs84': the sheet's graticule is already WGS84 (2012 Open Series Maps): no shift, WGS84 spheroid
+    const proj = (lat, lon) => polyconic(lat, lon, lon0, datum ? datum.ell : opt.datum === 'wgs84' ? ELL.wgs84 : ELL.everest1830);
     const pc = [proj(n, wl), proj(n, e), proj(s, e), proj(s, wl)];
     const H = homography(pc, corners), Hi = hInvert(H);
     const toLocal = (lat, lon) => datum ? molodensky(lat, lon, -1, datum) : [lat, lon];
@@ -238,5 +368,5 @@
     return 'matrix3d(' + [H[0], H[3], 0, H[6], H[1], H[4], 0, H[7], 0, 0, 1, 0, H[2], H[5], 0, H[8]].map(v => +v.toFixed(10)).join(',') + ')';
   }
 
-  G.RIM_GEOREF = {amsBounds, molodensky, polyconic, homography, hApply, hInvert, fitPins, aApply, merc, unmerc, detectNeatline, blockRatio, Georef, cssQuad, ELL, INDIAN};
+  G.RIM_GEOREF = {amsBounds, soiBounds, soiIndex, isSoi, sheetBounds, sheetDatum, molodensky, polyconic, homography, hApply, hInvert, fitPins, aApply, merc, unmerc, detectNeatline, detectSoiNeatline, lineCandidates, blockRatio, Georef, cssQuad, ELL, INDIAN};
 })(typeof window !== 'undefined' ? window : globalThis);

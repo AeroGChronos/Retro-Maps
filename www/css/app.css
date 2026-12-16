@@ -163,3 +163,6 @@ body.wide #loc{height:300px}
 .findMark{width:16px;height:16px;margin:-16px 0 0 -8px;background:#d1341d;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 3px #0008}
 .gpsDot{width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 4px #0008}
 body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padding:8px 12px}
+
+/* 1.3.3: corners marked by hand on a Survey of India sheet */
+.rim-corner{background:#9c2a1b;color:#fff;border:2px solid #fff;border-radius:50%;font:bold 12px/18px system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px #0008}

@@ -12,6 +12,7 @@ const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const UA = `RetroIndiaMaps/${pkg.version} (${WIN ? 'Windows' : 'Linux'}; open-source historical map viewer; +https://github.com/AeroGChronos/Retro-Maps)`;
 const BIG = fs.readFileSync('test/fixtures/bigsheet.jpg');
 const AMS = fs.readFileSync('test/fixtures/amssheet.jpg');   // synthetic AMS-style sheet: collar, frame, neatline, grid
+const SOI = fs.readFileSync('test/fixtures/soisheet.jpg');   // 1.3.3: real Survey of India 78 B/6 (1945), downscaled
 const APP_RE = /^(tauri:\/\/localhost\/|https?:\/\/tauri\.localhost\/)/;
 
 /* fixture server standing in for maps.lib.utexas.edu and zenodo.org */
@@ -20,7 +21,7 @@ const srv = http.createServer((req, res) => {
   hits.push({ url: req.url, ua: req.headers['user-agent'] });
   if (/botcheck|nc-43-04/.test(req.url)) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Making sure you are not a bot</title>' + 'x'.repeat(200000)); }
   if (/redirect-away/.test(req.url)) { res.writeHead(302, { location: 'https://evil.example/x.jpg' }); return res.end(); }
-  const body = /ng46-11/.test(req.url) ? AMS : BIG;
+  const body = /ng46-11/.test(req.url) ? AMS : /78%20B%5D06%20Darjeeling%20District%20%281945%29/.test(req.url) ? SOI : BIG;
   res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': body.length }); res.end(body);
 });
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
@@ -197,6 +198,31 @@ await sleep(800); await shot(d, '05-overlay');
   const badName = await d.eval(() => { window.__bn = null; RIM_DESKTOP.saveExport('../evil.kmz', 'AAAA', false).then(() => window.__bn = 'saved', e => window.__bn = 'refused: ' + e.message); return true; });
   await sleep(400); ok('exports: path-like file names are refused', /refused|bad file name/.test(await d.eval(() => window.__bn)), await d.eval(() => window.__bn));
   await d.eval(() => document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden')));
+}
+/* 1.3.3: a Survey of India one-inch sheet on the desktop: neatline from the tile pyramid, a find, the Google Earth KMZ */
+{
+  const soiId = await d.eval(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1945).id);
+  await d.go('#/overlay/' + encodeURIComponent(soiId));
+  await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
+  await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
+  const so = await d.eval(() => ({ how: document.body.dataset.overlay, c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c, n: document.querySelectorAll('.rim-warp img').length, rim: [...document.querySelectorAll('.rim-warp img')].every(i => /\/tiles\/view\//.test(i.src)) }));
+  const truth = [[82.21, 191.52], [1511.1, 190.77], [1507.88, 1777.68], [76.36, 1774.75]];
+  const cerr = so.c ? Math.max(...so.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
+  ok('SoI one-inch sheet: neatline found from the rimfile tile pyramid, corners within 3 px, drawn as tiles', so.how === 'neatline' && cerr < 3 && so.n > 0 && so.rim, so.how + ' · ' + cerr.toFixed(2) + ' px · ' + so.n + ' tiles · ' + JSON.stringify(so.c));
+  await d.eval(() => { const m = RIM.map(), c = m.getCenter(); m.fire('mousemove', { latlng: c, containerPoint: m.latLngToContainerPoint(c) }); document.querySelector('#coordSave').click(); return true; });
+  await sleep(300);
+  await d.eval(() => { document.querySelector('#findName').value = 'SoI find'; document.querySelector('#findSave').click(); return true; });
+  await sleep(300);
+  const fnd = await d.eval(() => (JSON.parse(localStorage.getItem('rim.finds') || '[]')).find(f => f.name === 'SoI find') || null);
+  ok('SoI sheet: a find saved with coordinates, the sheet number and the one-inch accuracy', !!fnd && /^78 B\/6 /.test(fnd.sheet) && fnd.acc === 100 && Math.abs(fnd.lat - 26.6) < 0.2, JSON.stringify(fnd));
+  await d.eval(() => document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden')));
+  const before = new Set(fs.existsSync(path.join(dataDir, 'exports')) ? fs.readdirSync(path.join(dataDir, 'exports')) : []);
+  await d.eval(() => document.querySelector('#ovEarth').click());
+  await d.waitFor(() => /KMZ was saved/.test(document.querySelector('#earthPanel').innerText), null, 60000).catch(() => {});
+  const kmz2 = (fs.existsSync(path.join(dataDir, 'exports')) ? fs.readdirSync(path.join(dataDir, 'exports')) : []).find(f => f.endsWith('.kmz') && !before.has(f) && /78/.test(f));
+  ok('SoI sheet: Open in Google Earth writes its KMZ', !!kmz2 && fs.readFileSync(path.join(dataDir, 'exports', kmz2)).subarray(0, 4).toString('hex') === '504b0304', String(kmz2));
+  await d.eval(() => document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden')));
+  await sleep(600); await shot(d, '06-soi-overlay');
 }
 await d.go('#/maps');
 ok('overlay: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('.rim-warp') && !document.body.dataset.overlay && document.querySelector('#viewer').classList.contains('hidden')));

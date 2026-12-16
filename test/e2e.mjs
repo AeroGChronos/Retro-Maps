@@ -285,6 +285,66 @@ await ctx.close();
   ok('wide session: no page errors', w.errs.length === 0, w.errs.slice(0, 3).join(' | '));
   await wctx.close();
 }
+/* ---------- 12d. 1.3.3: Survey of India sheets on the modern map (neatline found in a real scan; corners marked by hand) ---------- */
+{
+  const SOI = fs.readFileSync('test/fixtures/soisheet.jpg');
+  const sctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await mockWiki(sctx);
+  // the 1945 edition of 78 B/6 (Siliguri) is a real scan (downscaled); every other scan is the plain test picture (no border)
+  await sctx.route(/zenodo\.org\/records\/8030068\/files\/78%20B%5D06%20Darjeeling%20District%20%281945%29\.jpg/, r => r.fulfill({ status: 200, body: SOI, contentType: 'image/jpeg', headers: CORS }));
+  const w = await openApp(sctx, '#/maps');
+  ok('1.3.3: one-inch, half-inch, quarter-inch, 1:1M and Survey of Pakistan sheets can all go on the modern map', await w.evaluate(() => ['soi-1', 'soi-h', 'soi-q', 'soi-m'].every(src => RIM.canOverlay(RIM.D.sheets.find(s => s.src === src))) && RIM.canOverlay(RIM.D.sheets.find(s => s.pub === 'Survey of Pakistan')) && RIM.canOverlay(RIM.D.sheets.find(s => s.src === 'ams'))));
+  const sid = await w.evaluate(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1945).id);
+  await w.evaluate(id => location.hash = '#/sheet/' + encodeURIComponent(id), sid); await settle(w);
+  ok('SoI sheet page offers "On satellite"', await w.evaluate(() => !!document.querySelector('[data-act="overlay"]')));
+  await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
+  await settle(w, 1500);
+  const o = await w.evaluate(() => ({ how: document.body.dataset.overlay, n: document.querySelectorAll('.rim-warp .rim-wt').length, c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c, pl: RIM.overlay().placement() }));
+  const truth = [[82.21, 191.52], [1511.1, 190.77], [1507.88, 1777.68], [76.36, 1774.75]];
+  const cerr = o.c ? Math.max(...o.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
+  ok('SoI overlay: neatline found in the real 78 B/6 scan (frame, figures and legend trimmed), corners within 3 px', o.how === 'neatline' && cerr < 3, o.how + ', max corner error ' + cerr.toFixed(2) + ' px');
+  ok('SoI overlay: placed from the sheet number (26.5–26.75°N, 88.25–88.5°E), Indian datum, drawn as bent tiles', JSON.stringify(o.pl.bounds) === '[26.5,88.25,26.75,88.5]' && o.pl.datum === 'indian' && o.n > 0, JSON.stringify({ b: o.pl.bounds, d: o.pl.datum, n: o.n }));
+  // the DHR at Siliguri Town (OSM: 26.70539, 88.43109) lands on the printed line: measured on the full scan, here only checked to be on the sheet near it
+  const st = await w.evaluate(() => RIM.overlay().geo().toPx(26.70539, 88.43109));
+  ok('SoI overlay: Siliguri Town station falls where the scan shows Siliguri (inside the north-east quarter)', st[0] > 1000 && st[0] < 1300 && st[1] > 450 && st[1] < 750, st.map(v => v.toFixed(0)).join(','));
+  const mb = await w.locator('#vMap').boundingBox(); await w.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await settle(w, 200);
+  const ro = await w.evaluate(() => document.querySelector('#coordTxt').textContent + ' ' + document.querySelector('#coordAcc').textContent);
+  ok('SoI overlay: coordinate readout with the one-inch sheet accuracy (±100 m)', /^-?\d+\.\d{6}, -?\d+\.\d{6}/.test(ro) && /sheet ±100 m/.test(ro), ro);
+  await w.keyboard.press('f'); await settle(w, 700); const fv = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.visibility); await w.keyboard.press('f');
+  ok('SoI overlay: flicker blinks the sheet', fv === 'hidden' || fv === 'visible', fv);
+  const clip0 = await w.evaluate(() => document.querySelector('.rim-warp').style.clipPath);
+  await w.click('#ovMargin'); await settle(w, 300);
+  const clip1 = await w.evaluate(() => document.querySelector('.rim-warp').style.clipPath);
+  await w.click('#ovMargin'); await settle(w, 300);
+  ok('SoI overlay: "Margin" shows the collar too (detail printed past the border), and hides it again', clip1 !== clip0 && await w.evaluate(c => document.querySelector('.rim-warp').style.clipPath === c, clip0));
+  await shot(w, '21-soi-overlay');
+  await w.keyboard.press('Escape'); await settle(w, 300);
+  // a scan where no border can be found: mark the 4 corners by hand; they are kept for the sheet and survive reopening
+  const sid2 = await w.evaluate(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1919).id);
+  await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid2);
+  await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
+  await settle(w, 800);
+  ok('no border found: the sheet is shown whole and the hint offers ⌗ Corners', await w.evaluate(() => document.body.dataset.overlay === 'approx' && /Corners/.test(document.querySelector('#vMsg').textContent) && !!document.querySelector('#ovCorners')));
+  const [VW, VH] = (await w.evaluate(() => document.body.dataset.viewer)).split('x').map(Number);
+  const want = [[0.08 * VW, 0.1 * VH], [0.93 * VW, 0.09 * VH], [0.92 * VW, 0.85 * VH], [0.07 * VW, 0.86 * VH]];
+  await w.click('#ovCorners'); await settle(w, 200);
+  const h1 = await w.evaluate(() => document.querySelector('#vMsg').textContent);
+  for (const p of want) await w.evaluate(p => { const ll = RIM.overlay().geo().toLatLng(p[0], p[1]); RIM.overlay().cornerTap(ll[0], ll[1]); }, p);
+  await settle(w, 500);
+  const m = await w.evaluate(() => ({ how: document.body.dataset.overlay, v: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}') }));
+  const merr = m.v.c ? Math.max(...m.v.c.map((c, i) => Math.hypot(c[0] - want[i][0], c[1] - want[i][1]))) : Infinity;
+  ok('⌗ Corners: 4 taps (top-left first) set the border, saved for this sheet', /top-left/.test(h1) && m.how === 'manual' && m.v.m === 1 && merr < 0.6, h1.slice(0, 60) + ' · ' + m.how + ' · err ' + merr.toFixed(2));
+  ok('⌗ Corners: the sheet corners now sit on the graticule corners', await w.evaluate(p => { const g = RIM.overlay().geo(), a = g.toLatLng(p[0], p[1]), b = RIM_GEOREF.molodensky(26.75, 88.25, 1); return Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6; }, want[0]));
+  await w.evaluate(() => RIM.route()); await w.waitForFunction(() => document.body.dataset.overlay === 'manual', null, { timeout: 20000 }).catch(() => {});
+  ok('⌗ Corners: still used after reopening the sheet', await w.evaluate(() => document.body.dataset.overlay === 'manual'));
+  await w.click('#ovReset'); await w.waitForFunction(() => document.body.dataset.overlay === 'approx', null, { timeout: 20000 }).catch(() => {});
+  ok('Reset forgets marked corners (after confirming): back to the automatic position', await w.evaluate(() => document.body.dataset.overlay === 'approx' && !JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c));
+  await w.click('#ovCorners'); await w.keyboard.press('Escape'); await settle(w, 200);
+  ok('Esc cancels marking corners and stays on the overlay', await w.evaluate(() => !!document.querySelector('.rim-warp') && !/Mark the border/.test(document.querySelector('#vMsg').textContent)));
+  ok('SoI session: no page errors', w.errs.length === 0, w.errs.slice(0, 3).join(' | '));
+  await sctx.close();
+}
 { // phone: touch input gets 44 px targets
   const t = await mkCtx(); await mockWiki(t); const p = await openApp(t, '#/sheet/' + encodeURIComponent('ams:nc-43-03'));
   ok('touch: 44 px buttons and the satellite button on AMS sheets', await p.evaluate(() => document.body.dataset.input === 'touch' && !document.body.classList.contains('wide') && [...document.querySelectorAll('.btns .chip')].every(b => b.getBoundingClientRect().height >= 44) && !!document.querySelector('[data-act="overlay"]')));

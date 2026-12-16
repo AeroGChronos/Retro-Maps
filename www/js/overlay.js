@@ -40,9 +40,11 @@
       initialize(src, geo, opts) { this._src = src; this._lv = levels(src); this._geo = geo; this._tiles = new Map(); L.setOptions(this, opts); },
       // Swipe: show the sheet only left of a vertical line at container x (null: whole sheet). Combined with the neatline clip.
       setSwipe(cx) { this._swipe = cx == null ? null : cx; this._clip(); },
+      // Show the whole scan, collar included (detail printed past the neatline, or marking the corners by hand).
+      setFull(on) { this._full = !!on; this._update(); },
       _clip() {
         if (!this._el || !this._nl || !this._map) return;
-        const M = this._M || 0; let poly = this._nl.map(p => [p[0] + M, p[1] + M]);
+        const M = this._M || 0; let poly = (this._full ? this._sc : this._nl).map(p => [p[0] + M, p[1] + M]);
         if (this._swipe != null) {
           // the swipe line in this container's coordinates (the container sits where the view's top-left was at the last update)
           const lx = this._map.containerPointToLayerPoint([this._swipe, 0]).x - this._A.x + M;
@@ -80,7 +82,7 @@
           const ll = map.containerPointToLatLng([size.x * (-0.15 + 1.3 * i / 4), size.y * (-0.15 + 1.3 * j / 4)]), q = g.toPx(ll.lat, ll.lng);
           x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
         }
-        const C = g.corners; x0 = Math.max(x0, Math.min(...C.map(c => c[0])) - 2); y0 = Math.max(y0, Math.min(...C.map(c => c[1])) - 2);
+        const C = this._full ? [[0, 0], [this._src.width, 0], [this._src.width, this._src.height], [0, this._src.height]] : g.corners; x0 = Math.max(x0, Math.min(...C.map(c => c[0])) - 2); y0 = Math.max(y0, Math.min(...C.map(c => c[1])) - 2);
         x1 = Math.min(x1, Math.max(...C.map(c => c[0])) + 2); y1 = Math.min(y1, Math.max(...C.map(c => c[1])) + 2);
         const want = new Set(), cols = Math.ceil(lv.w / lv.ts), rows = Math.ceil(lv.h / lv.ts);
         const tx0 = Math.max(0, Math.floor(x0 / F)), tx1 = Math.min(cols - 1, Math.floor(x1 / F)), ty0 = Math.max(0, Math.floor(y0 / F)), ty1 = Math.min(rows - 1, Math.floor(y1 / F));
@@ -99,7 +101,7 @@
         }
         this._tiles.forEach((t, id) => { if (!want.has(id)) { this._drop(t); this._tiles.delete(id); } });
         // trim the collar: clip to the neatline
-        this._nl = C.map(c => V(c[0], c[1])); this._A = A;
+        this._nl = g.corners.map(c => V(c[0], c[1])); this._sc = C.map(c => V(c[0], c[1])); this._A = A;
         // Older WebKitGTK (the AppImage's) clips to the element's own box, so the container must really cover the view
         // (plus a margin for panning); the tiles are shifted back by the same margin (--m).
         const M = Math.round(Math.max(size.x, size.y) * 0.6);
@@ -117,35 +119,47 @@
     const draw = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently: true}); paint(x); const d = x.getImageData(0, 0, w, h); c.width = c.height = 0; return d; };
     const img = url => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.decoding = 'async'; i.onload = () => ok(i); i.onerror = () => no(new Error('tile failed')); i.src = url; });
     if (src.kind === 'tiles') {
-      const Z = src.maxZoom; let z = Z; while (z > 0 && Math.ceil(src.width / Math.pow(2, Z - z)) > maxW) z--;
-      const f = Math.pow(2, Z - z), w = Math.ceil(src.width / f), h = Math.ceil(src.height / f), ts = src.tileSize, cols = Math.ceil(w / ts), rows = Math.ceil(h / ts);
+      // 1.3.3: the smallest pyramid level at least maxW wide, drawn down to maxW (a level of half the width loses the thin neatline)
+      const Z = src.maxZoom; let z = Z; while (z > 0 && Math.ceil(src.width / Math.pow(2, Z - z + 1)) >= maxW) z--;
+      const f = Math.pow(2, Z - z), lw = Math.ceil(src.width / f), lh = Math.ceil(src.height / f), ts = src.tileSize, cols = Math.ceil(lw / ts), rows = Math.ceil(lh / ts);
+      const k = Math.min(1, maxW / lw), w = Math.round(lw * k), h = Math.round(lh * k);
       const jobs = []; for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) jobs.push([x, y]);
       const got = [];
       for (let i = 0; i < jobs.length; i += 8) got.push(...await Promise.all(jobs.slice(i, i + 8).map(([x, y]) => img(src.url.replace('{z}', z).replace('{x}', x).replace('{y}', y)).then(im => [x, y, im]))));
-      const d = draw(w, h, c => { for (const [x, y, im] of got) c.drawImage(im, x * ts, y * ts); });
+      const d = draw(w, h, c => { c.imageSmoothingQuality = 'high'; for (const [x, y, im] of got) c.drawImage(im, x * ts * k, y * ts * k, im.naturalWidth * k, im.naturalHeight * k); });
       got.forEach(g => { g[2].src = ''; });
-      return {data: d.data, width: w, height: h, scale: f};
+      return {data: d.data, width: w, height: h, scale: f / k};
     }
     const im = await img(src.url), s = Math.min(1, maxW / im.naturalWidth), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
     const d = draw(w, h, c => { c.imageSmoothingQuality = 'high'; c.drawImage(im, 0, 0, w, h); });
     return {data: d.data, width: w, height: h, scale: src.width / w};
   }
 
-  // Where the sheet goes: the saved fine-tune if any, else the neatline found in the scan, else the whole scan (no trim).
+  // Where the sheet goes: corners the user marked, else the neatline found in the scan (saved), else the whole scan (no trim).
+  // AMS sheets use the AMS neatline finder; Survey of India / Pakistan sheets the SoI one (deep collars, printed frame).
   async function place(ST, s, src) {
-    const b = GR.amsBounds(s.no) || s.b, saved = load(ST, s.id);
-    let corners = saved.c && saved.c.length === 4 && saved.w === src.width ? saved.c : null, found = !!corners;
+    const b = GR.sheetBounds(s), saved = load(ST, s.id), soi = GR.isSoi(s);
+    let corners = null, found = false, manual = false;
+    if (saved.c && saved.c.length === 4 && saved.w > 0) {
+      if (saved.m) { const f = src.width / saved.w; corners = saved.c.map(([x, y]) => [x * f, y * f]); found = manual = true; }   // marked by hand: any copy of the scan
+      else if (saved.w === src.width) { corners = saved.c; found = true; }
+    }
+    let why = '';
     if (!corners) {
       try {
-        const im = await sampleImage(src), r = GR.detectNeatline(im, {ratio: GR.blockRatio(b)});
-        if (r.ok) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; }
+        const im = await sampleImage(src), r = (soi ? GR.detectSoiNeatline : GR.detectNeatline)(im, {ratio: GR.blockRatio(b)});
+        if (r.ok) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; } else why = r.why || '';
         im.data = null;
-      } catch (e) { /* fall back below */ }
-      if (corners) { saved.c = corners.map(c => c.map(v => Math.round(v * 10) / 10)); saved.w = src.width; save(ST, s.id, saved); }
+      } catch (e) { why = 'could not read the scan'; }
+      if (corners) { saved.c = corners.map(c => c.map(v => Math.round(v * 10) / 10)); saved.w = src.width; delete saved.m; save(ST, s.id, saved); }
     }
     if (!corners) corners = [[0, 0], [src.width, 0], [src.width, src.height], [0, src.height]];
-    return {bounds: b, corners, found, pins: saved.pins || []};
+    return {bounds: b, corners, found, manual, why, datum: GR.sheetDatum(s), pins: saved.pins || []};
   }
+  // The user marked the neatline's 4 corners (TL, TR, BR, BL, in scan pixels of this copy of the scan): kept per sheet.
+  function saveCorners(ST, id, corners, width) { const v = load(ST, id); v.c = corners.map(c => c.map(x => Math.round(x * 10) / 10)); v.w = width; v.m = 1; save(ST, id, v); }
+  // Forget marked or found corners: the next open looks for the border again.
+  function clearCorners(ST, id) { const v = load(ST, id); delete v.c; delete v.w; delete v.m; save(ST, id, v); }
 
-  G.RIM_OVERLAY = {SAT, makeLayer, sampleImage, place, load, save, levels};
+  G.RIM_OVERLAY = {SAT, makeLayer, sampleImage, place, saveCorners, clearCorners, load, save, levels};
 })(typeof window !== 'undefined' ? window : globalThis);

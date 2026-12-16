@@ -1,4 +1,4 @@
-/* Retro India Maps 1.3.2 — tools on the "sheet on modern map" view (MIT):
+/* Retro India Maps 1.3.3 — tools on the "sheet on modern map" view (MIT):
    base map switch (street/satellite), flicker, live coordinate readout with accuracy, copy / open in other map apps,
    go-to-coordinates, saved finds with export, Open in Google Earth (KMZ), GPS dot, place-name jump. */
 (function (G) {
@@ -84,7 +84,7 @@
 
     /* ----- placement error estimate ----- */
     // 1.3.1 measurement: typically 150–350 m in Assam and North Bengal before pins. With pins the sheet is fitted to them.
-    function sheetErr() { const n = ctx.pins(); return n >= 3 ? 60 : n >= 1 ? 120 : 300; }
+    function sheetErr() { const n = ctx.pins(), b = ctx.baseErr || 300; return n >= 3 ? Math.min(60, b) : n >= 1 ? Math.min(120, b) : b; }
 
     /* ----- coordinate readout ----- */
     const touch = () => document.body.dataset.input !== 'mouse';
