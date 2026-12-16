@@ -351,6 +351,66 @@ await ctx.close();
   await t.close();
 }
 
+/* ---------- 12e. crosshair readout = the point under the drawn crosshair (touch); readout buttons keep that point ---------- */
+{
+  const cctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: UA });
+  await mockWiki(cctx);
+  const SOI = fs.readFileSync('test/fixtures/soisheet.jpg');
+  await cctx.route(/zenodo\.org\/records\/8030068\/files\/78%20B%5D06%20Darjeeling%20District%20%281945%29\.jpg/, r => r.fulfill({ status: 200, body: SOI, contentType: 'image/jpeg', headers: CORS }));
+  const w = await openApp(cctx, '#/maps');
+  await w.evaluate(() => { window.__opened = []; window.open = u => { window.__opened.push(String(u)); return null; }; window.__clip = null; try { navigator.clipboard.writeText = t => { window.__clip = t; return Promise.resolve(); }; } catch (e) {} });
+  const sid = await w.evaluate(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1945).id);
+  await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
+  await settle(w, 1500);
+  const meas = () => w.evaluate(() => {
+    const m = RIM.map(), mr = m.getContainer().getBoundingClientRect(), xr = document.querySelector('#xhair').getBoundingClientRect();
+    const cx = xr.left + xr.width / 2, cy = xr.top + xr.height / 2, ll = m.containerPointToLatLng([cx - mr.left, cy - mr.top]), sz = m.getSize();
+    return { txt: document.querySelector('#coordTxt').textContent, client: [cx, cy], under: [ll.lat, ll.lng], size: [sz.x, sz.y], rect: [mr.width, mr.height],
+      hidden: document.querySelector('#xhair').classList.contains('hidden'), input: document.body.dataset.input };
+  });
+  const same = (a, b) => Math.abs(a[0] - b[0]) < 1.5e-6 && Math.abs(a[1] - b[1]) < 1.5e-6;
+  const parse = t => t.split(' ').slice(0, 2).join('').split(',').map(Number);
+  const lpAt = async ([x, y]) => {
+    const cdp = await cctx.newCDPSession(w);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await w.waitForTimeout(900);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await w.waitForTimeout(300); await cdp.detach();
+    return w.evaluate(() => { const c = document.querySelector('#ctx'); const b = [...c.querySelectorAll('button')][0]; const r = { hidden: c.classList.contains('hidden'), first: b ? b.textContent : '' }; c.classList.add('hidden'); return r; });
+  };
+  const check = async label => {
+    const m = await meas();
+    const lp = await lpAt(m.client);
+    const lpll = (lp.first.match(/-?\d+\.\d+, -?\d+\.\d+/) || [''])[0].split(',').map(Number);
+    ok(`crosshair (${label}): readout equals the long-press coordinate at the crosshair's pixel`, !m.hidden && m.input === 'touch' && !lp.hidden && same(parse(m.txt), m.under) && same(lpll, m.under),
+      `readout ${m.txt}; under crosshair ${m.under.map(v => v.toFixed(6))}; long-press ${lp.first}; size ${m.size} rect ${m.rect.map(v => v.toFixed(1))}`);
+    return m;
+  };
+  await check('opened');
+  // the tool bars appear after the map is made, and the window can change height (browser bars, keyboard): Leaflet's size must follow
+  await w.setViewportSize({ width: 412, height: 740 }); await settle(w, 800);
+  await check('after viewport resize');
+  await w.evaluate(() => RIM.map().setView([26.71, 88.43], 14)); await settle(w, 600);
+  const m0 = await check('zoomed in');
+  await w.tap('#coordOpen'); await settle(w, 300);
+  const opened = await w.evaluate(() => window.__opened);
+  const want = `https://www.google.com/maps/search/?api=1&query=${m0.under[0].toFixed(6)},${m0.under[1].toFixed(6)}`;
+  ok('crosshair: "Open in…" in the readout opens the point under the crosshair (tap does not move it to the button)', opened.length === 1 && opened[0] === want, JSON.stringify(opened) + ' want ' + want);
+  await w.tap('#coordCopy'); await settle(w, 300);
+  const clip = await w.evaluate(() => window.__clip);
+  ok('crosshair: Copy copies the point under the crosshair', clip === `${m0.under[0].toFixed(6)}, ${m0.under[1].toFixed(6)}`, String(clip));
+  await w.tap('#coordSave'); await settle(w, 300);
+  const fp = await w.evaluate(() => document.querySelector('#findsPanel').textContent);
+  ok('crosshair: 📌 saves the point under the crosshair', fp.includes(`${m0.under[0].toFixed(6)}, ${m0.under[1].toFixed(6)}`), fp.slice(0, 60).replace(/\s+/g, ' '));
+  await w.evaluate(() => document.querySelector('#findsPanel .x').click()); await settle(w, 200);
+  await w.tap('#ovGoto'); await w.fill('#gotoIn', '26.705390, 88.431090'); await w.tap('#gotoBtn'); await settle(w, 800);
+  const g = await meas();
+  const gp = await w.evaluate(() => { const p = RIM.map().latLngToContainerPoint([26.70539, 88.43109]); return [p.x, p.y]; });
+  const xr = await w.evaluate(() => { const m = RIM.map(), mr = m.getContainer().getBoundingClientRect(), x = document.querySelector('#xhair').getBoundingClientRect(); return [x.left + x.width / 2 - mr.left, x.top + x.height / 2 - mr.top]; });
+  ok('crosshair: Go to puts the spot under the crosshair, and the readout shows it', Math.hypot(gp[0] - xr[0], gp[1] - xr[1]) < 1 && same(parse(g.txt), g.under), `spot px ${gp.map(v => v.toFixed(1))}, crosshair px ${xr.map(v => v.toFixed(1))}, readout ${g.txt}`);
+  await shot(w, '22-crosshair-readout');
+  await cctx.close();
+}
+
 /* ---------- 13. LIVE Wikipedia from the browser (real CORS, real REST summary; no mocks) ---------- */
 if (!process.env.NO_LIVE) {
   const live = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: UA });

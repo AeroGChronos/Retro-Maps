@@ -97,14 +97,31 @@
     }
     function paintCoord() {
       const xh = $('#xhair'); xh.classList.toggle('hidden', !touch());
-      if (!cur) { const c = map.getCenter(); cur = {lat: c.lat, lon: c.lng}; }
+      if (!cur) cur = touch() ? crosshairLL() : llOf(map.getCenter());
       $('#coordTxt').textContent = C.format(cur.lat, cur.lon, fmtPref());
       $('#coordAcc').textContent = accuracyText();
       $('#coordFmt').textContent = fmtPref() === 'dms' ? 'Decimal' : 'DMS';
     }
-    const fromMouse = e => { cur = {lat: e.latlng.lat, lon: e.latlng.lng}; paintCoord(); };
+    // touch: the readout is the crosshair; a tap on Copy / Open in… / 📌 is followed by a compatibility mousemove on that button,
+    // which must not move the reported point to the button (it did: Open in… then opened the button's spot, not the crosshair's)
+    const fromMouse = e => { if (touch()) return; cur = {lat: e.latlng.lat, lon: e.latlng.lng}; paintCoord(); };
     map.on('mousemove', fromMouse);
-    const centre = () => { if (touch()) { const c = map.getCenter(); cur = {lat: c.lat, lon: c.lng}; paintCoord(); } };
+    const llOf = c => ({lat: c.lat, lon: c.lng});
+    // The crosshair is drawn at the centre of #vMap (CSS 50%/50%). Its coordinate is read from where it is actually drawn, not from
+    // map.getCenter(): Leaflet's cached size can be stale when the tool bars appear after the map is made (the bars shrink #vMap
+    // without a window resize), and then getCenter() is half the bars' height below the drawn crosshair.
+    function crosshairLL() {
+      const mr = map.getContainer().getBoundingClientRect(), xr = $('#xhair').getBoundingClientRect();
+      if (!xr.width || !xr.height) return llOf(map.getCenter());
+      return llOf(map.containerPointToLatLng([xr.left + xr.width / 2 - mr.left, xr.top + xr.height / 2 - mr.top]));
+    }
+    const centre = () => { if (touch()) { cur = crosshairLL(); paintCoord(); } };
+    // keep Leaflet's size in step with the container whenever the layout changes (tool bars, panels, rotation, splitters)
+    const syncSize = () => {
+      const sz = map.getSize(), el = map.getContainer();
+      if (Math.abs(sz.x - el.clientWidth) > 0.5 || Math.abs(sz.y - el.clientHeight) > 0.5) map.invalidateSize({animate: false, pan: false});
+      if (touch()) centre(); else paintCoord();
+    };
     map.on('move', centre); map.on('moveend', centre);
     cleanups.push(() => { map.off('mousemove', fromMouse); map.off('move', centre); map.off('moveend', centre); });
     $('#coordFmt').onclick = () => { ST.set('rim.coordfmt', fmtPref() === 'dms' ? 'dec' : 'dms'); paintCoord(); };
@@ -161,7 +178,11 @@
       if (gotoMark) map.removeLayer(gotoMark);
       gotoMark = L.marker([lat, lon], {icon: L.divIcon({className: '', html: '<div class="gotoMark"></div>'}), interactive: false, keyboard: false}).addTo(map);
       map.setView([lat, lon], Math.max(map.getZoom(), zoom || 14));
-      cur = {lat, lon}; paintCoord();
+      // touch: put the spot under the drawn crosshair (the same pixel the readout reports), then read it back from there
+      if (touch()) { const mr = map.getContainer().getBoundingClientRect(), xr = $('#xhair').getBoundingClientRect(), sz = map.getSize();
+        if (xr.width) { const d = [xr.left + xr.width / 2 - mr.left - sz.x / 2, xr.top + xr.height / 2 - mr.top - sz.y / 2]; if (Math.hypot(d[0], d[1]) > 0.5) map.panBy(d, {animate: false}); }
+        cur = crosshairLL(); } else cur = {lat, lon};
+      paintCoord();
     }
     function gotoPanel() {
       const p = panel('gotoPanel', 'Go to coordinates', `<input type="text" id="gotoIn" placeholder="24.869000, 92.578000  or  24°52'08&quot;N 92°34'41&quot;E" aria-label="Coordinates">
@@ -301,6 +322,11 @@
 
     /* ----- place-name jump ----- */
     if (ctx.jump) { gotoLL(ctx.jump[0], ctx.jump[1], 14); }
+    // (after everything above is set up: the readout shows the GPS accuracy too)
+    if (G.ResizeObserver) { const ro = new ResizeObserver(() => syncSize()); ro.observe(map.getContainer()); ['#ovBar', '#toolBar', '#coordBox'].forEach(q => { const e = $(q); if (e) ro.observe(e); });
+      cleanups.push(() => ro.disconnect()); }
+    on(G, 'resize', syncSize); if (G.visualViewport) on(G.visualViewport, 'resize', syncSize);
+    syncSize();
     centre(); paintCoord();
 
     return {

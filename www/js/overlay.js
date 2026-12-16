@@ -147,7 +147,18 @@
     let why = '';
     if (!corners) {
       try {
-        const im = await sampleImage(src), r = (soi ? GR.detectSoiNeatline : GR.detectNeatline)(im, {ratio: GR.blockRatio(b)});
+        const im = await sampleImage(src); let r = (soi ? GR.detectSoiNeatline : GR.detectNeatline)(im, {ratio: GR.blockRatio(b)});
+        if (!r.ok && soi && src.kind === 'image') {
+          // 1.3.3 test2: the display copy (long side 4096, JPEG q0.85, then drawn down to 2600) can blur a thin neatline until the
+          // detector misses it (78 B/5 1923 Preliminary: top neatline lost at 2600 px, found from 2800 px). Look again on the display
+          // copy at its own size before giving up; the same shape/frame checks decide, so a sheet that is refused stays refused.
+          const big = Math.min(src.width || 0, 4096);
+          if (big > im.width + 1) {
+            try { const im2 = await sampleImage(src, big), r2 = GR.detectSoiNeatline(im2, {ratio: GR.blockRatio(b)});
+              if (r2.ok) { r = r2; r.corners = r2.corners.map(([x, y]) => [x * im2.scale / im.scale, y * im2.scale / im.scale]); }
+              im2.data = null; } catch (e) { /* keep the first result */ }
+          }
+        }
         if (r.ok) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; } else why = r.why || '';
         im.data = null;
       } catch (e) { why = 'could not read the scan'; }
