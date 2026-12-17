@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# 1.3.3: R8 shrinking. Capacitor loads plugin classes by name from assets/capacitor.plugins.json (Class.forName), so keep
+# every plugin class name; their @PluginMethod methods are kept by Capacitor's own rules.
+-keep class * extends com.getcapacitor.Plugin { *; }
+-keep class com.aerogenin.retroindiamaps.** { *; }
