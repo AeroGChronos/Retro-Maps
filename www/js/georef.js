@@ -344,7 +344,8 @@
       toLatLng(x, y) { const [la, lo] = pxToLocal(x, y); return toWgs(la, lo); },
       toPx(lat, lon) { const [la, lo] = toLocal(lat, lon), p = proj(la, lo); return hApply(H, p[0], p[1]); },
     };
-    pins = (pins || []).filter(p => p && p.px && p.ll);
+    // 1.3.3 audit: a damaged stored pin (missing or non-finite numbers) would turn every position into NaN; such pins are skipped
+    pins = (pins || []).filter(p => p && Array.isArray(p.px) && Array.isArray(p.ll) && p.px.length >= 2 && p.ll.length >= 2 && [p.px[0], p.px[1], p.ll[0], p.ll[1]].every(Number.isFinite));
     let T = null, Ti = null;
     if (pins.length) {
       const src = pins.map(p => merc(...base.toLatLng(p.px[0], p.px[1]))), dst = pins.map(p => merc(p.ll[0], p.ll[1]));
