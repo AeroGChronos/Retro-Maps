@@ -95,7 +95,15 @@
     return 'the JPEG is incomplete (download cut short)';
   }
 
+  // 1.3.3 audit: the same rule as the desktop's Rust side (policy.rs DOWNLOAD_HOSTS), checked on the phone too: scans come only over
+  // https from the two archives the catalogue lists, so a damaged or altered catalogue entry cannot make the app fetch anything else.
+  const DOWNLOAD_HOSTS = ['zenodo.org', 'maps.lib.utexas.edu'];
+  function isDownloadUrl(u) {
+    try { const x = new URL(u); return x.protocol === 'https:' && DOWNLOAD_HOSTS.includes(x.hostname) && !x.port && !x.username && !x.password; }
+    catch (e) { return false; }
+  }
   async function nativePut(url, path, directory, onProgress) {
+    if (!isDownloadUrl(url)) throw new Error('Refused to download from ' + String(url).slice(0, 80) + ' (only https from zenodo.org and maps.lib.utexas.edu)');
     await ensureDir(parentDir(path), directory);
     let firstErr = null;
     try {
@@ -159,7 +167,7 @@
   const urlCache = {};
   const S = {
     native, desktop: !!DK, platform: PLATFORM,
-    VERSION, REPO_URL, fname, parentDir, errText, ensureDir, APP_UA,
+    VERSION, REPO_URL, fname, parentDir, errText, ensureDir, APP_UA, isDownloadUrl,
     downloads: () => LS.get('rim.downloads', {}),
     isDownloaded: id => !!S.downloads()[id],
     download(sheet, onProgress) { return once('dl:' + sheet.id, () => S._download(sheet, onProgress)); },

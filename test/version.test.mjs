@@ -13,4 +13,7 @@ ok('README shows the release certificate SHA-256', /01fb70f11c85f51395e79b32eb22
 ok('manifest: backup off, cleartext off, no ACCESS_NETWORK_STATE', /allowBackup="false"/.test(manifest) && /usesCleartextTraffic="false"/.test(manifest) && !/ACCESS_NETWORK_STATE/.test(manifest));
 ok('manifest: precise location declared for the GPS dot (1.3.2)', /ACCESS_FINE_LOCATION" \/>/.test(manifest) && /ACCESS_COARSE_LOCATION/.test(manifest));
 ok('no personal real name in the working tree', !/片平/.test(fs.readFileSync('LICENSE', 'utf8') + readme + fs.readFileSync('NOTICE.md', 'utf8') + JSON.stringify(pkg)));
+// 1.3.3 audit: Android 12+ device-to-device transfer excluded too (allowBackup=false alone does not stop it)
+{ const rules = fs.readFileSync('android/app/src/main/res/xml/data_extraction_rules.xml', 'utf8');
+  ok('manifest: data extraction rules exclude app data from cloud backup and device transfer', /dataExtractionRules="@xml\/data_extraction_rules"/.test(manifest) && /<device-transfer>[\s\S]*domain="root"[\s\S]*<\/device-transfer>/.test(rules) && /<cloud-backup>[\s\S]*domain="sharedpref"/.test(rules)); }
 done();

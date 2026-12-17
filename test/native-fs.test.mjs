@@ -112,7 +112,7 @@ function loadStore(fs, http) {
     localStorage: mockLocalStorage(),
     console, Error, JSON, Math, Object, Array, String, Map, Set, Promise, Uint8Array,
     Blob: class Blob { constructor(p) { this._p = p; } },
-    URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
+    URL: class extends URL { static createObjectURL() { return 'blob:test'; } static revokeObjectURL() {} },
     indexedDB: {},
     // Only the local file server may be fetched on native (to check a saved file's first and last bytes).
     fetch: async url => {
@@ -149,6 +149,16 @@ const ZENODO_ID = 'soi-1:8388147:72 N]16 Purnea District (1938).jpg';
   ok('fname differs across ids', store.fname(SHEET.id) !== name);
   ok('parentDir of view/file is view', store.parentDir('view/' + name) === 'view');
   ok('parentDir of a basename is empty', store.parentDir(name) === '');
+}
+
+// ---- 1.3.3 audit: downloads only over https from the two archives
+{
+  const fs = new MockFS();
+  const {store} = loadStore(fs);
+  ok('download hosts: zenodo.org and maps.lib.utexas.edu over https', store.isDownloadUrl(SHEET.u) && store.isDownloadUrl('https://maps.lib.utexas.edu/maps/ams/india/txu-pclmaps-oclc-6559597-ng-46-14.jpg'));
+  ok('download hosts: refuses http, other hosts, look-alikes, ports and user info', ['http://zenodo.org/x.jpg', 'https://evil.example/x.jpg', 'https://zenodo.org.evil.example/x.jpg', 'https://zenodo.org:8443/x.jpg', 'https://a@zenodo.org/x.jpg', 'file:///etc/passwd', 'javascript:alert(1)', '', null].every(u => !store.isDownloadUrl(u)));
+  let err = null; try { await store.fetchTemp(Object.assign({}, SHEET, {u: 'https://evil.example/x.jpg'})); } catch (e) { err = e; }
+  ok('a catalogue entry with another host is refused before any download', err && /Refused/.test(err.message) && !fs.log.some(x => x[0] === 'downloadFile'), err && err.message);
 }
 
 // ---- fetchTemp creates cache/view before downloadFile
