@@ -32,8 +32,21 @@ const kmz = await X.findsKmz(finds);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rimx-'));
 const buf = Buffer.from(kmz instanceof Uint8Array ? kmz : await kmz.arrayBuffer());
 fs.writeFileSync(path.join(dir, 'f.kmz'), buf);
-const listing = execFileSync('unzip', ['-l', path.join(dir, 'f.kmz')]).toString();
-ok('finds KMZ is a valid zip with doc.kml (unzip -t)', /doc\.kml/.test(listing) && /No errors/.test(execFileSync('unzip', ['-t', path.join(dir, 'f.kmz')]).toString()));
+// read the zip ourselves (Info-ZIP's unzip is not on the Windows CI runner), checking names, sizes and CRC-32 of every entry
+const zipEntries = b => { let e = b.length - 22; while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--; if (e < 0) throw new Error('no end of central directory');
+  const n = b.readUInt16LE(e + 10); let p = b.readUInt32LE(e + 16); const out = [];
+  for (let i = 0; i < n; i++) { if (b.readUInt32LE(p) !== 0x02014b50) throw new Error('bad central directory');
+    const crc = b.readUInt32LE(p + 16), size = b.readUInt32LE(p + 24), nl = b.readUInt16LE(p + 28), xl = b.readUInt16LE(p + 30), cl = b.readUInt16LE(p + 32), off = b.readUInt32LE(p + 42);
+    const name = b.toString('utf8', p + 46, p + 46 + nl), method = b.readUInt16LE(p + 10);
+    const lnl = b.readUInt16LE(off + 26), lxl = b.readUInt16LE(off + 28), data = b.subarray(off + 30 + lnl + lxl, off + 30 + lnl + lxl + size);
+    let c = 0xffffffff; for (const x of data) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } c = (c ^ 0xffffffff) >>> 0;
+    out.push({name, method, ok: b.readUInt32LE(off) === 0x04034b50 && data.length === size && c === crc, text: data.toString('utf8')});
+    p += 46 + nl + xl + cl; }
+  return out; };
+const ents = zipEntries(buf);
+ok('finds KMZ is a valid zip with doc.kml (entries stored, sizes and CRC-32 match)', ents.length === 1 && ents[0].name === 'doc.kml' && ents[0].method === 0 && ents[0].ok && /<Placemark>/.test(ents[0].text), JSON.stringify(ents.map(e => [e.name, e.ok])));
+let hasUnzip = true; try { execFileSync('unzip', ['-v'], {stdio: 'ignore'}); } catch (_) { hasUnzip = false; }
+if (hasUnzip) ok('finds KMZ passes unzip -t', /No errors/.test(execFileSync('unzip', ['-t', path.join(dir, 'f.kmz')]).toString()));
 const go = X.groundOverlayKml({name: 'NG 46-14', image: 'sheet.jpg', quad: [[91.5, 24], [93, 24], [93, 25], [91.5, 25]]});
 ok('sheet GroundOverlay uses gx:LatLonQuad, lower-left first', /<GroundOverlay>/.test(go) && /<gx:LatLonQuad>/.test(go) && /91\.5\d*,24\.0+\s+93\.0+\d*,24\.0+\s+93\.0+\d*,25\.0+\s+91\.5\d*,25\.0+/.test(go.replace(/\s+/g, ' ')), go.slice(0, 600));
 done();
