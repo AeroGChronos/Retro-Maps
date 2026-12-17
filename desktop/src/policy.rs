@@ -339,7 +339,19 @@ pub fn is_export_name(name: &str) -> bool {
     if !matches!(ext, "kmz" | "kml" | "gpx" | "csv") {
         return false;
     }
+    // Windows device names (CON, NUL, COM1, …) are not files, even with an extension after them (1.3.3 audit)
+    let base = stem
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit());
     (1..=100).contains(&stem.chars().count())
+        && !device
         && !stem.starts_with('.')
         && !stem.contains("..")
         && stem
@@ -633,7 +645,9 @@ mod tests {
         assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(meta));
         assert!(
             // OCR was dropped: no WebAssembly allowance any more, and no JavaScript eval
-            meta.contains("script-src 'self';") && !meta.contains("unsafe-eval") && !meta.contains("wasm")
+            meta.contains("script-src 'self';")
+                && !meta.contains("unsafe-eval")
+                && !meta.contains("wasm")
                 && meta.contains("object-src 'none'")
         );
     }
@@ -779,8 +793,26 @@ mod tests {
     fn export_names() {
         assert!(is_export_name("RetroIndiaMaps-NG 46-14-Sylhet.kmz"));
         assert!(is_export_name("RetroIndiaMaps-finds-2026-12-10.csv"));
+        assert!(
+            is_export_name("CONTOURS.kmz")
+                && is_export_name("COM10-x.kml")
+                && is_export_name("Console.gpx")
+        );
         for bad in [
-            "../x.kmz", "a/b.kml", "x.exe", ".kmz", "x.kmz\0", "a\\b.gpx", "", "noext",
+            "../x.kmz",
+            "a/b.kml",
+            "x.exe",
+            ".kmz",
+            "x.kmz\0",
+            "a\\b.gpx",
+            "",
+            "noext",
+            "CON.kmz",
+            "nul.csv",
+            "Aux.backup.kml",
+            "COM1.gpx",
+            "lpt9.kmz",
+            "NUL .csv",
         ] {
             assert!(!is_export_name(bad), "{bad}");
         }
