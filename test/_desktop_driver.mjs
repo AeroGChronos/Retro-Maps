@@ -63,7 +63,7 @@ async function cdp(bin, env, args) {
     shot: file => page.screenshot({ path: file }),
     title: () => page.title(),
     windows: async () => browser.contexts().flatMap(c => c.pages()).length,
-    async close() { await browser.close().catch(() => {}); killTree(proc); await sleep(1000); },
+    async close() { await browser.close().catch(() => {}); try { execFileSync('taskkill', ['/PID', String(proc.pid)]); } catch (e) {} for (let i = 0; i < 60 && proc.exitCode === null; i++) await sleep(250); console.log('SNAP graceful-close exited=' + (proc.exitCode !== null) + ' code=' + proc.exitCode); killTree(proc); await sleep(1000); },
     log: () => log,
   };
 }
