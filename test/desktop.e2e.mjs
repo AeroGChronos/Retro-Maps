@@ -237,7 +237,7 @@ ok('near me: approximate fix, or a graceful "type a place" fallback with the sea
 
 /* ---------- 8. restart with the scan servers gone ---------- */
 const lsSnap = tag => { const out = []; const walk = (d, n) => { if (n > 6) return; for (const f of fs.readdirSync(d, {withFileTypes: true})) { const q = path.join(d, f.name); if (f.isDirectory()) walk(q, n + 1); else if (/Local Storage/i.test(q)) { const st = fs.statSync(q); let has = ''; try { has = fs.readFileSync(q).includes(Buffer.from('rim.downloads')) ? ' HAS-rim.downloads' : ''; } catch (e) {} out.push(path.relative(dataDir, q) + ' ' + st.size + ' ' + st.mtime.toISOString() + has); } } }; try { walk(path.join(dataDir, 'webview'), 0); } catch (e) { out.push(String(e.message)); } console.log('SNAP ' + tag + ' ' + JSON.stringify(out)); };
-lsSnap('before-close pids=' + JSON.stringify(await d.pids().catch(() => null)));
+lsSnap('before-close pids=' + '');
 await d.close();
 lsSnap('after-close');
 await sleep(5000);
