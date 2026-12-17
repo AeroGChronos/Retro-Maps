@@ -21,6 +21,13 @@ ok('finds KML: placemark, coordinates lon,lat, escaped text', /<Placemark>/.test
 const gpx = X.findsGpx(finds), csv = X.findsCsv(finds);
 ok('finds GPX waypoint', /<wpt lat="24\.87\d*" lon="92\.58\d*"/.test(gpx));
 ok('finds CSV header and row', /lat/i.test(csv.split('\n')[0]) && /24\.87/.test(csv));
+// 1.3.3 audit: CSV formula injection and XML-invalid control characters
+{ const evil = [{name: '=HYPERLINK("http://x","y")', note: '+cmd|calc', lat: -12.5, lon: 92.58, sheet: '@SUM(A1)', at: '-1'}, {name: 'Plain - name', note: 'a\u0007b', lat: 24, lon: 92}];
+  const c2 = X.findsCsv(evil), row = c2.split('\r\n')[1];
+  ok('CSV: text cells starting with = + - @ are prefixed with an apostrophe (no formula runs in a spreadsheet)', /^"'=HYPERLINK/.test(row) && row.includes(",'+cmd|calc,") && row.includes(",'@SUM(A1),") && row.endsWith(",'-1"), row);
+  ok('CSV: negative coordinates stay numbers, ordinary text unchanged', row.includes(',-12.500000,') && c2.split('\r\n')[2].startsWith('Plain - name,'), c2);
+  const k2 = X.findsKml(evil) + X.findsGpx(evil);
+  ok('KML/GPX: control characters dropped so the file stays valid XML', !/[\u0000-\u0008]/.test(k2) && /ab/.test(k2)); }
 const kmz = await X.findsKmz(finds);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rimx-'));
 const buf = Buffer.from(kmz instanceof Uint8Array ? kmz : await kmz.arrayBuffer());

@@ -2,7 +2,9 @@
    Everything is built on the device. Nothing is uploaded. */
 (function (G) {
   'use strict';
-  const xml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[c]));
+  // 1.3.3 audit: control characters other than tab/newline are not allowed in XML 1.0 at all (a pasted note could carry one and make
+  // the whole KML/GPX unreadable), so they are dropped before escaping.
+  const xml = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[c]));
   const f6 = v => (+v).toFixed(6);
 
   /* ---------- ZIP (stored, no compression: JPEG and KML gain little, and this keeps it dependency-free) ---------- */
@@ -60,9 +62,13 @@ ${finds.map(w).join('\n')}
 `;
   }
   const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  // 1.3.3 audit (CSV/formula injection): a text cell that starts with = + - @ (or tab / CR) is run as a formula by Excel, LibreOffice and
+  // Google Sheets, and the desktop app can open the CSV in the default spreadsheet app. Such text gets a leading apostrophe, the usual
+  // spreadsheet "this is text" marker. Numbers (latitude, longitude, accuracy) are written as they are, so "-12.5" stays a number.
+  const csvText = v => { const s = String(v ?? ''); return /^[=+\-@\t\r]/.test(s) ? "'" + s : s; };
   function findsCsv(finds) {
     const rows = [['name', 'latitude', 'longitude', 'accuracy_m', 'note', 'sheet', 'saved_at']];
-    for (const f of finds) rows.push([f.name || '', f6(f.lat), f6(f.lon), f.acc ? Math.round(f.acc) : '', f.note || '', f.sheet || '', f.at || '']);
+    for (const f of finds) rows.push([csvText(f.name || ''), f6(f.lat), f6(f.lon), f.acc ? Math.round(f.acc) : '', csvText(f.note || ''), csvText(f.sheet || ''), csvText(f.at || '')]);
     return rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
   }
   const findsKmz = finds => zip([{name: 'doc.kml', data: new TextEncoder().encode(findsKml(finds))}]);
@@ -92,5 +98,5 @@ ${finds.map(w).join('\n')}
     return zip([{name: 'doc.kml', data: new TextEncoder().encode(groundOverlayKml(Object.assign({}, o, {image})))}, {name: image, data: img}]);
   }
 
-  G.RIM_EXPORT = {zip, crc32, findsKml, findsKmz, findsGpx, findsCsv, groundOverlayKml, sheetKmz};
+  G.RIM_EXPORT = {zip, crc32, csvText, findsKml, findsKmz, findsGpx, findsCsv, groundOverlayKml, sheetKmz};
 })(typeof window !== 'undefined' ? window : globalThis);
