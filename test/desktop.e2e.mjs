@@ -236,12 +236,19 @@ const nearOk = await d.eval(() => /#\/at\/-?\d+\.\d{2},-?\d+\.\d{2}$/.test(locat
 ok('near me: approximate fix, or a graceful "type a place" fallback with the search box focused', nearOk, await d.text('#toast'));
 
 /* ---------- 8. restart with the scan servers gone ---------- */
+const lsSnap = tag => { const out = []; const walk = (d, n) => { if (n > 6) return; for (const f of fs.readdirSync(d, {withFileTypes: true})) { const q = path.join(d, f.name); if (f.isDirectory()) walk(q, n + 1); else if (/Local Storage/i.test(q)) { const st = fs.statSync(q); let has = ''; try { has = fs.readFileSync(q).includes(Buffer.from('rim.downloads')) ? ' HAS-rim.downloads' : ''; } catch (e) {} out.push(path.relative(dataDir, q) + ' ' + st.size + ' ' + st.mtime.toISOString() + has); } } }; try { walk(path.join(dataDir, 'webview'), 0); } catch (e) { out.push(String(e.message)); } console.log('SNAP ' + tag + ' ' + JSON.stringify(out)); };
+lsSnap('before-close pids=' + JSON.stringify(await d.pids().catch(() => null)));
 await d.close();
+lsSnap('after-close');
+await sleep(5000);
+lsSnap('after-close+5s');
 srv.close();
 fs.rmSync(tdir, { recursive: true, force: true });   // like a sheet saved by 1.2.0, before tiles existed
 const env2 = { ...env }; delete env2.RIM_TEST_INIT;   // real Wikipedia from here on
 d = await launch(BIN, { env: env2 });
+lsSnap('after-relaunch');
 await d.go('#/saved');
+console.log('SNAP relaunched keys ' + JSON.stringify(await d.eval(() => Object.keys(localStorage))));
 { const t = await d.text(); let dbg = '';
   if (!(/NC 43-3/.test(t) && /1 sheet/.test(t))) dbg = ' | page: ' + JSON.stringify(t.slice(0, 300)) + ' | downloads: ' + JSON.stringify(await d.eval(() => localStorage.getItem('rim.downloads')).catch(e => 'eval failed: ' + e.message)) + ' | files: ' + JSON.stringify(fs.existsSync(path.join(dataDir, 'sheets')) ? fs.readdirSync(path.join(dataDir, 'sheets')) : null) + ' | data: ' + JSON.stringify(fs.existsSync(dataDir) ? fs.readdirSync(dataDir) : null) + ' | webview: ' + JSON.stringify((() => { const out = []; const walk = (d, n) => { if (n > 6) return; for (const f of fs.readdirSync(d, {withFileTypes: true})) { const q = path.join(d, f.name); if (f.isDirectory()) walk(q, n + 1); else if (/local storage|leveldb/i.test(q)) { const st = fs.statSync(q); out.push(path.relative(dataDir, q) + ' ' + st.size + ' ' + st.mtime.toISOString()); } } }; try { walk(path.join(dataDir, 'webview'), 0); } catch (e) { out.push(String(e.message)); } return out; })());
   ok('restart: saved sheet still listed', /NC 43-3/.test(t) && /1 sheet/.test(t), dbg); }
