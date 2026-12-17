@@ -63,7 +63,9 @@ async function cdp(bin, env, args) {
     shot: file => page.screenshot({ path: file }),
     title: () => page.title(),
     windows: async () => browser.contexts().flatMap(c => c.pages()).length,
-    async close() { await browser.close().catch(() => {}); killTree(proc); await sleep(1000); },
+    // Windows: ask the app to close normally first (taskkill without /F), so WebView2 writes localStorage (saved sheets list,
+    // finds, settings) to disk; a forced kill can lose it. Then make sure nothing is left running.
+    async close() { await browser.close().catch(() => {}); if (WIN) { try { execFileSync('taskkill', ['/PID', String(proc.pid)]); } catch (e) {} for (let i = 0; i < 60 && proc.exitCode === null; i++) await sleep(250); } killTree(proc); await sleep(1000); },
     log: () => log,
   };
 }

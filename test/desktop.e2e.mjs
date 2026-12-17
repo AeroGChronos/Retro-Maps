@@ -242,9 +242,7 @@ fs.rmSync(tdir, { recursive: true, force: true });   // like a sheet saved by 1.
 const env2 = { ...env }; delete env2.RIM_TEST_INIT;   // real Wikipedia from here on
 d = await launch(BIN, { env: env2 });
 await d.go('#/saved');
-{ const t = await d.text(); let dbg = '';
-  if (!(/NC 43-3/.test(t) && /1 sheet/.test(t))) dbg = ' | page: ' + JSON.stringify(t.slice(0, 300)) + ' | downloads: ' + JSON.stringify(await d.eval(() => localStorage.getItem('rim.downloads')).catch(e => 'eval failed: ' + e.message)) + ' | files: ' + JSON.stringify(fs.existsSync(path.join(dataDir, 'sheets')) ? fs.readdirSync(path.join(dataDir, 'sheets')) : null) + ' | data: ' + JSON.stringify(fs.existsSync(dataDir) ? fs.readdirSync(dataDir) : null) + ' | webview: ' + JSON.stringify((() => { const out = []; const walk = (d, n) => { if (n > 6) return; for (const f of fs.readdirSync(d, {withFileTypes: true})) { const q = path.join(d, f.name); if (f.isDirectory()) walk(q, n + 1); else if (/local storage|leveldb/i.test(q)) { const st = fs.statSync(q); out.push(path.relative(dataDir, q) + ' ' + st.size + ' ' + st.mtime.toISOString()); } } }; try { walk(path.join(dataDir, 'webview'), 0); } catch (e) { out.push(String(e.message)); } return out; })());
-  ok('restart: saved sheet still listed', /NC 43-3/.test(t) && /1 sheet/.test(t), dbg); }
+ok('restart: saved sheet still listed', /NC 43-3/.test(await d.text()) && /1 sheet/.test(await d.text()));
 await d.go('#/view/' + encodeURIComponent(sid));
 await d.waitFor(() => /x/.test(document.body.dataset.viewer || ''), null, 20000).catch(() => {});
 ok('restart: saved scan opens with the scan servers unreachable', /\d+x\d+/.test(await d.eval(() => document.body.dataset.viewer || '')));
