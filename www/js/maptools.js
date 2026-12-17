@@ -139,6 +139,7 @@
     const lpEnd = () => { if (lp) { clearTimeout(lp.timer); lp = null; } };
     const mc = map.getContainer();
     on(mc, 'touchstart', lpStart, {passive: true}); on(mc, 'touchmove', lpMove, {passive: true}); on(mc, 'touchend', lpEnd); on(mc, 'touchcancel', lpEnd);
+    cleanups.push(lpEnd);   // 1.3.3 audit: a long-press still pending when the overlay closes must not open a menu on the removed map
     function showMenu(x, y, ll) {
       const ctxEl = $('#ctx'); const f = fmtPref();
       const items = [
