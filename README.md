@@ -71,6 +71,12 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 
 ## Changelog
 
+### 2.0.0-beta.1: themes, smart search groundwork, and crash-safe OCR foundation (beta)
+* **Work in progress on `beta/2.0.0`** (1.3.3 remains the stable release for all users and the last feature release for 32-bit Android).
+* Brightened default theme plus Frutiger Aero (Bright/Dark), High Contrast (Bright/Dark), and Android 12+ Material You dynamic colors.
+* Keyless smart-search groundwork (Wikipedia, Wikidata, OSM Nominatim, DuckDuckGo Instant Answer fallback, local localhost Ollama/LM Studio, deterministic sheet resolver, saved chat with context meter).
+* Crash-safe OCR index schema (SQLite + FTS5) and `.rimocr` portable index bundle validation.
+
 ### 1.3.3: Survey of India sheets on the modern map, fixes and a security audit
 * **Every Survey of India sheet goes on the street map or satellite picture**, like the AMS sheets: one-inch / 1:50,000 (15′ sheets, e.g. `78 B/6`), half-inch (`78 B/NE`), quarter-inch (`78 B`), 1:1,000,000 (`78`), and the Survey of Pakistan reprints. The position comes from the sheet number (4° index sheet, 1° letter A–P down the columns from the north-west, 15′ sheet /1–/16 down the columns), so `78 B/6` is 26.5–26.75°N, 88.25–88.5°E. Older editions are converted from the Indian datum (Everest spheroid, polyconic) to WGS84 the same way as the AMS sheets; the 2012 Open Series Maps are already on WGS84 and are not shifted.
 * **Border trim for SoI sheets:** the app finds the thin neatline inside the wide SoI collar (degree and minute figures, the thick printed frame, a deep legend below) and maps its 4 corners onto the sheet's block. A scan that was stretched more one way than the other is still placed correctly (the gap to the printed frame shows how much). If the border can't be found with confidence, the sheet is shown whole and **⌗ Corners** lets you tap the map's 4 corners; they are kept per sheet, and **Reset** forgets them. **Margin** also shows what is printed outside the border.

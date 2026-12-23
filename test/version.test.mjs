@@ -3,7 +3,7 @@ import fs from 'node:fs'; import { ok, done } from './_t.mjs';
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')), gradle = fs.readFileSync('android/app/build.gradle', 'utf8');
 const store = fs.readFileSync('www/js/store.js', 'utf8'), readme = fs.readFileSync('README.md', 'utf8'), manifest = fs.readFileSync('android/app/src/main/AndroidManifest.xml', 'utf8');
 const v = pkg.version;
-ok('package.json version looks like x.y.z', /^\d+\.\d+\.\d+$/.test(v), v);
+ok('package.json version looks like x.y.z(-prerelease)', /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v), v);
 ok('Gradle versionName matches package.json', new RegExp(`versionName "${v.replace(/\./g, '\\.')}"`).test(gradle), v);
 ok('Gradle versionCode is a positive integer', /versionCode (\d+)/.test(gradle) && +gradle.match(/versionCode (\d+)/)[1] >= 4, gradle.match(/versionCode (\d+)/)[0]);
 ok('store.js VERSION matches package.json', store.includes(`const VERSION = '${v}'`));
