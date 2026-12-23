@@ -19,6 +19,8 @@ SHA-256 of the signing certificate:
 ```
 Check it with `apksigner verify --print-certs RetroIndiaMaps-<version>.apk` (Android SDK build-tools) and compare the file with its `.sha256` from the release. If the certificate differs, don't install the file.
 
+> **32-bit Android:** 1.3.3 is the last feature release for 32-bit Android devices. From now on, 32-bit Android will receive maintenance and bug-fix updates only. Future feature releases will target Desktop and Android ARM64 only.
+
 ## Linux desktop
 The same app runs on Linux as a desktop program. Since 1.2.0 it is a small Rust program ([Tauri 2](https://tauri.app)) that shows the app in the system web view (WebKitGTK) instead of shipping its own copy of Chromium. Each [release](https://github.com/AeroGChronos/Retro-Maps/releases) has an **AppImage** (runs on most distributions with nothing to install) and a **.deb** (Debian, Ubuntu, Mint, Pop!_OS…), for x64 (`x86_64` / `amd64`) and 64-bit ARM (`arm64`).
 
