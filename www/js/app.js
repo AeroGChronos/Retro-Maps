@@ -552,10 +552,15 @@
     const el = scr(); cleanup = () => { el.onclick = null; };
   }
 
-  /* ---------------- about ---------------- */
+  /* ---------------- about & settings ---------------- */
+  function themePickerHtml() {
+    if (!window.RIM_THEME) return '';
+    const cur = window.RIM_THEME.get();
+    return `<h2>Appearance &amp; Theme</h2><div class="card"><p class="hint" style="margin:0 0 6px">Switches immediately and is saved on this device.</p><div class="theme-grid" role="radiogroup" aria-label="Theme">${window.RIM_THEME.THEMES.map(t => `<button type="button" class="theme-opt${t.id === cur ? ' on' : ''}" data-theme-pick="${esc(t.id)}" role="radio" aria-checked="${t.id === cur ? 'true' : 'false'}"><b>${esc(t.label)}</b><small>${esc(t.desc)}</small></button>`).join('')}</div></div>`;
+  }
   function vAbout() {
     page(`<h1>Retro India Maps</h1><p class="sub">Version ${VERSION} · ${n0(D.sheets.length)} catalogued sheets · catalogue built ${esc(D.cat.built)}</p>
-      <p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
+      ${themePickerHtml()}<p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
       <h2>Map collections</h2><div class="card"><table class="kv">${D.cat.sources.map(s => `<tr><td>${n0(s.count)}</td><td><b>${esc(s.title)}</b><br>${esc(s.holder)}<br>${ext(s.url)}<br><small>${esc(s.licence)} · ${esc(s.credit)}</small></td></tr>`).join('')}</table></div>
       <h2>Places &amp; Wikipedia</h2><p>Towns and railway stations: ${ext('https://www.geonames.org/', 'GeoNames')} (CC BY 4.0), plus a hand-made list of historic DHR sites with approximate positions. Summaries and pictures: ${ext('https://www.wikipedia.org/', 'Wikipedia')} contributors, CC BY-SA 4.0, fetched live and cached. Locator maps © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors.</p>
       <h2>How sheets are found</h2><p>Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
@@ -581,6 +586,19 @@
     } catch (_) { /* storage unavailable */ }
   }
   dropOcrDb();
+
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest && e.target.closest('[data-theme-pick]');
+    if (!b || !window.RIM_THEME) return;
+    const id = b.dataset.themePick;
+    window.RIM_THEME.apply(id);
+    document.querySelectorAll('[data-theme-pick]').forEach(el => {
+      const on = el.dataset.themePick === id;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  });
+  if (window.RIM_THEME) window.RIM_THEME.init();
 
   async function boot() {
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);

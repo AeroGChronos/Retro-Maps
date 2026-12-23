@@ -293,7 +293,7 @@ const ZENODO_ID = 'soi-1:8388147:72 N]16 Purnea District (1938).jpg';
 // ---- User-Agent names the app, its version and the repository
 {
   const {store} = loadStore(new MockFS());
-  ok('APP_UA has app, version and contact URL', /^RetroIndiaMaps\/\d+\.\d+\.\d+ \(.*\+https:\/\/github\.com\/AeroGChronos\/Retro-Maps\)$/.test(store.APP_UA), store.APP_UA);
+  ok('APP_UA has app, version and contact URL', /^RetroIndiaMaps\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)? \(.*\+https:\/\/github\.com\/AeroGChronos\/Retro-Maps\)$/.test(store.APP_UA), store.APP_UA);
 }
 
 // ---- thumbnails: dropThumbs frees them
