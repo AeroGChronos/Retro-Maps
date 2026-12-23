@@ -10,6 +10,8 @@ fn main() {
             "save_export",
             "show_exports",
             "open_map_link",
+            "lookup",
+            "llm_local",
         ]),
     ))
     .expect("failed to run tauri-build");

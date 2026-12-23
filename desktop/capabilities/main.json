@@ -14,6 +14,8 @@
     "allow-tiles",
     "allow-save-export",
     "allow-show-exports",
-    "allow-open-map-link"
+    "allow-open-map-link",
+    "allow-lookup",
+    "allow-llm-local"
   ]
 }

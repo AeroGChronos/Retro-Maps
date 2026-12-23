@@ -8,6 +8,7 @@
 #![deny(unsafe_code)]
 
 mod download;
+mod lookup;
 mod policy;
 mod tiles;
 mod trim;
@@ -335,6 +336,24 @@ fn open_map_link(webview: Webview, rim: State<'_, Rim>, url: String) -> Result<b
     Ok(true)
 }
 
+/// Keyless smart-search lookup (Wikipedia, Wikidata, Nominatim, DuckDuckGo Instant Answer, Zenodo).
+#[tauri::command]
+async fn lookup(webview: Webview, rim: State<'_, Rim>, source: String, query: String) -> Result<String, String> {
+    guard_app(&webview)?;
+    let _ = rim;
+    let ua = policy::user_agent(env!("CARGO_PKG_VERSION"), cfg!(windows));
+    lookup::fetch_lookup(&source, &query, &ua).await
+}
+
+/// Strictly local (loopback-only) OpenAI-compatible LLM call (Ollama / LM Studio on localhost).
+#[tauri::command]
+async fn llm_local(webview: Webview, rim: State<'_, Rim>, endpoint: String, body: String) -> Result<String, String> {
+    guard_app(&webview)?;
+    let _ = rim;
+    let ua = policy::user_agent(env!("CARGO_PKG_VERSION"), cfg!(windows));
+    lookup::call_local_llm(&endpoint, &body, &ua).await
+}
+
 /// rimfile://localhost/<sheets|view>/<name> and /tiles/<sheets|view>/<stem>/<z>/<x>_<y>.jpg
 /// (Windows: http://rimfile.localhost/...): saved scans and their tiles, for the main window only.
 async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -519,7 +538,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, llm_local])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";

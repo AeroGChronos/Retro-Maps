@@ -31,6 +31,8 @@
     saveExport: (name, data, open) => call('save_export', {name: String(name), data: String(data), open: !!open}),
     showExports: () => call('show_exports'),
     openMapLink: url => call('open_map_link', {url: String(url)}),
+    lookup: (source, query) => call('lookup', {source: String(source), query: String(query)}),
+    llmLocal: (endpoint, body) => call('llm_local', {endpoint: String(endpoint), body: String(body || '')}),
     onProgress(cb) {
       if (typeof cb !== 'function') return () => {};
       listeners.add(cb);

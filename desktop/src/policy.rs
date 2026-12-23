@@ -19,6 +19,17 @@ pub const EXTERNAL_HOSTS: [&str; 11] = [
     "tauri.app",
     "webkitgtk.org",
 ];
+/// Keyless smart-search lookup hosts (2.0.0-beta). Strictly https, no Google/ArcGIS API keys.
+pub const LOOKUP_HOSTS: [&str; 6] = [
+    "en.wikipedia.org",
+    "www.wikidata.org",
+    "nominatim.openstreetmap.org",
+    "api.duckduckgo.com",
+    "zenodo.org",
+    "maps.lib.utexas.edu",
+];
+/// Response size cap for lookup and local-LLM JSON responses (2 MB).
+pub const LOOKUP_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// The largest catalogued scan is well under 100 MB.
 pub const MAX_BYTES: u64 = 400 * 1024 * 1024;
 /// Custom protocol that serves saved scans to the page.
@@ -93,6 +104,25 @@ fn https_host(u: &str) -> Option<String> {
 
 pub fn is_download_url(u: &str) -> bool {
     https_host(u).is_some_and(|h| DOWNLOAD_HOSTS.contains(&h.as_str()))
+}
+
+pub fn is_lookup_url(u: &str) -> bool {
+    https_host(u).is_some_and(|h| LOOKUP_HOSTS.contains(&h.as_str()))
+}
+
+/// Strictly local (loopback-only) HTTP endpoints for Mode B local LLM servers (Ollama / LM Studio).
+/// Refuses LAN, internet, https-remote, and credentialed URLs.
+pub fn is_loopback_llm_url(u: &str) -> bool {
+    let Ok(p) = Url::parse(u) else { return false };
+    if p.scheme() != "http" || !p.username().is_empty() || p.password().is_some() {
+        return false;
+    }
+    match p.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
 }
 
 pub fn is_external_url(u: &str) -> bool {
@@ -842,5 +872,34 @@ mod tests {
     fn base64() {
         assert_eq!(b64_decode("aGVsbG8=").as_deref(), Some(&b"hello"[..]));
         assert!(b64_decode("a").is_none());
+    }
+
+    #[test]
+    fn lookup_hosts_strict_https() {
+        assert!(is_lookup_url("https://en.wikipedia.org/w/api.php?action=query"));
+        assert!(is_lookup_url("https://www.wikidata.org/w/api.php?action=wbsearchentities"));
+        assert!(is_lookup_url("https://nominatim.openstreetmap.org/search?format=jsonv2&q=Siliguri"));
+        assert!(is_lookup_url("https://api.duckduckgo.com/?q=Sevoke&format=json"));
+        assert!(is_lookup_url("https://zenodo.org/api/records/8030068"));
+        assert!(is_lookup_url("https://maps.lib.utexas.edu/maps/ams/india/"));
+        assert!(!is_lookup_url("https://www.google.com/search?q=Siliguri"));
+        assert!(!is_lookup_url("https://maps.googleapis.com/maps/api/geocode/json"));
+        assert!(!is_lookup_url("http://en.wikipedia.org/w/api.php"));
+        assert!(!is_lookup_url("https://en.wikipedia.org:8443/w/api.php"));
+        assert!(!is_lookup_url("https://user@en.wikipedia.org/w/api.php"));
+        assert!(!is_lookup_url("https://evil.en.wikipedia.org/w/api.php"));
+    }
+
+    #[test]
+    fn loopback_llm_strictly_local() {
+        assert!(is_loopback_llm_url("http://127.0.0.1:11434/v1/chat/completions"));
+        assert!(is_loopback_llm_url("http://localhost:1234/v1/models"));
+        assert!(is_loopback_llm_url("http://[::1]:8080/v1/chat/completions"));
+        assert!(!is_loopback_llm_url("http://192.168.1.10:11434/v1/chat/completions"));
+        assert!(!is_loopback_llm_url("http://10.0.0.5:11434/v1/chat/completions"));
+        assert!(!is_loopback_llm_url("https://api.openai.com/v1/chat/completions"));
+        assert!(!is_loopback_llm_url("http://localhost.evil.com:11434/v1/models"));
+        assert!(!is_loopback_llm_url("http://user:pass@127.0.0.1:11434/v1/models"));
+        assert!(!is_loopback_llm_url("https://127.0.0.1:11434/v1/models"));
     }
 }

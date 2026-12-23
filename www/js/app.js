@@ -35,7 +35,7 @@
   /* ---------------- router ---------------- */
   const DETAIL = new Set(['sheet', 'view', 'overlay', 'place', 'at']);
   const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', saved: 'saved', about: 'about'};
-  const ROOTS = new Set(['maps', 'places', 'stations', 'saved', 'about', 'search']);
+  const ROOTS = new Set(['maps', 'places', 'stations', 'saved', 'about', 'search', 'smart']);
   let lastHash = null;
   function route() {
     if (!D) return;
@@ -56,7 +56,7 @@
     $('#btnBack').classList.toggle('hidden', root); $('#logo').classList.toggle('hidden', !root);
     const V = {maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, overlay: vOverlay, place: vPlace, at: vAt,
       places: () => vPlaces(parts, q, ['town'], 'places', 'Places'), stations: () => vPlaces(parts, q, ['station', 'historic'], 'stations', 'Stations'),
-      search: vSearch, saved: vSaved, about: vAbout}[r] || vMaps;
+      search: vSearch, smart: vSmart, saved: vSaved, about: vAbout}[r] || vMaps;
     try { V(parts, q); } catch (e) { console.error(e); page(`<div class="empty">Something went wrong: ${esc(e.message)}</div>`); }
     if (scrollMem[h] != null) scr().scrollTop = scrollMem[h];
     if (isList) { listCleanup = cleanup; cleanup = null; }
@@ -535,6 +535,114 @@
     }
   }
   $('#btnNear').onclick = locate;
+  const btnSmart = $('#btnSmart'); if (btnSmart) btnSmart.onclick = () => go('#/smart');
+
+  
+  /* ---------------- smart search (2.0.0-beta Phase 1a) ---------------- */
+  function vSmart() {
+    const SM = window.RIM_SMART;
+    if (!SM) { page('<h1>Smart Search</h1><div class="empty">Smart search module not loaded.</div>'); return; }
+    const cfg = SM.loadConfig();
+    if (!cfg.accepted) {
+      const d = SM.HARDWARE_DISCLAIMER;
+      page(`<h1>Smart Search</h1><p class="sub">Experimental · Optional · Off by default</p>
+        <div class="card big">
+          <h2 style="margin-top:0">${esc(d.title)}</h2>
+          <p>${esc(d.summary)}</p>
+          <p><b>Minimum (Android ARM64):</b> ${esc(d.minimumAndroid)}</p>
+          <p><b>Minimum (Desktop):</b> ${esc(d.minimumDesktop)}</p>
+          <p><b>Recommended:</b> ${esc(d.recommended)}</p>
+          <p><b>Model tiers (Apache-2.0 open licence, downloaded on demand in Phase 2):</b></p>
+          <ul>${d.tiers.map(t => `<li><b>${esc(t.label)}</b> — ${esc(t.note)}</li>`).join('')}</ul>
+          <p class="hint">${esc(d.caveats)}</p>
+          <div class="btns"><button class="chip pri" id="smartAccept">I understand — Enable Smart Search</button></div>
+        </div>`);
+      const btn = $('#smartAccept');
+      if (btn) btn.onclick = () => { cfg.accepted = true; SM.saveConfig(cfg); vSmart(); };
+      return;
+    }
+
+    const hist = SM.loadHistory();
+    const ctxInfo = SM.contextUsage(hist, cfg.contextLimit || 4096);
+    const pct = Math.round(ctxInfo.ratio * 100);
+    const ctxWarn = ctxInfo.droppedCount > 0
+      ? ` · ${ctxInfo.droppedCount} oldest turn${ctxInfo.droppedCount === 1 ? '' : 's'} dropped from model view (still saved here)`
+      : ctxInfo.state === 'warn' ? ' · nearing context limit' : '';
+
+    const cardHtml = c => `<div class="card">
+      <b>${esc(c.name)}</b> <span class="badge">${esc(c.source)}</span>
+      <div class="hint">${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} · ${c.totalSheets} catalogued sheet${c.totalSheets === 1 ? '' : 's'}</div>
+      ${c.snippet ? `<p class="hint" style="margin:4px 0">${esc(c.snippet)}</p>` : ''}
+      <div class="btns">
+        <a class="chip" href="${esc(c.links.at)}">Show place</a>
+        ${c.links.bestOverlay ? `<a class="chip ok" href="${esc(c.links.bestOverlay)}">🛰 On satellite (${esc(c.links.bestLabel)})</a>` : ''}
+      </div>
+      ${c.sheets.slice(0, 4).map(g => `<div class="hint" style="margin-top:4px"><b>${esc(g.no)}</b> · ${esc(g.name)}: ${g.editions.map(e => `<a class="yr" href="${esc(e.links.sheet)}">${esc(e.year || 'Open')}</a>`).join('')}</div>`).join('')}
+    </div>`;
+
+    const turnsHtml = hist.length ? hist.map(m => `<div class="chat-turn ${m.role === 'user' ? 'user' : 'assistant'}">
+      <div class="meta">${m.role === 'user' ? 'You' : 'Smart Search'}${m.sources && m.sources.length ? ' · ' + esc(m.sources.join(', ')) : ''}</div>
+      <div class="body">${esc(m.text)}</div>
+      ${Array.isArray(m.cards) && m.cards.length ? m.cards.map(cardHtml).join('') : ''}
+    </div>`).join('') : '<div class="empty">Ask for a town, defunct station, river or old spelling (e.g. “Sevoke”, “Teesta Bazaar”, “Badarpore”, “Geilekhola”). Chat is saved locally on this device.</div>';
+
+    page(`<h1>Smart Search</h1>
+      <p class="sub">Keyless lookups + local catalogue resolver · Strictly local LLM only (no remote servers, no Google/ArcGIS keys)</p>
+      <div class="ctx-meter ${esc(ctxInfo.state)}" role="status" aria-live="polite">
+        <div>Context: <b>${n0(ctxInfo.used)} / ${n0(ctxInfo.limit)} tokens</b> (${pct}%)${esc(ctxWarn)}</div>
+        <div class="ctx-track"><div class="ctx-fill" style="width:${pct}%"></div></div>
+      </div>
+      <div class="smart-bar">
+        <div class="btns" style="margin:0">
+          <button class="chip${cfg.mode === 'rule' ? ' on' : ''}" id="smRule">No-LLM (Rule + Lookup)</button>
+          <button class="chip${cfg.mode === 'local-llm' ? ' on' : ''}" id="smLocal">Local LLM (localhost)</button>
+        </div>
+        <button class="chip" id="smClear"${hist.length ? '' : ' disabled'}>Clear chat</button>
+      </div>
+      ${cfg.mode === 'local-llm' ? `<div class="card smart-cfg">
+        <label>Loopback OpenAI-compatible endpoint (Ollama / LM Studio — 127.0.0.1 / localhost only):
+          <input type="text" id="smEp" value="${esc(cfg.endpoint || '')}" placeholder="http://127.0.0.1:11434/v1/chat/completions">
+        </label>
+        <label>Model name:
+          <input type="text" id="smModel" value="${esc(cfg.model || 'qwen2.5:1.5b')}" placeholder="qwen2.5:1.5b">
+        </label>
+      </div>` : ''}
+      <div class="chat-log" id="smartLog">${turnsHtml}</div>
+      <form class="smart-form" id="smartForm">
+        <input type="text" id="smartIn" placeholder="Ask about a place, defunct station or old spelling…" autocomplete="off">
+        <button class="chip pri" type="submit" id="smartSend">Ask</button>
+      </form>`);
+
+    $('#smRule').onclick = () => { cfg.mode = 'rule'; SM.saveConfig(cfg); vSmart(); };
+    $('#smLocal').onclick = () => { cfg.mode = 'local-llm'; SM.saveConfig(cfg); vSmart(); };
+    const clr = $('#smClear');
+    if (clr) clr.onclick = () => { if (confirm('Clear saved Smart Search chat history on this device?')) { SM.clearHistory(); vSmart(); } };
+    const ep = $('#smEp'), md = $('#smModel');
+    if (ep) ep.onchange = () => {
+      if (!SM.isLoopbackUrl(ep.value)) { toast('Refused: only loopback localhost/127.0.0.1 endpoints are allowed.', 5000); ep.value = cfg.endpoint; return; }
+      cfg.endpoint = ep.value.trim(); SM.saveConfig(cfg);
+    };
+    if (md) md.onchange = () => { cfg.model = md.value.trim() || 'qwen2.5:1.5b'; SM.saveConfig(cfg); };
+
+    const form = $('#smartForm');
+    if (form) form.onsubmit = async e => {
+      e.preventDefault();
+      const inp = $('#smartIn'), btn = $('#smartSend');
+      const q = (inp && inp.value || '').trim();
+      if (!q) return;
+      if (btn) btn.disabled = true;
+      const cur = SM.loadHistory();
+      cur.push({ role: 'user', text: q, at: Date.now() });
+      SM.saveHistory(cur);
+      const lookupFn = (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function')
+        ? (s, term) => window.RIM_DESKTOP.lookup(s, term)
+        : null;
+      const res = await SM.runSearch(q, { D, GR, lookup: lookupFn, mode: cfg.mode, endpoint: cfg.endpoint, model: cfg.model });
+      cur.push({ role: 'assistant', text: res.answer, cards: res.cards, sources: res.sourcesUsed, at: Date.now() });
+      SM.saveHistory(cur);
+      vSmart();
+    };
+  }
 
   /* ---------------- saved (offline) ---------------- */
   function vSaved() {
