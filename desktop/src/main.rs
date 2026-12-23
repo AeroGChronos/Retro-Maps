@@ -8,8 +8,11 @@
 #![deny(unsafe_code)]
 
 mod download;
+mod llm_worker;
 mod lookup;
+mod models;
 mod ocr_index;
+mod ocr_worker;
 mod policy;
 mod tiles;
 mod trim;
@@ -36,6 +39,9 @@ struct Rim {
     test: bool,
     remap: Vec<(String, String)>,
     running: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    models: models::ModelManager,
+    llm: llm_worker::LlmSupervisor,
+    ocr: ocr_worker::OcrSupervisor,
 }
 
 impl Rim {
@@ -355,6 +361,156 @@ async fn llm_local(webview: Webview, rim: State<'_, Rim>, endpoint: String, body
     lookup::call_local_llm(&endpoint, &body, &ua).await
 }
 
+#[tauri::command]
+async fn model_list(webview: Webview, rim: State<'_, Rim>) -> Result<models::ModelInventory, String> {
+    guard_app(&webview)?;
+    Ok(rim.models.list())
+}
+
+#[tauri::command]
+async fn model_download(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    id: String,
+    expected_sha256: Option<String>,
+    on_progress: Channel<models::ModelProgress>,
+) -> Result<models::ModelStatus, String> {
+    guard_app(&webview)?;
+    rim.models
+        .download(&id, None, expected_sha256.as_deref(), |p| {
+            let _ = on_progress.send(p);
+        })
+        .await
+}
+
+#[tauri::command]
+async fn model_cancel(webview: Webview, rim: State<'_, Rim>, id: String) -> Result<bool, String> {
+    guard_app(&webview)?;
+    Ok(rim.models.cancel(&id))
+}
+
+#[tauri::command]
+async fn model_delete(webview: Webview, rim: State<'_, Rim>, id: String) -> Result<bool, String> {
+    guard_app(&webview)?;
+    Ok(rim.models.delete(&id)?)
+}
+
+#[tauri::command]
+async fn llm_status(webview: Webview, rim: State<'_, Rim>) -> Result<llm_worker::LlmStatus, String> {
+    guard_app(&webview)?;
+    Ok(rim.llm.status())
+}
+
+#[tauri::command]
+async fn llm_start(webview: Webview, rim: State<'_, Rim>, tier: String) -> Result<llm_worker::LlmStatus, String> {
+    guard_app(&webview)?;
+    rim.llm.start(&tier).await
+}
+
+#[tauri::command]
+async fn llm_stop(webview: Webview, rim: State<'_, Rim>) -> Result<bool, String> {
+    guard_app(&webview)?;
+    rim.llm.stop();
+    Ok(true)
+}
+
+#[tauri::command]
+async fn llm_chat(webview: Webview, rim: State<'_, Rim>, body: String) -> Result<String, String> {
+    guard_app(&webview)?;
+    rim.llm.chat(&body).await
+}
+
+#[tauri::command]
+async fn ocr_status(webview: Webview, rim: State<'_, Rim>) -> Result<ocr_worker::OcrStatus, String> {
+    guard_app(&webview)?;
+    Ok(rim.ocr.status())
+}
+
+#[tauri::command]
+async fn ocr_cancel(webview: Webview, rim: State<'_, Rim>) -> Result<bool, String> {
+    guard_app(&webview)?;
+    rim.ocr.cancel();
+    Ok(true)
+}
+
+#[tauri::command]
+async fn ocr_scan_sheet(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    sheet_id: String,
+    directory: String,
+    path: String,
+    full_w: u32,
+    full_h: u32,
+) -> Result<ocr_worker::OcrStatus, String> {
+    let t = guard(&webview, &directory, &path)?;
+    let scan_path = t.file(&rim.root);
+    rim.ocr.scan_sheet(&sheet_id, &scan_path, full_w, full_h).await
+}
+
+#[tauri::command]
+async fn ocr_scan_area(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    sheet_ids: Vec<String>,
+) -> Result<ocr_worker::AreaScanPlan, String> {
+    guard_app(&webview)?;
+    Ok(rim.ocr.plan_area_scan(sheet_ids))
+}
+
+#[tauri::command]
+async fn ocr_search(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    query: String,
+    sheet_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<ocr_index::OcrHit>, String> {
+    guard_app(&webview)?;
+    rim.ocr.search(&query, sheet_id.as_deref(), limit.unwrap_or(50))
+}
+
+#[tauri::command]
+async fn ocr_export_bundle(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    sheet_ids: Vec<String>,
+    filename: String,
+) -> Result<String, String> {
+    guard_app(&webview)?;
+    let safe = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .collect::<String>();
+    if safe.is_empty() || safe.contains("..") {
+        return Err("invalid export filename".into());
+    }
+    let out = rim.root.join("exports").join(if safe.ends_with(".rimocr") { safe } else { format!("{safe}.rimocr") });
+    let bytes = rim.ocr.export_bundle(&sheet_ids, &out)?;
+    Ok(format!("{} ({} bytes)", out.display(), bytes))
+}
+
+#[tauri::command]
+async fn ocr_import_bundle(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    filename: String,
+    catalog_ids: Vec<String>,
+) -> Result<ocr_index::ImportReport, String> {
+    guard_app(&webview)?;
+    let safe = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .collect::<String>();
+    if safe.is_empty() || safe.contains("..") {
+        return Err("invalid bundle filename".into());
+    }
+    let path = rim.root.join("exports").join(safe);
+    let cat: std::collections::HashSet<String> = catalog_ids.into_iter().collect();
+    let local_scans = std::collections::HashMap::new();
+    rim.ocr.import_bundle(&path, &cat, &local_scans)
+}
+
 /// rimfile://localhost/<sheets|view>/<name> and /tiles/<sheets|view>/<stem>/<z>/<x>_<y>.jpg
 /// (Windows: http://rimfile.localhost/...): saved scans and their tiles, for the main window only.
 async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -539,7 +695,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, llm_local])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, llm_local, model_list, model_download, model_cancel, model_delete, llm_status, llm_start, llm_stop, llm_chat, ocr_status, ocr_cancel, ocr_scan_sheet, ocr_scan_area, ocr_search, ocr_export_bundle, ocr_import_bundle])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";
@@ -558,7 +714,11 @@ fn main() {
         })
         .setup(move |app| {
             let (root, _portable) = data_root(app)?;
-            app.manage(Rim { root: root.clone(), client, test, remap, running: Mutex::new(HashMap::new()) });
+            let ua = policy::user_agent(env!("CARGO_PKG_VERSION"), WINDOWS);
+            let models = models::ModelManager::new(root.clone(), &ua).expect("model manager");
+            let llm = llm_worker::LlmSupervisor::new(root.clone());
+            let ocr = ocr_worker::OcrSupervisor::new(root.clone());
+            app.manage(Rim { root: root.clone(), client, test, remap, running: Mutex::new(HashMap::new()), models, llm, ocr });
             let h1 = app.handle().clone();
             let h2 = app.handle().clone();
             let mut win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));

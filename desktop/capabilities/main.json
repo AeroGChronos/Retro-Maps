@@ -16,6 +16,21 @@
     "allow-show-exports",
     "allow-open-map-link",
     "allow-lookup",
-    "allow-llm-local"
+    "allow-llm-local",
+    "allow-model-list",
+    "allow-model-download",
+    "allow-model-cancel",
+    "allow-model-delete",
+    "allow-llm-status",
+    "allow-llm-start",
+    "allow-llm-stop",
+    "allow-llm-chat",
+    "allow-ocr-status",
+    "allow-ocr-cancel",
+    "allow-ocr-scan-sheet",
+    "allow-ocr-scan-area",
+    "allow-ocr-search",
+    "allow-ocr-export-bundle",
+    "allow-ocr-import-bundle"
   ]
 }

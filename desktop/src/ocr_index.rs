@@ -100,7 +100,7 @@ pub struct BundleManifest {
     pub sheets: Vec<BundleSheetManifest>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportReport {
     pub imported: Vec<String>,
     pub imported_needs_scan: Vec<String>,

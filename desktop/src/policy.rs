@@ -28,6 +28,18 @@ pub const LOOKUP_HOSTS: [&str; 6] = [
     "zenodo.org",
     "maps.lib.utexas.edu",
 ];
+/// Allowlisted HTTPS hosts for on-demand LLM model, OCR pack, and desktop sidecar downloads (2.0.0-beta).
+pub const MODEL_HOSTS: [&str; 7] = [
+    "huggingface.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+/// Maximum size for a single on-demand model/sidecar pack (4 GB).
+pub const MODEL_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Response size cap for lookup and local-LLM JSON responses (2 MB).
 pub const LOOKUP_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// The largest catalogued scan is well under 100 MB.
@@ -108,6 +120,18 @@ pub fn is_download_url(u: &str) -> bool {
 
 pub fn is_lookup_url(u: &str) -> bool {
     https_host(u).is_some_and(|h| LOOKUP_HOSTS.contains(&h.as_str()))
+}
+
+pub fn is_model_download_url(u: &str) -> bool {
+    https_host(u).is_some_and(|h| MODEL_HOSTS.contains(&h.as_str()))
+}
+
+pub fn check_model_id(id: &str) -> bool {
+    (1..=48).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && !id.contains("..")
 }
 
 /// Strictly local (loopback-only) HTTP endpoints for Mode B local LLM servers (Ollama / LM Studio).
