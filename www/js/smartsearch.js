@@ -483,6 +483,245 @@
     return { answer: stripModelLinks(answer), cards, sourcesUsed: Array.from(new Set(sourcesUsed)), variants };
   }
 
+
+  const AREA_SCAN_WARN_THRESHOLD = 20;
+
+  const MODEL_MANIFEST = Object.freeze([
+    Object.freeze({
+      id: 'llm-1.5b',
+      kind: 'llm',
+      tier: '1.5b',
+      label: 'Qwen2.5-1.5B-Instruct (Q4_K_M, Mid-range Default)',
+      licence: 'Apache-2.0',
+      approxBytes: 1117000000,
+      warning: 'Mid-range default (~1.1 GB). Fast on CPU, low heat; ideal for Snapdragon 7 Gen 1–4 / Dimensity 7400 / 8 GB RAM and laptops.',
+    }),
+    Object.freeze({
+      id: 'llm-3b',
+      kind: 'llm',
+      tier: '3b',
+      label: 'Qwen2.5-3B-Instruct (Q4_K_M, Flagship / Desktop)',
+      licence: 'Apache-2.0',
+      approxBytes: 2100000000,
+      warning: 'Upper-mid / flagship & desktop option (~2.0 GB). Better at colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.',
+    }),
+    Object.freeze({
+      id: 'ocr-ppocrv5',
+      kind: 'ocr',
+      tier: null,
+      label: 'PaddleOCR PP-OCRv5 Latin ONNX Pack',
+      licence: 'Apache-2.0',
+      approxBytes: 13600000,
+      warning: 'Native ONNX Runtime pack (~13 MB) for crash-safe full-resolution tiled text reading on SoI & AMS sheets.',
+    }),
+  ]);
+
+  // Unified native bridge for Desktop (Tauri RIM_DESKTOP) and Android ARM64 (Capacitor plugins).
+  function nativeApi() {
+    const D = G.RIM_DESKTOP;
+    const cap = G.Capacitor && G.Capacitor.Plugins;
+    if (D) {
+      return {
+        platform: 'desktop',
+        modelList: () => D.modelList(),
+        modelDownload: (id, sha, cb) => D.modelDownload(id, sha, cb),
+        modelCancel: id => D.modelCancel(id),
+        modelDelete: id => D.modelDelete(id),
+        llmStatus: () => D.llmStatus(),
+        llmStart: tier => D.llmStart(tier),
+        llmStop: () => D.llmStop(),
+        llmChat: body => D.llmChat(body),
+        ocrStatus: () => D.ocrStatus(),
+        ocrCancel: () => D.ocrCancel(),
+        ocrScanSheet: (sheetId, dir, path, w, h) => D.ocrScanSheet(sheetId, dir, path, w, h),
+        ocrScanArea: sheetIds => D.ocrScanArea(sheetIds),
+        ocrSearch: (q, sheetId, limit) => D.ocrSearch(q, sheetId, limit),
+        ocrExportBundle: (sheetIds, name) => D.ocrExportBundle(sheetIds, name),
+        ocrImportBundle: (name, catIds) => D.ocrImportBundle(name, catIds),
+      };
+    }
+    if (cap && (cap.ModelManager || cap.OcrWorker || cap.LlmWorker)) {
+      return {
+        platform: 'android',
+        modelList: () => cap.ModelManager ? cap.ModelManager.list() : Promise.resolve({ packs: [], totalBytes: 0 }),
+        modelDownload: (id, sha) => cap.ModelManager ? cap.ModelManager.download({ id, expectedSha256: sha || '' }) : Promise.reject(new Error('ModelManager unavailable')),
+        modelCancel: id => cap.ModelManager ? cap.ModelManager.cancel({ id }) : Promise.resolve(false),
+        modelDelete: id => cap.ModelManager ? cap.ModelManager.delete({ id }) : Promise.resolve(false),
+        llmStatus: () => cap.LlmWorker ? cap.LlmWorker.getStatus() : Promise.resolve({ running: false, mode: 'no-llm' }),
+        llmStart: tier => cap.LlmWorker ? cap.LlmWorker.loadModel({ tier }) : Promise.reject(new Error('LlmWorker unavailable')),
+        llmStop: () => cap.LlmWorker ? cap.LlmWorker.unloadModel() : Promise.resolve(true),
+        llmChat: body => cap.LlmWorker ? cap.LlmWorker.chat({ body }) : Promise.reject(new Error('LlmWorker unavailable')),
+        ocrStatus: () => cap.OcrWorker ? cap.OcrWorker.getStatus() : Promise.resolve({ running: false }),
+        ocrCancel: () => cap.OcrWorker ? cap.OcrWorker.cancel() : Promise.resolve(true),
+        ocrScanSheet: (sheetId, dir, path, w, h) => cap.OcrWorker ? cap.OcrWorker.scanSheet({ sheetId, directory: dir, path, fullW: w, fullH: h }) : Promise.reject(new Error('OcrWorker unavailable')),
+        ocrScanArea: sheetIds => cap.OcrWorker ? cap.OcrWorker.scanArea({ sheetIds }) : Promise.resolve({ sheetIds, count: sheetIds.length, warnOverLimit: sheetIds.length > AREA_SCAN_WARN_THRESHOLD, warnThreshold: AREA_SCAN_WARN_THRESHOLD, wifiOnlyDefault: true }),
+        ocrSearch: (q, sheetId, limit) => cap.OcrWorker ? cap.OcrWorker.search({ query: q, sheetId: sheetId || '', limit: limit || 50 }).then(r => (r && r.hits) || []) : Promise.resolve([]),
+        ocrExportBundle: (sheetIds, name) => cap.OcrWorker ? cap.OcrWorker.exportBundle({ sheetIds, filename: name }) : Promise.reject(new Error('OcrWorker unavailable')),
+        ocrImportBundle: (name, catIds) => cap.OcrWorker ? cap.OcrWorker.importBundle({ filename: name, catalogIds: catIds }) : Promise.reject(new Error('OcrWorker unavailable')),
+      };
+    }
+    return null;
+  }
+
+  // Deterministic OCR pixel-box -> WGS84 coordinate & verified overlay link pinpointing (Section 7.3).
+  // Never trusts any model-invented or bundle-imported lat/lon; always recomputes via GR.Georef.
+  function pinpointOcrHit(hit, sheet, GR, fullW, fullH) {
+    if (!hit || !sheet || !GR || typeof GR.Georef !== 'function') return null;
+    const box = hit.bbox_px || hit.bboxPx;
+    if (!Array.isArray(box) || box.length !== 4) return null;
+    const w = Number(fullW || sheet.w || 4000);
+    const h = Number(fullH || sheet.h || 4000);
+    const cx = (Number(box[0]) + Number(box[2])) / 2;
+    const cy = (Number(box[1]) + Number(box[3])) / 2;
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+    try {
+      const bounds = (typeof GR.sheetBounds === 'function' && GR.sheetBounds(sheet)) || sheet.b;
+      if (!Array.isArray(bounds) || bounds.length !== 4) return null;
+      const corners = [[0, 0], [w, 0], [w, h], [0, h]];
+      const geo = GR.Georef(bounds, corners, []);
+      const ll = geo.toLatLng(cx, cy);
+      if (!Array.isArray(ll) || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) return null;
+      const lat = Number(ll[0].toFixed(5));
+      const lon = Number(ll[1].toFixed(5));
+      if (lat < CATALOG_BOUNDS.minLat || lat > CATALOG_BOUNDS.maxLat || lon < CATALOG_BOUNDS.minLon || lon > CATALOG_BOUNDS.maxLon) return null;
+      return {
+        text: sanitizeText(hit.text, 160),
+        sheetId: sheet.id,
+        sheetNo: sheet.no,
+        sheetName: sheet.name,
+        confidence: Number(hit.confidence) || 0,
+        lat,
+        lon,
+        overlayHref: '#/overlay/' + encodeURIComponent(sheet.id) + '?lat=' + lat.toFixed(5) + '&lon=' + lon.toFixed(5),
+        sheetHref: '#/sheet/' + encodeURIComponent(sheet.id),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Search-Bar-First disambiguation suggestions (NO tile downloads and NO OCR scanning here!).
+  // Combines instant local catalog/gazetteer + local OCR index + (when enabled) keyless web lookup.
+  async function searchSuggestions(query, D, opts) {
+    const q = sanitizeText(query, 160);
+    const o = opts || {};
+    if (!q) return { query: '', suggestions: [], ocrHits: [], tilesSearched: false, sourcesUsed: [] };
+
+    const suggestions = [];
+    const seen = new Set();
+    const sourcesUsed = ['local-gazetteer'];
+
+    const addSuggestion = c => {
+      if (!c) return;
+      const lat = Number(c.lat), lon = Number(c.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (lat < CATALOG_BOUNDS.minLat || lat > CATALOG_BOUNDS.maxLat || lon < CATALOG_BOUNDS.minLon || lon > CATALOG_BOUNDS.maxLon) return;
+      const key = normalizeName(c.name) + '@' + lat.toFixed(2) + ',' + lon.toFixed(2);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const sheets = D.sheetsAt(lat, lon).slice().sort((a, b) => (OV_RANK[a.src] ?? 9) - (OV_RANK[b.src] ?? 9));
+      const primary = sheets[0] || null;
+      suggestions.push({
+        id: key,
+        name: sanitizeText(c.name, 120),
+        subtitle: sanitizeText(c.subtitle || c.state || (primary ? primary.no + ' · ' + primary.name : ''), 140),
+        description: sanitizeText(c.snippet || c.description || '', 260),
+        lat,
+        lon,
+        source: c.source || 'gazetteer',
+        sheetCount: sheets.length,
+        primarySheet: primary ? { id: primary.id, no: primary.no, name: primary.name, src: primary.src, y: primary.y } : null,
+        needsConfirm: true,
+      });
+    };
+
+    // 1. Instant local gazetteer & stations
+    const local = D.search(q);
+    for (const p of [...local.stations, ...local.places].slice(0, 6)) {
+      addSuggestion({
+        name: p.n,
+        subtitle: [p.k === 's' ? 'Railway station' : p.k === 'h' ? 'Historic site' : 'Place', p.st].filter(Boolean).join(' · '),
+        description: p.d || '',
+        lat: p.lat,
+        lon: p.lon,
+        source: 'gazetteer',
+      });
+    }
+
+    // 2. Local OCR index hits (already-scanned sheets only — zero tile downloads!)
+    let ocrHits = [];
+    if (typeof o.ocrSearch === 'function') {
+      try {
+        const rawOcr = await o.ocrSearch(q);
+        if (Array.isArray(rawOcr) && rawOcr.length) {
+          sourcesUsed.push('local-ocr');
+          ocrHits = rawOcr.slice(0, 10);
+        }
+      } catch (_) {}
+    }
+
+    // 3. Keyless web lookup for disambiguation when Smart Search is enabled (still zero tile downloads!)
+    if (o.webEnabled && typeof o.lookup === 'function') {
+      const tryL = async (src, term) => { try { return await o.lookup(src, term); } catch (_) { return null; } };
+      const [nom, wiki] = await Promise.all([tryL('nominatim', q), tryL('wikipedia-search', q)]);
+      for (const c of parseNominatim(nom)) {
+        sourcesUsed.push('nominatim');
+        addSuggestion({ name: c.name, subtitle: 'OpenStreetMap · ' + (c.snippet || ''), snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'nominatim' });
+      }
+      const wTitles = parseWikipediaSearch(wiki);
+      if (wTitles.length) {
+        sourcesUsed.push('wikipedia');
+        const coords = parseWikipediaCoords(await tryL('wikipedia-coords', wTitles.slice(0, 3).map(t => t.title).join('|')));
+        for (const c of coords) {
+          addSuggestion({ name: c.name, subtitle: 'Wikipedia', snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'wikipedia' });
+        }
+      }
+    }
+
+    return {
+      query: q,
+      suggestions: suggestions.slice(0, 8),
+      ocrHits,
+      tilesSearched: false,
+      sourcesUsed: Array.from(new Set(sourcesUsed)),
+    };
+  }
+
+  // Builds the brief confirmation summary card after the user selects a suggestion from #q.
+  function buildConfirmationSummary(suggestion, D, GR, ocrHits) {
+    if (!suggestion) return null;
+    const card = resolveCandidate(suggestion, D, GR);
+    if (!card) return null;
+    const allSheets = D.sheetsAt(card.lat, card.lon).slice().sort((a, b) => (OV_RANK[a.src] ?? 9) - (OV_RANK[b.src] ?? 9));
+    const pinnedOcr = [];
+    if (Array.isArray(ocrHits) && GR) {
+      for (const h of ocrHits) {
+        const s = D.byId[h.sheet_id || h.sheetId];
+        if (!s) continue;
+        const pin = pinpointOcrHit(h, s, GR, h.full_w, h.full_h);
+        if (pin) pinnedOcr.push(pin);
+      }
+    }
+    const primary = card.sheets[0] || null;
+    return {
+      name: card.name,
+      subtitle: sanitizeText(suggestion.subtitle || '', 160),
+      description: card.snippet || suggestion.description || '',
+      lat: card.lat,
+      lon: card.lon,
+      source: card.source,
+      atHref: card.atHref,
+      primarySheet: primary,
+      sheets: card.sheets,
+      allSheetIds: allSheets.map(s => s.id),
+      totalSheets: allSheets.length,
+      areaScanWarn: allSheets.length > AREA_SCAN_WARN_THRESHOLD,
+      areaWarnThreshold: AREA_SCAN_WARN_THRESHOLD,
+      wifiOnlyDefault: true,
+      pinnedOcr,
+    };
+  }
+
   G.RIM_SMART = Object.freeze({
     HARDWARE_DISCLAIMER,
     sanitizeText,
@@ -507,5 +746,11 @@
     saveConfig,
     callLocalLlm,
     runSearch,
+    MODEL_MANIFEST,
+    AREA_SCAN_WARN_THRESHOLD,
+    nativeApi,
+    pinpointOcrHit,
+    searchSuggestions,
+    buildConfirmationSummary,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

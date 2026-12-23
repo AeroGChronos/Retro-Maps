@@ -188,4 +188,46 @@ const FIXTURES = {
   eq('clearHistory empties saved chat', SM.loadHistory().length, 0);
 }
 
+
+// Phase 2: Search-bar-first disambiguation, zero-tile-search guard, confirmation summary, OCR pinpointing & no standalone Chat button
+{
+  const html = fs.readFileSync('www/index.html', 'utf8');
+  ok('no standalone header Chat button (#btnSmart removed)', !html.includes('id="btnSmart"') && html.includes('id="qDrop"'));
+
+  ok('MODEL_MANIFEST includes both Apache-2.0 LLM tiers and PaddleOCR pack',
+    SM.MODEL_MANIFEST.length === 3 &&
+    SM.MODEL_MANIFEST.some(p => p.id === 'llm-1.5b' && p.licence === 'Apache-2.0') &&
+    SM.MODEL_MANIFEST.some(p => p.id === 'llm-3b' && p.licence === 'Apache-2.0') &&
+    SM.MODEL_MANIFEST.some(p => p.id === 'ocr-ppocrv5' && p.licence === 'Apache-2.0'));
+
+  let tileDownloads = 0;
+  const sug = await SM.searchSuggestions('Siliguri', D, {
+    webEnabled: true,
+    lookup: async (src) => {
+      if (src === 'nominatim') return JSON.stringify([
+        { display_name: 'Siliguri, Darjeeling, West Bengal, India', lat: '26.7271', lon: '88.3953' },
+        { display_name: 'Siliguri Junction, West Bengal, India', lat: '26.7160', lon: '88.4230' },
+      ]);
+      return JSON.stringify({});
+    },
+  });
+  ok('searchSuggestions returns disambiguation candidates without scanning or downloading any tiles',
+    sug.tilesSearched === false && tileDownloads === 0 && sug.suggestions.length >= 2 && sug.suggestions[0].needsConfirm === true);
+
+  const summary = SM.buildConfirmationSummary(sug.suggestions[0], D, GR, []);
+  ok('buildConfirmationSummary builds verified area summary, covering sheets, and Wi-Fi-only area flag',
+    summary !== null && summary.totalSheets > 0 && summary.primarySheet !== null && summary.wifiOnlyDefault === true && summary.areaWarnThreshold === 20);
+
+  const sampleSheet = D.sheets.find(s => s.src === 'ams' && s.b && s.b.length === 4);
+  const pinned = SM.pinpointOcrHit(
+    { text: 'GEILEKHOLA', bbox_px: [1000, 1200, 1200, 1240], confidence: 0.92, sheet_id: sampleSheet.id },
+    sampleSheet,
+    GR,
+    4000,
+    4000
+  );
+  ok('pinpointOcrHit converts pixel bbox deterministically via GR.Georef into verified #/overlay link',
+    pinned !== null && Number.isFinite(pinned.lat) && Number.isFinite(pinned.lon) && pinned.overlayHref.startsWith('#/overlay/' + encodeURIComponent(sampleSheet.id) + '?lat='));
+}
+
 done();

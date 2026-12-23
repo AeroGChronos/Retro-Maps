@@ -141,7 +141,7 @@
     const s = D.byId[parts[1]]; if (!s) return go('#/maps'); const S = D.src[s.src];
     const eds = D.editions(s.src, s.no);
     page(`<h1>${esc(s.no)} · ${s.y || ''}</h1><p class="sub">${esc(s.name)}</p>
-      <div class="btns"><button class="chip pri" data-act="view" title="Open the scan (V)">🔍 View map</button>${canOverlay(s) ? '<button class="chip" data-act="overlay" title="Lay this sheet over today\'s satellite picture (O)">🛰 On satellite</button>' : ''}<button class="chip" id="saveBtn" data-act="save"></button></div>
+      <div class="btns"><button class="chip pri" data-act="view" title="Open the scan (V)">🔍 View map</button>${canOverlay(s) ? '<button class="chip" data-act="overlay" title="Lay this sheet over today\'s satellite picture (O)">🛰 On satellite</button>' : ''}<button class="chip" id="saveBtn" data-act="save"></button><button class="chip" id="ocrBtn" data-act="ocr" title="Scan printed labels on this saved sheet (explicit on-demand OCR)">🔎 Scan text (OCR)</button></div>
       <div id="saveProg"></div>
       ${s.y && s.y >= 1966 ? `<div class="card hint"><b>Copyright note.</b> “${esc(S.licence)}” is the scan uploader's label. This map was published in ${s.y}, so the underlying Survey of India / Government of India copyright may still apply. For personal and research use; any reuse is your own responsibility.</div>` : ''}
       <div class="card"><table class="kv">
@@ -494,25 +494,158 @@
     loadWiki();
   }
 
-  /* ---------------- search ---------------- */
+  /* ---------------- search (Search-Bar-First Disambiguation + Confirmation + OCR) ---------------- */
+  let qSuggestTimer = null, qLastSuggestions = [], qLastOcrHits = [], qSelectedCandidate = null;
+  function hideDrop() { const d = $('#qDrop'); if (d) { d.classList.add('hidden'); d.innerHTML = ''; } }
+  function getLookupFn() {
+    if (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function') {
+      return (s, term) => window.RIM_DESKTOP.lookup(s, term);
+    }
+    return null;
+  }
+  async function fetchLiveSuggestions(q) {
+    const SM = window.RIM_SMART;
+    if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; hideDrop(); return; }
+    const cfg = SM.loadConfig();
+    const api = SM.nativeApi();
+    const res = await SM.searchSuggestions(q, D, {
+      webEnabled: !!(cfg.accepted && state.online),
+      lookup: getLookupFn(),
+      ocrSearch: api ? term => api.ocrSearch(term, null, 15) : null,
+    });
+    if (state.q.trim() !== q.trim()) return;
+    qLastSuggestions = res.suggestions || [];
+    qLastOcrHits = res.ocrHits || [];
+    renderDrop();
+    if (document.body.dataset.route === 'search') renderSearchSuggestions();
+  }
+  function renderDrop() {
+    const drop = $('#qDrop');
+    if (!drop) return;
+    const q = state.q.trim();
+    if (!q || (!qLastSuggestions.length && !qLastOcrHits.length)) { hideDrop(); return; }
+    const items = qLastSuggestions.slice(0, 6).map((s, idx) =>
+      `<button type="button" class="q-sug" data-sug-idx="${idx}" role="option"><b>${esc(s.name)}</b> <span class="badge">${esc(s.source)}</span><small>${esc(s.subtitle || (s.lat.toFixed(3) + ', ' + s.lon.toFixed(3)))} · ${s.sheetCount} sheet${s.sheetCount === 1 ? '' : 's'}</small></button>`
+    ).join('');
+    const ocrBanner = qLastOcrHits.length ? `<div class="q-sug-meta">${qLastOcrHits.length} indexed OCR label hit${qLastOcrHits.length === 1 ? '' : 's'} · tiles are not scanned until you pick a place</div>` : '';
+    drop.innerHTML = items + ocrBanner;
+    drop.classList.remove('hidden');
+  }
+  function renderConfirmationCard(cand) {
+    const box = $('#sConfirm');
+    const SM = window.RIM_SMART;
+    if (!box || !SM || !cand) return;
+    const sum = SM.buildConfirmationSummary(cand, D, GR, qLastOcrHits);
+    if (!sum) { box.innerHTML = ''; return; }
+    const pSheet = sum.primarySheet;
+    const ocrHtml = sum.pinnedOcr.length ? `<div class="hint" style="margin-top:6px"><b>Pinned OCR labels:</b> ${sum.pinnedOcr.slice(0, 4).map(h => `<a class="yr" href="${esc(h.overlayHref)}">${esc(h.text)} (${esc(h.sheetNo)})</a>`).join('')}</div>` : '';
+    const warnHtml = sum.areaScanWarn ? `<p class="hint" style="margin:6px 0 0">Note: ${sum.totalSheets} sheets cover this area (above the ${sum.areaWarnThreshold}-sheet warning threshold). Wi-Fi only is on by default.</p>` : '';
+    box.innerHTML = `<div class="card big confirm-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <b>Confirm area: ${esc(sum.name)}</b>
+        <span class="badge">${esc(sum.source)}</span>
+      </div>
+      <div class="hint">${esc(GEO.fmtLL(sum.lat, sum.lon))} · ${sum.totalSheets} covering sheet${sum.totalSheets === 1 ? '' : 's'}${pSheet ? ' · primary tile: ' + esc(pSheet.no + ' (' + pSheet.name + ')') : ''}</div>
+      ${sum.description ? `<p class="hint" style="margin:6px 0">${esc(sum.description)}</p>` : ''}
+      ${ocrHtml}
+      ${warnHtml}
+      <div class="btns" style="margin-top:8px">
+        ${pSheet && pSheet.editions && pSheet.editions[0] ? `<a class="chip pri" href="${esc(pSheet.editions[0].links.overlay || pSheet.editions[0].links.sheet)}">✓ Yes — Open ${esc(pSheet.no)}</a>` : ''}
+        <a class="chip" href="${esc(sum.atHref)}">All ${sum.totalSheets} sheets here</a>
+        ${pSheet && pSheet.editions && pSheet.editions[0] ? `<button type="button" class="chip" id="btnConfirmOcr" data-ocr-sheet="${esc(pSheet.editions[0].id)}">Scan this sheet (OCR)</button>` : ''}
+        ${sum.allSheetIds.length > 1 ? `<button type="button" class="chip" id="btnConfirmAreaOcr">Scan sheets in this area (${sum.totalSheets})</button>` : ''}
+      </div>
+    </div>`;
+    const btnOcr = $('#btnConfirmOcr');
+    if (btnOcr) btnOcr.onclick = () => triggerSheetOcr(btnOcr.dataset.ocrSheet);
+    const btnArea = $('#btnConfirmAreaOcr');
+    if (btnArea) btnArea.onclick = () => triggerAreaOcr(sum.allSheetIds);
+  }
+  async function triggerSheetOcr(sheetId) {
+    const SM = window.RIM_SMART;
+    const api = SM && SM.nativeApi();
+    const s = D && D.byId[sheetId];
+    if (!s) return;
+    if (!api) { toast('Native OCR worker is available on Desktop and Android ARM64 builds.', 5000); return; }
+    const dl = ST.downloads()[sheetId];
+    if (!dl) { toast('Save this sheet offline first, then tap “Scan this sheet (OCR)”.', 5000); go('#/sheet/' + enc(sheetId)); return; }
+    try {
+      toast(`Starting crash-safe tiled OCR on ${s.no}…`, 4000);
+      const st = await api.ocrScanSheet(sheetId, 'DATA', 'sheets/' + ST.fname(sheetId), s.w || 4000, s.h || 4000);
+      toast(`OCR finished on ${s.no}: ${st.tiles_done || 0}/${st.tiles_total || 0} tiles indexed.`, 5000);
+    } catch (e) {
+      toast('OCR: ' + ST.errText(e), 6000);
+    }
+  }
+  async function triggerAreaOcr(sheetIds) {
+    const SM = window.RIM_SMART;
+    const api = SM && SM.nativeApi();
+    if (!sheetIds || !sheetIds.length) return;
+    if (sheetIds.length > (SM ? SM.AREA_SCAN_WARN_THRESHOLD : 20)) {
+      if (!confirm(`This area has ${sheetIds.length} sheets (above 20). Continue queuing area OCR (Wi-Fi only default)?`)) return;
+    }
+    if (!api) { toast('Native area OCR queue is available on Desktop and Android ARM64 builds.', 5000); return; }
+    try {
+      const plan = await api.ocrScanArea(sheetIds);
+      toast(`Area OCR plan ready: ${plan.count || sheetIds.length} sheets (Wi-Fi only: ${plan.wifi_only_default !== false ? 'on' : 'off'}).`, 5000);
+    } catch (e) {
+      toast('Area OCR: ' + ST.errText(e), 6000);
+    }
+  }
+  function renderSearchSuggestions() {
+    const box = $('#sSug');
+    if (!box) return;
+    if (!qLastSuggestions.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<h2>Place suggestions (pick one to confirm area &amp; tile)</h2><p class="hint" style="margin:0 0 6px">No map tiles are downloaded or OCR-scanned until you choose a place below.</p>` +
+      qLastSuggestions.map((s, idx) => `<div class="shr" data-sug-idx="${idx}" role="button" tabindex="0"><span class="y">${s.sheetCount}</span><div class="tx"><b>${esc(s.name)}</b> <span class="badge">${esc(s.source)}</span><small>${esc(s.subtitle || GEO.fmtLL(s.lat, s.lon))}</small></div></div>`).join('');
+  }
   function vSearch() {
-    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), sheet names or coordinates (<i>26.71, 88.43</i>).</p><div id="sres"></div>`);
+    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), coordinates (<i>26.71, 88.43</i>), or vanished places via Smart Search &amp; OCR.</p><div id="sConfirm"></div><div id="sSug"></div><div id="sres"></div>`);
     runSearch();
+    if (qSelectedCandidate) renderConfirmationCard(qSelectedCandidate);
+    renderSearchSuggestions();
   }
   function runSearch() {
     const box = $('#sres'); if (!box || !D) return; const q = state.q.trim();
-    if (!q) { box.innerHTML = ['Siliguri Road', 'Kishanganj City', 'Sevoke', '78 B/6', 'NG 45-7', '26.71, 88.43', 'Lumding', 'Badarpur', 'Silchar'].map(x => `<a class="yr" data-q="${esc(x)}">${esc(x)}</a>`).join(''); return; }
+    if (!q) {
+      qSelectedCandidate = null;
+      const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
+      const sg = $('#sSug'); if (sg) sg.innerHTML = '';
+      box.innerHTML = ['Siliguri Road', 'Kishanganj City', 'Sevoke', '78 B/6', 'NG 45-7', '26.71, 88.43', 'Lumding', 'Badarpur', 'Silchar'].map(x => `<a class="yr" data-q="${esc(x)}">${esc(x)}</a>`).join('');
+      return;
+    }
     const r = D.search(q); let h = '';
     if (r.coords) h += `<h2>Coordinates</h2>` + row({href: `#/at/${r.coords[0].toFixed(5)},${r.coords[1].toFixed(5)}`, title: 'Sheets covering ' + GEO.fmtLL(r.coords[0], r.coords[1]), ic: '◎'});
     if (r.places.length) h += `<h2>Places</h2>` + r.places.map(p => placeRow(p)).join('');
     if (r.stations.length) h += `<h2>Stations &amp; railway sites</h2>` + r.stations.map(p => placeRow(p)).join('');
     if (r.sheets.length) h += `<h2>Sheets</h2>` + r.sheets.map(e => row({href: `#/sheetno/${e.s.src}/${enc(e.s.no)}`, title: e.s.no + ' · ' + e.s.name, sub: D.seriesLabel(e.s.src) + ' · ' + e.n + ' edition' + (e.n > 1 ? 's' : ''), ic: 'map'})).join('');
-    box.innerHTML = h || `<div class="empty">Nothing found for “${esc(q)}”.</div>`;
+    box.innerHTML = h || `<div class="empty">No catalogue match for “${esc(q)}”. Select a web suggestion above or enable Smart Search &amp; OCR in About → Settings.</div>`;
   }
-  $('#q').addEventListener('input', e => { state.q = e.target.value; if (document.body.dataset.route !== 'search') { location.hash = '#/search'; } else runSearch(); });
-  $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; });
-  $('#searchForm').addEventListener('submit', e => { e.preventDefault(); $('#q').blur(); });
-  document.addEventListener('click', e => { const a = e.target.closest('[data-q]'); if (a) { state.q = a.dataset.q; $('#q').value = state.q; runSearch(); } });
+  $('#q').addEventListener('input', e => {
+    state.q = e.target.value;
+    qSelectedCandidate = null;
+    if (document.body.dataset.route !== 'search') { location.hash = '#/search'; } else runSearch();
+    clearTimeout(qSuggestTimer);
+    qSuggestTimer = setTimeout(() => fetchLiveSuggestions(state.q), 280);
+  });
+  $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; if (qLastSuggestions.length) renderDrop(); });
+  $('#searchForm').addEventListener('submit', e => { e.preventDefault(); hideDrop(); $('#q').blur(); fetchLiveSuggestions(state.q); });
+  document.addEventListener('click', e => {
+    const sug = e.target.closest('[data-sug-idx]');
+    if (sug) {
+      const idx = Number(sug.dataset.sugIdx);
+      const cand = qLastSuggestions[idx];
+      if (cand) {
+        qSelectedCandidate = cand;
+        hideDrop();
+        if (document.body.dataset.route !== 'search') go('#/search');
+        else renderConfirmationCard(cand);
+      }
+      return;
+    }
+    if (!e.target.closest('#searchForm') && !e.target.closest('#qDrop')) hideDrop();
+    const a = e.target.closest('[data-q]'); if (a) { state.q = a.dataset.q; $('#q').value = state.q; runSearch(); fetchLiveSuggestions(state.q); }
+  });
 
   /* ---------------- near me (GPS) ---------------- */
   // Approximate location only: "near me" just finds which sheets and places cover a point (the smallest sheet is ~28 km wide).
@@ -535,113 +668,118 @@
     }
   }
   $('#btnNear').onclick = locate;
-  const btnSmart = $('#btnSmart'); if (btnSmart) btnSmart.onclick = () => go('#/smart');
 
-  
-  /* ---------------- smart search (2.0.0-beta Phase 1a) ---------------- */
-  function vSmart() {
+  /* ---------------- Smart Search & OCR Settings / Model Manager (in About & #/smart) ---------------- */
+  function smartSettingsHtml() {
     const SM = window.RIM_SMART;
-    if (!SM) { page('<h1>Smart Search</h1><div class="empty">Smart search module not loaded.</div>'); return; }
+    if (!SM) return '';
     const cfg = SM.loadConfig();
+    const d = SM.HARDWARE_DISCLAIMER;
     if (!cfg.accepted) {
-      const d = SM.HARDWARE_DISCLAIMER;
-      page(`<h1>Smart Search</h1><p class="sub">Experimental · Optional · Off by default</p>
-        <div class="card big">
-          <h2 style="margin-top:0">${esc(d.title)}</h2>
-          <p>${esc(d.summary)}</p>
-          <p><b>Minimum (Android ARM64):</b> ${esc(d.minimumAndroid)}</p>
-          <p><b>Minimum (Desktop):</b> ${esc(d.minimumDesktop)}</p>
-          <p><b>Recommended:</b> ${esc(d.recommended)}</p>
-          <p><b>Model tiers (Apache-2.0 open licence, downloaded on demand in Phase 2):</b></p>
-          <ul>${d.tiers.map(t => `<li><b>${esc(t.label)}</b> — ${esc(t.note)}</li>`).join('')}</ul>
-          <p class="hint">${esc(d.caveats)}</p>
-          <div class="btns"><button class="chip pri" id="smartAccept">I understand — Enable Smart Search</button></div>
-        </div>`);
-      const btn = $('#smartAccept');
-      if (btn) btn.onclick = () => { cfg.accepted = true; SM.saveConfig(cfg); vSmart(); };
-      return;
+      return `<h2>Smart Search &amp; Crash-Safe OCR (2.0.0-beta)</h2><div class="card big">
+        <b>${esc(d.title)}</b>
+        <p class="hint" style="margin:6px 0">${esc(d.summary)}</p>
+        <p class="hint" style="margin:4px 0"><b>Minimum (Android ARM64):</b> ${esc(d.minimumAndroid)}<br><b>Minimum (Desktop):</b> ${esc(d.minimumDesktop)}<br><b>Recommended:</b> ${esc(d.recommended)}</p>
+        <p class="hint" style="margin:6px 0">${esc(d.caveats)}</p>
+        <div class="btns"><button type="button" class="chip pri" id="smartAccept">I understand — Enable Smart Search &amp; OCR</button></div>
+      </div>`;
     }
-
     const hist = SM.loadHistory();
     const ctxInfo = SM.contextUsage(hist, cfg.contextLimit || 4096);
     const pct = Math.round(ctxInfo.ratio * 100);
-    const ctxWarn = ctxInfo.droppedCount > 0
-      ? ` · ${ctxInfo.droppedCount} oldest turn${ctxInfo.droppedCount === 1 ? '' : 's'} dropped from model view (still saved here)`
-      : ctxInfo.state === 'warn' ? ' · nearing context limit' : '';
-
-    const cardHtml = c => `<div class="card">
-      <b>${esc(c.name)}</b> <span class="badge">${esc(c.source)}</span>
-      <div class="hint">${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} · ${c.totalSheets} catalogued sheet${c.totalSheets === 1 ? '' : 's'}</div>
-      ${c.snippet ? `<p class="hint" style="margin:4px 0">${esc(c.snippet)}</p>` : ''}
-      <div class="btns">
-        <a class="chip" href="${esc(c.links.at)}">Show place</a>
-        ${c.links.bestOverlay ? `<a class="chip ok" href="${esc(c.links.bestOverlay)}">🛰 On satellite (${esc(c.links.bestLabel)})</a>` : ''}
+    const packsHtml = SM.MODEL_MANIFEST.map(p => `<div class="model-row" data-pack-id="${esc(p.id)}">
+      <div><b>${esc(p.label)}</b> <span class="badge">${esc(p.licence)}</span><div class="hint">${esc(p.warning)}</div></div>
+      <div class="btns" style="margin:4px 0 0">
+        <button type="button" class="chip" data-model-dl="${esc(p.id)}">⬇ Download (${fmtBytes(p.approxBytes)})</button>
+        <button type="button" class="chip" data-model-del="${esc(p.id)}">🗑 Remove</button>
+        ${p.tier ? `<button type="button" class="chip${cfg.tier === p.tier ? ' on' : ''}" data-model-tier="${esc(p.tier)}">Use ${esc(p.tier.toUpperCase())}</button>` : ''}
       </div>
-      ${c.sheets.slice(0, 4).map(g => `<div class="hint" style="margin-top:4px"><b>${esc(g.no)}</b> · ${esc(g.name)}: ${g.editions.map(e => `<a class="yr" href="${esc(e.links.sheet)}">${esc(e.year || 'Open')}</a>`).join('')}</div>`).join('')}
-    </div>`;
+    </div>`).join('');
 
-    const turnsHtml = hist.length ? hist.map(m => `<div class="chat-turn ${m.role === 'user' ? 'user' : 'assistant'}">
-      <div class="meta">${m.role === 'user' ? 'You' : 'Smart Search'}${m.sources && m.sources.length ? ' · ' + esc(m.sources.join(', ')) : ''}</div>
-      <div class="body">${esc(m.text)}</div>
-      ${Array.isArray(m.cards) && m.cards.length ? m.cards.map(cardHtml).join('') : ''}
-    </div>`).join('') : '<div class="empty">Ask for a town, defunct station, river or old spelling (e.g. “Sevoke”, “Teesta Bazaar”, “Badarpore”, “Geilekhola”). Chat is saved locally on this device.</div>';
-
-    page(`<h1>Smart Search</h1>
-      <p class="sub">Keyless lookups + local catalogue resolver · Strictly local LLM only (no remote servers, no Google/ArcGIS keys)</p>
+    return `<h2>Smart Search &amp; Crash-Safe OCR</h2><div class="card big">
+      <p class="hint" style="margin:0 0 8px">Search directly from the top search bar. Disambiguation suggestions appear first; no map tiles are downloaded or OCR-scanned until you select and confirm a place.</p>
       <div class="ctx-meter ${esc(ctxInfo.state)}" role="status" aria-live="polite">
-        <div>Context: <b>${n0(ctxInfo.used)} / ${n0(ctxInfo.limit)} tokens</b> (${pct}%)${esc(ctxWarn)}</div>
+        <div>Saved context: <b>${n0(ctxInfo.used)} / ${n0(ctxInfo.limit)} tokens</b> (${pct}%)</div>
         <div class="ctx-track"><div class="ctx-fill" style="width:${pct}%"></div></div>
       </div>
-      <div class="smart-bar">
-        <div class="btns" style="margin:0">
-          <button class="chip${cfg.mode === 'rule' ? ' on' : ''}" id="smRule">No-LLM (Rule + Lookup)</button>
-          <button class="chip${cfg.mode === 'local-llm' ? ' on' : ''}" id="smLocal">Local LLM (localhost)</button>
-        </div>
-        <button class="chip" id="smClear"${hist.length ? '' : ' disabled'}>Clear chat</button>
+      <div class="btns" style="margin-top:8px">
+        <button type="button" class="chip${cfg.mode === 'rule' ? ' on' : ''}" id="smRule">No-LLM (Rule + Lookup)</button>
+        <button type="button" class="chip${cfg.mode === 'local-llm' ? ' on' : ''}" id="smLocal">Local LLM (Sidecar / localhost)</button>
+        <button type="button" class="chip" id="smClear"${hist.length ? '' : ' disabled'}>Clear history</button>
       </div>
-      ${cfg.mode === 'local-llm' ? `<div class="card smart-cfg">
-        <label>Loopback OpenAI-compatible endpoint (Ollama / LM Studio — 127.0.0.1 / localhost only):
-          <input type="text" id="smEp" value="${esc(cfg.endpoint || '')}" placeholder="http://127.0.0.1:11434/v1/chat/completions">
-        </label>
-        <label>Model name:
-          <input type="text" id="smModel" value="${esc(cfg.model || 'qwen2.5:1.5b')}" placeholder="qwen2.5:1.5b">
+      ${cfg.mode === 'local-llm' ? `<div style="margin-top:8px">
+        <label class="hint">Loopback Ollama / LM Studio URL (127.0.0.1 / localhost only):
+          <input type="text" id="smEp" value="${esc(cfg.endpoint || '')}" placeholder="http://127.0.0.1:11434/v1/chat/completions" style="width:100%;margin-top:4px">
         </label>
       </div>` : ''}
-      <div class="chat-log" id="smartLog">${turnsHtml}</div>
-      <form class="smart-form" id="smartForm">
-        <input type="text" id="smartIn" placeholder="Ask about a place, defunct station or old spelling…" autocomplete="off">
-        <button class="chip pri" type="submit" id="smartSend">Ask</button>
-      </form>`);
-
-    $('#smRule').onclick = () => { cfg.mode = 'rule'; SM.saveConfig(cfg); vSmart(); };
-    $('#smLocal').onclick = () => { cfg.mode = 'local-llm'; SM.saveConfig(cfg); vSmart(); };
-    const clr = $('#smClear');
-    if (clr) clr.onclick = () => { if (confirm('Clear saved Smart Search chat history on this device?')) { SM.clearHistory(); vSmart(); } };
-    const ep = $('#smEp'), md = $('#smModel');
+      <h3 style="margin:12px 0 6px;font-size:14px">On-Demand Model &amp; OCR Packs (SHA-256 verified)</h3>
+      <div id="modelList">${packsHtml}</div>
+      <div class="btns" style="margin-top:10px">
+        <button type="button" class="chip" id="btnOcrExport">Export OCR index (.rimocr)</button>
+        <button type="button" class="chip" id="btnOcrImport">Import OCR index (.rimocr)</button>
+      </div>
+    </div>`;
+  }
+  function wireSmartSettings(redraw) {
+    const SM = window.RIM_SMART;
+    if (!SM) return;
+    const cfg = SM.loadConfig();
+    const api = SM.nativeApi();
+    const acc = $('#smartAccept');
+    if (acc) acc.onclick = () => { cfg.accepted = true; SM.saveConfig(cfg); redraw(); };
+    const rBtn = $('#smRule'), lBtn = $('#smLocal'), clr = $('#smClear'), ep = $('#smEp');
+    if (rBtn) rBtn.onclick = () => { cfg.mode = 'rule'; SM.saveConfig(cfg); redraw(); };
+    if (lBtn) lBtn.onclick = () => { cfg.mode = 'local-llm'; SM.saveConfig(cfg); redraw(); };
+    if (clr) clr.onclick = () => { if (confirm('Clear saved Smart Search history on this device?')) { SM.clearHistory(); redraw(); } };
     if (ep) ep.onchange = () => {
       if (!SM.isLoopbackUrl(ep.value)) { toast('Refused: only loopback localhost/127.0.0.1 endpoints are allowed.', 5000); ep.value = cfg.endpoint; return; }
       cfg.endpoint = ep.value.trim(); SM.saveConfig(cfg);
     };
-    if (md) md.onchange = () => { cfg.model = md.value.trim() || 'qwen2.5:1.5b'; SM.saveConfig(cfg); };
-
-    const form = $('#smartForm');
-    if (form) form.onsubmit = async e => {
-      e.preventDefault();
-      const inp = $('#smartIn'), btn = $('#smartSend');
-      const q = (inp && inp.value || '').trim();
-      if (!q) return;
-      if (btn) btn.disabled = true;
-      const cur = SM.loadHistory();
-      cur.push({ role: 'user', text: q, at: Date.now() });
-      SM.saveHistory(cur);
-      const lookupFn = (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function')
-        ? (s, term) => window.RIM_DESKTOP.lookup(s, term)
-        : null;
-      const res = await SM.runSearch(q, { D, GR, lookup: lookupFn, mode: cfg.mode, endpoint: cfg.endpoint, model: cfg.model });
-      cur.push({ role: 'assistant', text: res.answer, cards: res.cards, sources: res.sourcesUsed, at: Date.now() });
-      SM.saveHistory(cur);
-      vSmart();
+    document.querySelectorAll('[data-model-tier]').forEach(b => {
+      b.onclick = () => { cfg.tier = b.dataset.modelTier; SM.saveConfig(cfg); toast('Active LLM tier set to ' + cfg.tier.toUpperCase(), 3000); redraw(); };
+    });
+    document.querySelectorAll('[data-model-dl]').forEach(b => {
+      b.onclick = async () => {
+        const id = b.dataset.modelDl;
+        if (!api) { toast('On-demand model downloads run in Desktop and Android ARM64 builds.', 5000); return; }
+        b.disabled = true; b.textContent = 'Downloading…';
+        try {
+          await api.modelDownload(id, '', p => {
+            if (p && p.total > 0) b.textContent = Math.round((p.bytes / p.total) * 100) + '% (' + (p.phase || 'downloading') + ')';
+          });
+          toast('Downloaded & SHA-256 verified: ' + id, 4000);
+          redraw();
+        } catch (e) {
+          toast('Download failed: ' + ST.errText(e), 6000);
+          b.disabled = false; b.textContent = 'Retry download';
+        }
+      };
+    });
+    document.querySelectorAll('[data-model-del]').forEach(b => {
+      b.onclick = async () => {
+        const id = b.dataset.modelDel;
+        if (!api) { toast('Model storage is managed in Desktop and Android ARM64 builds.', 4000); return; }
+        if (!confirm('Remove downloaded pack ' + id + ' from this device?')) return;
+        try { await api.modelDelete(id); toast('Removed ' + id, 3000); redraw(); } catch (e) { toast(ST.errText(e), 5000); }
+      };
+    });
+    const exp = $('#btnOcrExport'), imp = $('#btnOcrImport');
+    if (exp) exp.onclick = async () => {
+      if (!api) { toast('OCR export is available on Desktop and Android ARM64 builds.', 4000); return; }
+      try { const msg = await api.ocrExportBundle(Object.keys(ST.downloads()), 'retro-india-maps.rimocr'); toast('Exported: ' + msg, 5000); }
+      catch (e) { toast('Export: ' + ST.errText(e), 5000); }
     };
+    if (imp) imp.onclick = async () => {
+      if (!api) { toast('OCR import is available on Desktop and Android ARM64 builds.', 4000); return; }
+      const fn = prompt('Enter .rimocr bundle filename in exports folder:', 'retro-india-maps.rimocr');
+      if (!fn) return;
+      try { const rep = await api.ocrImportBundle(fn, Object.keys(D.byId)); toast(`Imported ${(rep.imported || []).length} sheet(s).`, 5000); }
+      catch (e) { toast('Import: ' + ST.errText(e), 5000); }
+    };
+  }
+  function vSmart() {
+    page(`<h1>Smart Search &amp; OCR</h1>${smartSettingsHtml()}`);
+    wireSmartSettings(vSmart);
   }
 
   /* ---------------- saved (offline) ---------------- */
@@ -668,7 +806,7 @@
   }
   function vAbout() {
     page(`<h1>Retro India Maps</h1><p class="sub">Version ${VERSION} · ${n0(D.sheets.length)} catalogued sheets · catalogue built ${esc(D.cat.built)}</p>
-      ${themePickerHtml()}<p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
+      ${themePickerHtml()}${smartSettingsHtml()}<p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
       <h2>Map collections</h2><div class="card"><table class="kv">${D.cat.sources.map(s => `<tr><td>${n0(s.count)}</td><td><b>${esc(s.title)}</b><br>${esc(s.holder)}<br>${ext(s.url)}<br><small>${esc(s.licence)} · ${esc(s.credit)}</small></td></tr>`).join('')}</table></div>
       <h2>Places &amp; Wikipedia</h2><p>Towns and railway stations: ${ext('https://www.geonames.org/', 'GeoNames')} (CC BY 4.0), plus a hand-made list of historic DHR sites with approximate positions. Summaries and pictures: ${ext('https://www.wikipedia.org/', 'Wikipedia')} contributors, CC BY-SA 4.0, fetched live and cached. Locator maps © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors.</p>
       <h2>How sheets are found</h2><p>Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>
@@ -676,6 +814,7 @@
       <h2>Copyright note</h2><p>The licence shown for each collection is the one given by whoever published the scan. Survey of India sheets from 1966 onward may still be under Government of India / Survey of India copyright whatever the scan's label says. The maps are here for personal and research use; reusing or republishing them is your own responsibility.</p>
       <h2>Privacy</h2><p>No accounts, no analytics, nothing collected by the developer. Your location is only used on the device to find sheets near you, as an approximate position that is not stored. To work, the app contacts OpenStreetMap (map tiles), EOX (satellite tiles, only in the “On satellite” view), Wikipedia and Wikimedia (summaries and pictures for the places you open), and Zenodo and UT Austin (only when you open or save a sheet). Those services see your IP address and what you asked for. Full details: ${ext('https://github.com/AeroGChronos/Retro-Maps/blob/main/PRIVACY.md', 'PRIVACY.md')}.</p>
       <h2>Software</h2><p>Open source, MIT, ${ext('https://github.com/AeroGChronos/Retro-Maps', 'source on GitHub')}. Uses ${ext('https://leafletjs.com', 'Leaflet')} (BSD-2), ${ST.desktop ? `${ext('https://tauri.app', 'Tauri')} (MIT/Apache-2.0, Rust) with the system web view (${ST.platform === 'Windows' ? 'Microsoft Edge WebView2' : ext('https://webkitgtk.org', 'WebKitGTK') + ' (LGPL-2.1)'}); its JPEG tile encoder is based in part on the work of the Independent JPEG Group` : `${ext('https://capacitorjs.com', 'Capacitor')} (MIT), AndroidX, Kotlin and Apache Cordova (Apache-2.0) and Google Play services Location`}. Licence details are in NOTICE.md in the repository.</p>`);
+    wireSmartSettings(vAbout);
   }
 
   /* ---------------- boot ---------------- */
