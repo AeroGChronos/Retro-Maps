@@ -73,7 +73,7 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 
 ### 2.0.0-beta.1: themes, smart search groundwork, and crash-safe OCR foundation (beta)
 * **Work in progress on `beta/2.0.0`** (1.3.3 remains the stable release for all users and the last feature release for 32-bit Android).
-* Brightened default theme plus Frutiger Aero (Bright/Dark), High Contrast (Bright/Dark), and Android 12+ Material You dynamic colors.
+* Themes: Frutiger Aero Bright (default), Frutiger Aero Dark, High Contrast (Bright/Dark), and Android 12+ Material You dynamic colors (Frutiger Aero fallback on older Android and desktop).
 * Keyless smart-search groundwork (Wikipedia, Wikidata, OSM Nominatim, DuckDuckGo Instant Answer fallback, local localhost Ollama/LM Studio, deterministic sheet resolver, saved chat with context meter).
 * Crash-safe OCR index schema (SQLite + FTS5) and `.rimocr` portable index bundle validation.
 

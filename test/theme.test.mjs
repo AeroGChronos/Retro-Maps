@@ -1,14 +1,16 @@
-// Theme system (2.0.0-beta Section 11): switching, persistence, Material You Monet injection & fallback.
+// Theme system (2.0.0-beta Section 11): Frutiger Aero Bright default, legacy "default" migration,
+// switching, persistence, Material You Monet injection & Frutiger Aero fallback, no stray old-palette chrome.
 // Run: node test/theme.test.mjs
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { ok, done } from './_t.mjs';
-const eq = (m, a, b) => ok(m, a === b, `${a} !== ${b}`);
+const eq = (m, a, b) => ok(m, a === b, a === b ? '' : a + ' !== ' + b);
+const THEME_IDS = ['aero-bright', 'aero-dark', 'hc-bright', 'hc-dark', 'material-you'];
 
 function makeEnv(opts = {}) {
   const store = new Map(Object.entries(opts.storage || {}));
   const props = new Map();
-  let metaColor = '#6b4626';
+  let metaColor = '#0b6fb8';
   const root = {
     dataset: {},
     style: {
@@ -40,19 +42,22 @@ function makeEnv(opts = {}) {
   return { T: ctx.RIM_THEME, root, props, store, getMeta: () => metaColor };
 }
 
-// 1. All 6 themes exist
+// 1. Exactly the 5 themes; the old "default" is gone
 {
   const { T } = makeEnv();
   const ids = T.THEMES.map(t => t.id);
-  eq('exposes all 6 required themes', ids.join(','), 'default,aero-bright,aero-dark,hc-bright,hc-dark,material-you');
-  ok('isValid accepts known themes and rejects unknown', T.isValid('aero-dark') && !T.isValid('neon-pink') && !T.isValid(null));
+  eq('exposes the 5 themes (old default removed)', ids.join(','), THEME_IDS.join(','));
+  eq('default theme is Frutiger Aero Bright', T.DEFAULT_THEME, 'aero-bright');
+  ok('isValid accepts known themes and rejects removed/unknown', T.isValid('aero-dark') && !T.isValid('default') && !T.isValid('neon-pink') && !T.isValid(null));
+  ok('theme.js loads in <head> and applies the theme itself', T.get() === 'aero-bright');
 }
 
-// 2. Switching and persistence
+// 2. First launch / unset preference -> Frutiger Aero Bright; switching and persistence
 {
   const { T, root, store, getMeta } = makeEnv();
-  eq('initial saved theme defaults to default', T.init(), 'default');
-  eq('root dataset.theme set to default', root.dataset.theme, 'default');
+  eq('unset preference defaults to aero-bright', T.init(), 'aero-bright');
+  eq('root dataset.theme set to aero-bright', root.dataset.theme, 'aero-bright');
+  eq('meta theme-color is aero blue', getMeta(), '#0b6fb8');
 
   await T.apply('aero-dark');
   eq('switch to aero-dark sets dataset.theme', root.dataset.theme, 'aero-dark');
@@ -65,14 +70,32 @@ function makeEnv(opts = {}) {
   eq('persists hc-bright in localStorage', store.get('rim.theme'), 'hc-bright');
 
   await T.apply('unknown-theme');
-  eq('invalid theme falls back to default', root.dataset.theme, 'default');
+  eq('invalid theme falls back to aero-bright', root.dataset.theme, 'aero-bright');
+  await T.apply('default');
+  eq('requesting removed "default" gives aero-bright', root.dataset.theme, 'aero-bright');
+  eq('removed "default" is never persisted', store.get('rim.theme'), 'aero-bright');
 }
 
-// 3. Restores persisted theme on init
+// 3. Restores persisted theme on init; migrates legacy "default" saved by the Phase 1 test APK
 {
-  const { T, root } = makeEnv({ storage: { 'rim.theme': 'aero-bright' } });
-  eq('init restores aero-bright from storage', T.init(), 'aero-bright');
-  eq('root dataset.theme restored', root.dataset.theme, 'aero-bright');
+  const { T, root } = makeEnv({ storage: { 'rim.theme': 'aero-dark' } });
+  eq('init restores aero-dark from storage', T.init(), 'aero-dark');
+  eq('root dataset.theme restored', root.dataset.theme, 'aero-dark');
+}
+{
+  const { T, root, store } = makeEnv({ storage: { 'rim.theme': 'default' } });
+  eq('saved legacy "default" migrates to aero-bright', T.getSaved(), 'aero-bright');
+  eq('migrated value rewritten in localStorage', store.get('rim.theme'), 'aero-bright');
+  eq('root dataset.theme is aero-bright after migration', root.dataset.theme, 'aero-bright');
+}
+{
+  const { T, store } = makeEnv({ storage: { 'rim.theme': 'hc-dark' } });
+  T.getSaved();
+  eq('other saved themes are left untouched', store.get('rim.theme'), 'hc-dark');
+}
+{
+  const { T } = makeEnv({ storage: { 'rim.theme': 'garbage' } });
+  eq('unknown saved value falls back to aero-bright', T.getSaved(), 'aero-bright');
 }
 
 // 4. Material You Android 12+ Monet token injection & cleanup
@@ -100,31 +123,86 @@ function makeEnv(opts = {}) {
   };
   const res = await T.apply('material-you', { plugin: fakePlugin });
   ok('Material You reports Monet supported & applied', res.monet.supported && res.monet.applied && res.monet.isDark);
+  eq('Monet keeps data-theme material-you', root.dataset.theme, 'material-you');
   eq('Monet injects --paper from neutral1_900', props.get('--paper'), '#121316');
   eq('Monet injects --brass from accent1_300', props.get('--brass'), '#a8c7fa');
+  eq('Monet injects chrome --bar-bg from neutral1_800', props.get('--bar-bg'), '#1f2126');
   eq('Monet sets dark colorScheme', root.dataset.colorScheme, 'dark');
 
   // Switching away clears inline Monet properties
-  await T.apply('default');
+  await T.apply('aero-bright');
   eq('switching away clears inline --paper', props.has('--paper'), false);
+  eq('switching away clears inline --bar-bg', props.has('--bar-bg'), false);
 }
 
-// 5. Material You fallback on Android < 12 / desktop
+// 5. Material You fallback on Android < 12 / desktop -> Frutiger Aero Bright/Dark by system setting
 {
-  const { T, root, props } = makeEnv({ prefersDark: true });
+  const { T, root, props, store, getMeta } = makeEnv({ prefersDark: true });
   const unsupportedPlugin = { async getColors() { return { supported: false, isDark: true }; } };
   const res = await T.apply('material-you', { plugin: unsupportedPlugin });
   ok('Material You fallback reports supported=false cleanly', !res.monet.supported && !res.monet.applied);
+  eq('choice stays material-you', res.theme, 'material-you');
+  eq('material-you persisted as the choice', store.get('rim.theme'), 'material-you');
+  eq('fallback renders Frutiger Aero Dark on a dark system', root.dataset.theme, 'aero-dark');
   eq('Material You fallback uses prefers-color-scheme dark', root.dataset.colorScheme, 'dark');
+  eq('fallback meta theme-color is aero dark', getMeta(), '#0a2238');
   eq('no inline Monet vars injected on fallback', props.size, 0);
 }
+{
+  const { T, root, getMeta } = makeEnv({ prefersDark: false });
+  await T.apply('material-you'); // no plugin at all (desktop / web)
+  eq('fallback renders Frutiger Aero Bright on a light system', root.dataset.theme, 'aero-bright');
+  eq('fallback meta theme-color is aero bright', getMeta(), '#0b6fb8');
+}
+{
+  const { T, root } = makeEnv({ prefersDark: true });
+  const failing = { async getColors() { throw new Error('boom'); } };
+  await T.apply('material-you', { plugin: failing });
+  eq('plugin error falls back to Frutiger Aero Dark', root.dataset.theme, 'aero-dark');
+}
 
-// 6. Static checks on CSS and Android plugin registration
+// 6. Static checks: index.html first paint, CSS palettes, no stray old-palette chrome, Android plugin
 {
   const css = fs.readFileSync('www/css/app.css', 'utf8');
-  for (const id of ['aero-bright', 'aero-dark', 'hc-bright', 'hc-dark', 'material-you']) {
-    ok(`app.css defines [data-theme="${id}"]`, css.includes(`[data-theme="${id}"]`));
+  for (const id of THEME_IDS) ok('app.css defines [data-theme=' + id + ']', css.includes('[data-theme="' + id + '"]'));
+  ok('app.css has no [data-theme="default"] rule', !css.includes('[data-theme="default"]'));
+  ok('app.css no longer follows the system dark mode for an old default palette', !/prefers-color-scheme:\s*dark/.test(css));
+
+  const html = fs.readFileSync('www/index.html', 'utf8');
+  ok('index.html starts with data-theme="aero-bright"', /<html[^>]*\sdata-theme="aero-bright"/.test(html));
+  ok('index.html meta theme-color is aero blue', html.includes('<meta name="theme-color" content="#0b6fb8">'));
+  const head = html.slice(0, html.indexOf('</head>'));
+  ok('theme.js is loaded in <head> (before first paint)', head.includes('<script src="js/theme.js"><\/script>') && html.split('js/theme.js').length === 2);
+
+  // Old parchment/sepia palette colors (1.3.x and the Phase 1 "brightened default") must not appear anywhere in app chrome.
+  const OLD = ['#f3e7c9', '#e9d8ae', '#fbf4e0', '#e8dcbc', '#d3bf90', '#5b3a1e', '#4a2f17', '#3b2a1a', '#2b2015', '#33251a',
+    '#faf2df', '#f0e2c2', '#fffcf5', '#d8c49a', '#6b4626', '#744d2b', '#5c3b1e', '#684323', '#825831', '#efe0bf', '#fff9ec',
+    '#2d2217', '#3d2f20', '#35281c', '#33271a', '#241b12', '#eadcbc', '#f7efdc', '#5b4b3a', '#6e4a28', '#d9c79c'];
+  const files = ['www/css/app.css', 'www/index.html', ...fs.readdirSync('www/js').filter(f => f.endsWith('.js')).map(f => 'www/js/' + f)];
+  const hits = [];
+  for (const f of files) {
+    const src = fs.readFileSync(f, 'utf8').toLowerCase();
+    for (const c of OLD) if (src.includes(c)) hits.push(f + ': ' + c);
   }
+  ok('no old brown/sepia palette colors left in www CSS, HTML or JS', hits.length === 0, hits.join('; '));
+
+  // Search bar and primary chrome take their colors from theme tokens.
+  const rule = sel => {
+    const re = new RegExp('(?:^|\\n)\\s*' + sel.replace(/[.*+?^\${}()|[\]\\#]/g, '\\$&') + '\\{([^}]*)\\}');
+    const m = re.exec(css);
+    return m ? m[1] : '';
+  };
+  ok('#q (search bar) background uses var(--input-bg)', /background:var\(--input-bg\)/.test(rule('#q')));
+  ok('.filter background uses var(--input-bg)', /background:var\(--input-bg\)/.test(rule('.filter')));
+  for (const [sel, v] of [['#toast', '--toast-bg'], ['.ovbar', '--bar-bg'], ['.ovbar.tools', '--bar-bg'], ['.coordbox', '--card-bg'],
+    ['#viewer', '--viewer-bg'], ['#vMap', '--viewer-bg'], ['.leaflet-container', '--map-bg'], ['#loc', '--map-bg'], ['.vHead', '--top-bg']]) {
+    ok(sel + ' background uses var(' + v + ')', rule(sel).includes('background:var(' + v + ')'), rule(sel));
+  }
+  for (const id of THEME_IDS) {
+    const block = new RegExp(':root\\[data-theme="' + id + '"\\]\\{([^}]*)\\}').exec(css);
+    ok(id + ' defines --input-bg and chrome tokens', !!block && ['--input-bg', '--map-bg', '--viewer-bg', '--toast-bg', '--bar-bg'].every(v => block[1].includes(v + ':')));
+  }
+
   const mainAct = fs.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/MainActivity.java', 'utf8');
   ok('MainActivity registers MaterialYouPlugin', mainAct.includes('registerPlugin(MaterialYouPlugin.class)'));
   const pluginJava = fs.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/MaterialYouPlugin.java', 'utf8');

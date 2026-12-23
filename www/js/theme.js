@@ -1,43 +1,54 @@
 /* Retro India Maps — Theme manager (2.0.0-beta, MIT)
-   Pure CSS custom properties + optional Android 12+ Material You Monet token bridge. */
+   Pure CSS custom properties + optional Android 12+ Material You Monet token bridge.
+   Default theme: Frutiger Aero · Bright. The old parchment "default" theme was removed. */
 (function (G) {
   'use strict';
   const STORAGE_KEY = 'rim.theme';
   const THEMES = Object.freeze([
-    {id: 'default', label: 'Default (Brightened)', group: 'Classic', desc: 'Brighter parchment & sepia palette, keeping the classic map look.'},
-    {id: 'aero-bright', label: 'Frutiger Aero · Bright', group: 'Frutiger Aero', desc: 'Sleek translucent sky-glass panels with crisp map legibility.'},
+    {id: 'aero-bright', label: 'Frutiger Aero · Bright', group: 'Frutiger Aero', desc: 'Default. Sleek translucent sky-glass panels with crisp map legibility.'},
     {id: 'aero-dark', label: 'Frutiger Aero · Dark', group: 'Frutiger Aero', desc: 'Deep oceanic glass panels with luminous cyan highlights.'},
     {id: 'hc-bright', label: 'High Contrast · Bright', group: 'Accessibility', desc: 'Pure white surfaces, black ink, bold borders and focus rings.'},
     {id: 'hc-dark', label: 'High Contrast · Dark', group: 'Accessibility', desc: 'Pure black surfaces, white ink, high-visibility accents.'},
-    {id: 'material-you', label: 'Material You', group: 'System', desc: 'Blends with your phone wallpaper colors on Android 12+ (clean system fallback on desktop).'},
+    {id: 'material-you', label: 'Material You', group: 'System', desc: 'Blends with your phone wallpaper colors on Android 12+ (falls back to Frutiger Aero on older Android and desktop).'},
   ]);
   const VALID = new Set(THEMES.map(t => t.id));
+  const DEFAULT_THEME = 'aero-bright';
+  // Saved ids from the earlier Phase 1 build that no longer exist -> migrate to the new default.
+  const LEGACY = Object.freeze({default: DEFAULT_THEME});
   const META_COLORS = {
-    'default': '#6b4626',
     'aero-bright': '#0b6fb8',
     'aero-dark': '#0a2238',
     'hc-bright': '#000000',
     'hc-dark': '#000000',
-    'material-you': '#5b4b3a',
   };
   const MONET_VARS = [
     '--paper', '--paper2', '--paper3', '--ink', '--sepia', '--red', '--brass',
     '--green', '--line', '--mute', '--top-bg', '--top-ink', '--tab-bg',
     '--tab-ink', '--tab-on-bg', '--tab-on-ink', '--card-bg', '--chip-bg',
     '--chip-ink', '--input-bg', '--input-border', '--focus-ring',
+    '--map-bg', '--viewer-bg', '--toast-bg', '--toast-ink', '--bar-bg', '--bar-ink',
   ];
 
   function isValid(id) { return typeof id === 'string' && VALID.has(id); }
+  function isLegacy(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(LEGACY, id); }
 
-  function getSaved() {
-    try {
-      const v = G.localStorage && G.localStorage.getItem(STORAGE_KEY);
-      return isValid(v) ? v : 'default';
-    } catch (_) { return 'default'; }
+  // Maps any stored/requested id to a theme that exists: legacy ids migrate, unknown/unset -> default.
+  function normalize(id) {
+    if (isLegacy(id)) return LEGACY[id];
+    return isValid(id) ? id : DEFAULT_THEME;
   }
 
   function save(id) {
     try { if (G.localStorage) G.localStorage.setItem(STORAGE_KEY, id); } catch (_) {}
+  }
+
+  function getSaved() {
+    try {
+      const v = G.localStorage && G.localStorage.getItem(STORAGE_KEY);
+      const id = normalize(v);
+      if (isLegacy(v)) save(id); // rewrite "default" -> "aero-bright" once
+      return id;
+    } catch (_) { return DEFAULT_THEME; }
   }
 
   function clearMonetVars(root) {
@@ -72,6 +83,12 @@
       '--input-bg': t.neutral1_900 || '#141318',
       '--input-border': t.accent1_300 || '#9ecaff',
       '--focus-ring': t.accent1_300 || '#9ecaff',
+      '--map-bg': t.neutral1_800 || '#24222a',
+      '--viewer-bg': t.neutral1_900 || '#141318',
+      '--toast-bg': t.neutral1_800 || '#24222a',
+      '--toast-ink': t.neutral1_50 || '#f3eff7',
+      '--bar-bg': t.neutral1_800 || '#201e26',
+      '--bar-ink': t.neutral1_50 || '#f3eff7',
     } : {
       '--paper': t.neutral1_10 || '#fcf8f5',
       '--paper2': t.neutral2_100 || '#ebe4dd',
@@ -95,6 +112,12 @@
       '--input-bg': '#ffffff',
       '--input-border': t.accent1_500 || '#6876b5',
       '--focus-ring': t.accent1_600 || '#4f5b93',
+      '--map-bg': t.neutral2_100 || '#ebe4dd',
+      '--viewer-bg': t.neutral1_900 || '#1d1b1a',
+      '--toast-bg': t.accent1_600 || '#4f5b93',
+      '--toast-ink': '#ffffff',
+      '--bar-bg': t.accent1_600 || '#4f5b93',
+      '--bar-ink': '#ffffff',
     };
     for (const [k, v] of Object.entries(map)) {
       if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) root.style.setProperty(k, v);
@@ -115,44 +138,69 @@
     catch (_) { return null; }
   }
 
-  let current = 'default';
+  function prefersDark() {
+    try { return !!(G.matchMedia && G.matchMedia('(prefers-color-scheme: dark)').matches); }
+    catch (_) { return false; }
+  }
+
+  let current = DEFAULT_THEME;
   let monetStatus = {supported: false, applied: false, isDark: false};
+  let seq = 0;
+
+  // Material You without Monet colors (desktop, Android < 12, plugin error): render Frutiger Aero,
+  // Bright or Dark to match the system light/dark setting. The saved choice stays "material-you".
+  function materialYouFallback(root) {
+    const dark = prefersDark();
+    const fb = dark ? 'aero-dark' : 'aero-bright';
+    if (root) {
+      root.dataset.theme = fb;
+      root.dataset.colorScheme = dark ? 'dark' : 'light';
+    }
+    return META_COLORS[fb];
+  }
 
   async function apply(id, opts) {
-    const next = isValid(id) ? id : 'default';
+    const next = normalize(id);
+    const mine = ++seq;
     current = next;
     if (!opts || opts.persist !== false) save(next);
     const root = G.document && G.document.documentElement;
     if (root) {
       root.dataset.theme = next;
       clearMonetVars(root);
-      const prefersDark = !!(G.matchMedia && G.matchMedia('(prefers-color-scheme: dark)').matches);
-      root.dataset.colorScheme = (next === 'aero-dark' || next === 'hc-dark' || (next === 'material-you' && prefersDark)) ? 'dark' : 'light';
+      const dark = prefersDark();
+      root.dataset.colorScheme = (next === 'aero-dark' || next === 'hc-dark' || (next === 'material-you' && dark)) ? 'dark' : 'light';
     }
     monetStatus = {supported: false, applied: false, isDark: false};
-    let metaColor = META_COLORS[next] || META_COLORS['default'];
+    let metaColor = META_COLORS[next] || META_COLORS[DEFAULT_THEME];
     if (next === 'material-you') {
+      metaColor = materialYouFallback(root);
       const plugin = (opts && opts.plugin) || getMaterialYouPlugin();
       if (plugin && typeof plugin.getColors === 'function') {
         try {
           const res = await plugin.getColors();
-          if (current === 'material-you' && res && res.supported) {
+          if (mine !== seq || current !== 'material-you') return {theme: current, monet: monetStatus};
+          if (res && res.supported) {
+            if (root) root.dataset.theme = 'material-you';
             const ok = applyMonetTokens(root, res);
             monetStatus = {supported: true, applied: ok, isDark: !!res.isDark};
             if (root) root.dataset.colorScheme = res.isDark ? 'dark' : 'light';
+            metaColor = META_COLORS[res.isDark ? 'aero-dark' : 'aero-bright'];
             if (res.tokens) metaColor = res.isDark ? (res.tokens.neutral1_800 || metaColor) : (res.tokens.accent1_600 || metaColor);
           }
-        } catch (_) { /* fall back to CSS material-you fallback tokens */ }
+        } catch (_) { /* stays on the Frutiger Aero fallback */ }
       }
     }
     setMetaThemeColor(metaColor);
     return {theme: current, monet: monetStatus};
   }
 
+  let started = false;
   function init() {
     const saved = getSaved();
     apply(saved, {persist: false});
-    if (G.matchMedia) {
+    if (!started && G.matchMedia) {
+      started = true;
       try {
         const mq = G.matchMedia('(prefers-color-scheme: dark)');
         const onChange = () => { if (current === 'material-you') apply('material-you', {persist: false}); };
@@ -165,11 +213,16 @@
   G.RIM_THEME = Object.freeze({
     THEMES,
     STORAGE_KEY,
+    DEFAULT_THEME,
     isValid,
+    normalize,
     get: () => current || getSaved(),
     getSaved,
     apply,
     init,
     monetStatus: () => Object.assign({}, monetStatus),
   });
+
+  // Loaded in <head>: apply the saved theme before the first paint (no flash of another palette).
+  if (G.document && G.document.documentElement) init();
 })(typeof window !== 'undefined' ? window : globalThis);
