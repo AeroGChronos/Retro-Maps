@@ -106,8 +106,13 @@ impl OcrSupervisor {
         self.root.join("models").join("bin").join(bin)
     }
 
+    /// models/ocr-ppocrv5/ holding ch_PP-OCRv5_det_mobile.onnx, en_PP-OCRv5_rec_mobile.onnx, ppocrv5_en_dict.txt
     pub fn model_pack_path(&self) -> PathBuf {
-        self.root.join("models").join("ppocrv5-latin-onnx.zip")
+        crate::models::ocr_pack_dir(&self.root)
+    }
+
+    pub fn model_pack_installed(&self) -> bool {
+        crate::models::ocr_pack_installed(&self.root)
     }
 
     pub fn open_db(&self) -> Result<OcrIndex, String> {
@@ -139,7 +144,7 @@ impl OcrSupervisor {
             queued_sheets: st.queued_sheets,
             crashes: st.crashes,
             worker_installed: self.worker_binary().is_file(),
-            model_installed: self.model_pack_path().is_file(),
+            model_installed: self.model_pack_installed(),
             wifi_only_default: true,
             last_error: st.last_error,
         }

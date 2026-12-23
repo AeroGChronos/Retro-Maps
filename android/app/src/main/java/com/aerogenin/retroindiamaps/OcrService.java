@@ -142,8 +142,7 @@ public class OcrService extends Service {
             lastError = "Saved scan file not found";
             return;
         }
-        File modelPack = new File(ModelManagerPlugin.modelsDir(this), "ppocrv5-latin-onnx.zip");
-        if (!modelPack.isFile()) {
+        if (!ModelManagerPlugin.ocrPackInstalled(this)) {
             lastError = "PaddleOCR PP-OCRv5 pack not downloaded yet. Download it in About -> Settings.";
             return;
         }

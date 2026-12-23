@@ -511,8 +511,8 @@
       tier: null,
       label: 'PaddleOCR PP-OCRv5 Latin ONNX Pack',
       licence: 'Apache-2.0',
-      approxBytes: 13600000,
-      warning: 'Native ONNX Runtime pack (~13 MB) for crash-safe full-resolution tiled text reading on SoI & AMS sheets.',
+      approxBytes: 12693343,
+      warning: 'Native ONNX Runtime pack (~12.7 MB: detector, English recogniser, dictionary) for crash-safe full-resolution tiled text reading on SoI & AMS sheets.',
     }),
   ]);
 

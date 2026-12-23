@@ -29,15 +29,19 @@ pub const LOOKUP_HOSTS: [&str; 6] = [
     "maps.lib.utexas.edu",
 ];
 /// Allowlisted HTTPS hosts for on-demand LLM model, OCR pack, and desktop sidecar downloads (2.0.0-beta).
-pub const MODEL_HOSTS: [&str; 7] = [
+pub const MODEL_HOSTS: [&str; 5] = [
     "huggingface.co",
-    "cdn-lfs.hf.co",
-    "cdn-lfs-us-1.hf.co",
-    "cdn-lfs-eu-1.hf.co",
+    "hf.co",
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
+/// Hugging Face serves model files from regional CDN hosts under hf.co
+/// (e.g. us.aws.cdn.hf.co, *.cdn.hf.co, *.xethub.hf.co). Only a real subdomain of
+/// hf.co matches: the leading dot stops suffix spoofs such as "evilhf.co".
+pub fn is_model_host(h: &str) -> bool {
+    MODEL_HOSTS.contains(&h) || (h.len() > 6 && h.ends_with(".hf.co"))
+}
 /// Maximum size for a single on-demand model/sidecar pack (4 GB).
 pub const MODEL_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Response size cap for lookup and local-LLM JSON responses (2 MB).
@@ -123,7 +127,7 @@ pub fn is_lookup_url(u: &str) -> bool {
 }
 
 pub fn is_model_download_url(u: &str) -> bool {
-    https_host(u).is_some_and(|h| MODEL_HOSTS.contains(&h.as_str()))
+    https_host(u).is_some_and(|h| is_model_host(&h))
 }
 
 pub fn check_model_id(id: &str) -> bool {
@@ -925,5 +929,33 @@ mod tests {
         assert!(!is_loopback_llm_url("http://localhost.evil.com:11434/v1/models"));
         assert!(!is_loopback_llm_url("http://user:pass@127.0.0.1:11434/v1/models"));
         assert!(!is_loopback_llm_url("https://127.0.0.1:11434/v1/models"));
+    }
+
+    #[test]
+    fn model_download_hosts_allow_hf_cdn_subdomains_only_over_https() {
+        for u in [
+            "https://huggingface.co/Qwen/x.gguf",
+            "https://hf.co/x",
+            "https://us.aws.cdn.hf.co/xet-bridge-us/abc",
+            "https://cas-bridge.xethub.hf.co/x",
+            "https://cdn-lfs-us-1.hf.co/x",
+            "https://github.com/a/b",
+            "https://objects.githubusercontent.com/x",
+            "https://release-assets.githubusercontent.com/x",
+        ] {
+            assert!(is_model_download_url(u), "{u}");
+        }
+        for u in [
+            "http://us.aws.cdn.hf.co/x",
+            "https://evilhf.co/x",
+            "https://hf.co.evil.com/x",
+            "https://xhf.co/x",
+            "https://evil.com/.hf.co",
+            "https://user@us.aws.cdn.hf.co/x",
+            "https://us.aws.cdn.hf.co:8443/x",
+            "https://modelscope.cn/x",
+        ] {
+            assert!(!is_model_download_url(u), "{u}");
+        }
     }
 }
