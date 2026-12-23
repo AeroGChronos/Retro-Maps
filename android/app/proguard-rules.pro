@@ -24,3 +24,6 @@
 # every plugin class name; their @PluginMethod methods are kept by Capacitor's own rules.
 -keep class * extends com.getcapacitor.Plugin { *; }
 -keep class com.aerogenin.retroindiamaps.** { *; }
+
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

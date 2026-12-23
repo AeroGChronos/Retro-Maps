@@ -27,6 +27,17 @@
 
         </activity>
 
+        <service
+            android:name=".LlmService"
+            android:exported="false"
+            android:process=":llm" />
+
+        <service
+            android:name=".OcrService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":ocr" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -58,6 +69,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 1.3.2: the GPS "you are here" dot needs precise location, so FINE is requested on every Android version.
          Android asks the user (precise / approximate / deny). Location is used only on the device. -->
