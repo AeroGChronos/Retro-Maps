@@ -9,6 +9,7 @@
 
 mod download;
 mod lookup;
+mod ocr_index;
 mod policy;
 mod tiles;
 mod trim;

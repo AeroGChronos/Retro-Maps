@@ -27,6 +27,9 @@ open = "5"
 zune-jpeg = "0.5.15"
 zune-core = "0.5.4"
 jpeg-encoder = "0.6.1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 
 # TLS for scan downloads: the system's own Schannel on Windows; rustls with the system's CA store elsewhere.
 [target.'cfg(windows)'.dependencies]
