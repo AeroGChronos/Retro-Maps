@@ -275,3 +275,25 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 .confirm-card{border-left:4px solid var(--accent)}
 .model-row{padding:10px 0;border-top:1px solid var(--line)}
 .model-row:first-child{border-top:0;padding-top:4px}
+
+/* 2.0.0-beta: Model Manager download status, live progress and inline errors (theme variables only) */
+.model-status{margin:6px 0 2px}
+.mm-badge{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:10px;border:1px solid var(--line);background:var(--paper2);color:var(--ink)}
+.mm-badge.ok{background:var(--green);border-color:var(--green);color:var(--paper3)}
+.mm-badge.warn{background:var(--paper3);border-color:var(--brass);color:var(--ink);box-shadow:inset 3px 0 0 var(--brass)}
+.mm-badge.paused{background:var(--paper3);border-color:var(--sepia);color:var(--sepia)}
+.mm-badge.busy{background:var(--sepia);border-color:var(--sepia);color:var(--paper3)}
+.dl-panel{margin:6px 0 4px}
+.dl-track{height:10px;border-radius:6px;background:var(--paper2);border:1px solid var(--line);overflow:hidden}
+.dl-fill{height:100%;background:var(--green);transition:width .2s ease}
+.dl-fill.indeterminate{width:100%!important;background:linear-gradient(90deg,var(--paper2) 0%,var(--brass) 40%,var(--green) 50%,var(--brass) 60%,var(--paper2) 100%);background-size:200% 100%;animation:dl-shimmer 1.2s linear infinite}
+@keyframes dl-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.dl-fill.indeterminate{animation-duration:3s}}
+.dl-line{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;font-size:13px;color:var(--ink);font-variant-numeric:tabular-nums}
+.dl-line .dl-cancel{flex:none;padding:2px 10px}
+.dl-error{margin:6px 0;padding:6px 10px;border-radius:8px;border:1px solid var(--red);border-left-width:4px;background:var(--paper3);color:var(--ink);font-size:13.5px}
+.dl-error .chip{margin-left:6px}
+.dl-notice{margin:6px 0;padding:4px 10px;border-radius:8px;background:var(--paper2);font-size:13px}
+.dl-notice.ok{color:var(--green);font-weight:600}
+.dl-notice.bad{color:var(--red);font-weight:600}
+.model-actions .chip[disabled]{opacity:.55;cursor:default}

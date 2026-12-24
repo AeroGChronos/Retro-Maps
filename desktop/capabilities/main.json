@@ -21,6 +21,7 @@
     "allow-model-download",
     "allow-model-cancel",
     "allow-model-delete",
+    "allow-model-verify",
     "allow-llm-status",
     "allow-llm-start",
     "allow-llm-stop",

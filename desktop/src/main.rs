@@ -384,6 +384,21 @@ async fn model_download(
 }
 
 #[tauri::command]
+async fn model_verify(
+    webview: Webview,
+    rim: State<'_, Rim>,
+    id: String,
+    on_progress: Channel<models::ModelProgress>,
+) -> Result<models::VerifyResult, String> {
+    guard_app(&webview)?;
+    rim.models
+        .verify(&id, |p| {
+            let _ = on_progress.send(p);
+        })
+        .await
+}
+
+#[tauri::command]
 async fn model_cancel(webview: Webview, rim: State<'_, Rim>, id: String) -> Result<bool, String> {
     guard_app(&webview)?;
     Ok(rim.models.cancel(&id))
@@ -695,7 +710,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, llm_local, model_list, model_download, model_cancel, model_delete, llm_status, llm_start, llm_stop, llm_chat, ocr_status, ocr_cancel, ocr_scan_sheet, ocr_scan_area, ocr_search, ocr_export_bundle, ocr_import_bundle])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, llm_local, model_list, model_download, model_cancel, model_delete, model_verify, llm_status, llm_start, llm_stop, llm_chat, ocr_status, ocr_cancel, ocr_scan_sheet, ocr_scan_area, ocr_search, ocr_export_bundle, ocr_import_bundle])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";

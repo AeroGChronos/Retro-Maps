@@ -516,17 +516,221 @@
     }),
   ]);
 
+  // ---- Model download progress tracking (2.0.0-beta): shared by Android (Capacitor events) and Desktop (Tauri channel) ----
+  // activeDownloads[id] = { id, kind: 'download'|'verify', bytes, total, phase, fileIndex, fileCount, fileName,
+  //                         speedBps, etaSec, startedAt, lastBytes, lastAt, error }
+  // It lives at module level, so leaving and returning to #/about keeps showing live progress, speed and Cancel.
+  const activeDownloads = Object.create(null);
+  const modelErrors = Object.create(null);     // id -> last readable error (shown inline until retry/dismiss)
+  const modelNotices = Object.create(null);    // id -> last verify result text
+  const progressSubscribers = new Set();
+  let androidProgressBound = false;
+  const clock = () => Date.now();
+
+  function notifyProgressSubscribers(id) {
+    for (const cb of Array.from(progressSubscribers)) { try { cb(id, activeDownloads[id] || null); } catch (_) { /* ignore UI errors */ } }
+  }
+
+  function beginActive(id, kind, phase) {
+    const t = clock();
+    activeDownloads[id] = {
+      id, kind, bytes: 0, total: 0, phase, fileIndex: 1, fileCount: 1, fileName: '',
+      speedBps: 0, etaSec: null, startedAt: t, lastBytes: 0, lastAt: t, error: null, cancelRequested: false,
+    };
+    notifyProgressSubscribers(id);
+    return activeDownloads[id];
+  }
+
+  /** Merge one native progress event into the active-downloads map (multiplexed by ev.id). */
+  function ingestModelProgress(ev) {
+    if (!ev || !ev.id) return null;
+    const id = String(ev.id);
+    const phase = String(ev.phase || 'downloading');
+    const t = clock();
+    let a = activeDownloads[id];
+    if (!a) {
+      // Native download still running after a page reload, or verify started natively.
+      a = beginActive(id, phase === 'verifying' ? 'verify' : 'download', phase);
+    }
+    const bytes = Math.max(0, Number(ev.bytes) || 0);
+    const total = Math.max(0, Number(ev.total) || 0);
+    if (phase === 'downloading') {
+      const dt = (t - a.lastAt) / 1000;
+      if (bytes < a.lastBytes) { a.speedBps = 0; a.lastBytes = bytes; a.lastAt = t; }   // restarted from byte 0
+      else if (dt >= 0.15) {
+        const inst = (bytes - a.lastBytes) / dt;
+        a.speedBps = a.speedBps > 0 ? a.speedBps * 0.7 + inst * 0.3 : inst;
+        a.lastBytes = bytes; a.lastAt = t;
+      }
+    } else if (a.phase !== phase) {
+      a.lastBytes = bytes; a.lastAt = t;
+    }
+    a.bytes = bytes;
+    if (total > 0) a.total = total;
+    a.phase = phase;
+    if (ev.fileIndex != null) a.fileIndex = Number(ev.fileIndex) || 1;
+    if (ev.fileCount != null) a.fileCount = Number(ev.fileCount) || 1;
+    if (ev.fileName != null) a.fileName = String(ev.fileName);
+    a.etaSec = a.speedBps > 0 && a.total > a.bytes ? (a.total - a.bytes) / a.speedBps : null;
+    if (phase === 'done' || phase === 'cancelled' || (phase === 'error' && a.kind === 'download') || phase === 'verified') {
+      // Terminal phases are reflected by modelList(); drop the live entry.
+      if (phase !== 'error') delete activeDownloads[id];
+    }
+    notifyProgressSubscribers(id);
+    return activeDownloads[id] || null;
+  }
+
+  function endActive(id) {
+    if (activeDownloads[id]) { delete activeDownloads[id]; notifyProgressSubscribers(id); }
+  }
+
+  /** Subscribe once to Android ModelManager "progress" events (idempotent). */
+  function bindAndroidProgress(mm) {
+    if (androidProgressBound || !mm || typeof mm.addListener !== 'function') return false;
+    androidProgressBound = true;
+    try {
+      const h = mm.addListener('progress', ev => ingestModelProgress(ev));
+      if (h && typeof h.catch === 'function') h.catch(() => { androidProgressBound = false; });
+    } catch (_) { androidProgressBound = false; }
+    return androidProgressBound;
+  }
+
+  function subscribeModelProgress(cb) {
+    if (typeof cb !== 'function') return () => {};
+    progressSubscribers.add(cb);
+    return () => { progressSubscribers.delete(cb); };
+  }
+
+  function errText(e) {
+    const m = e && e.message ? e.message : e;
+    return String(m == null ? 'unknown error' : m);
+  }
+
+  /** Adds tracked download/verify/cancel wrappers to a platform API. */
+  function withDownloadTracking(api, androidMM) {
+    if (androidMM) bindAndroidProgress(androidMM);
+    const rawDownload = api.modelDownload;
+    const rawVerify = api.modelVerify;
+    const rawCancel = api.modelCancel;
+    const rawDelete = api.modelDelete;
+    api.modelDownload = (id, sha, cb) => {
+      id = String(id);
+      if (androidMM) bindAndroidProgress(androidMM);
+      if (activeDownloads[id]) return Promise.reject(new Error('Download already in progress'));
+      delete modelErrors[id]; delete modelNotices[id];
+      beginActive(id, 'download', 'connecting');
+      const onP = p => { if (p) ingestModelProgress(Object.assign({}, p, { id: p.id || id })); if (typeof cb === 'function') { try { cb(p); } catch (_) {} } };
+      let pr;
+      try { pr = rawDownload(id, sha || '', onP); } catch (e) { pr = Promise.reject(e); }
+      return Promise.resolve(pr).then(res => { endActive(id); notifyProgressSubscribers(id); return res; }, e => {
+        endActive(id);
+        const msg = errText(e);
+        if (/cancel/i.test(msg)) delete modelErrors[id]; else modelErrors[id] = msg;
+        notifyProgressSubscribers(id);
+        throw e;
+      });
+    };
+    api.modelVerify = id => {
+      id = String(id);
+      if (typeof rawVerify !== 'function') return Promise.reject(new Error('Verification is not available on this platform'));
+      if (activeDownloads[id]) return Promise.reject(new Error('Pack is busy; wait for the current operation to finish'));
+      delete modelNotices[id];
+      beginActive(id, 'verify', 'verifying');
+      const onP = p => { if (p) ingestModelProgress(Object.assign({}, p, { id: p.id || id, phase: p.phase || 'verifying' })); };
+      let pr;
+      try { pr = rawVerify(id, onP); } catch (e) { pr = Promise.reject(e); }
+      return Promise.resolve(pr).then(res => {
+        endActive(id);
+        if (res && res.ok) { delete modelErrors[id]; modelNotices[id] = { ok: true, text: 'SHA-256 matches the pinned upstream hash.' }; }
+        else modelNotices[id] = { ok: false, text: (res && res.error) || 'SHA-256 verification failed.' };
+        notifyProgressSubscribers(id);
+        return res;
+      }, e => { endActive(id); modelNotices[id] = { ok: false, text: errText(e) }; notifyProgressSubscribers(id); throw e; });
+    };
+    api.modelCancel = id => {
+      id = String(id);
+      if (activeDownloads[id]) { activeDownloads[id].cancelRequested = true; activeDownloads[id].phase = 'cancelling'; notifyProgressSubscribers(id); }
+      return Promise.resolve(rawCancel(id));
+    };
+    api.modelDelete = id => Promise.resolve(rawDelete(id)).then(r => { delete modelErrors[String(id)]; delete modelNotices[String(id)]; return r; });
+    api.onModelProgress = subscribeModelProgress;
+    api.activeDownloads = () => activeDownloads;
+    api.modelErrors = () => modelErrors;
+    api.modelNotices = () => modelNotices;
+    api.clearModelError = id => { delete modelErrors[String(id)]; delete modelNotices[String(id)]; };
+    return api;
+  }
+
+  // ---- Formatting helpers for the Model Manager UI ----
+  function formatDlBytes(b) {
+    b = Number(b) || 0;
+    if (b >= 1e9) return (b / 1e9).toFixed(2) + ' GB';
+    if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB';
+    if (b >= 1e3) return (b / 1e3).toFixed(1) + ' KB';
+    return Math.round(b) + ' B';
+  }
+  function formatEta(sec) {
+    if (sec == null || !Number.isFinite(sec) || sec < 0) return '';
+    sec = Math.round(sec);
+    if (sec < 60) return '~' + sec + 's left';
+    const m = Math.floor(sec / 60), s = sec % 60;
+    if (m < 60) return '~' + m + 'm ' + String(s).padStart(2, '0') + 's left';
+    const h = Math.floor(m / 60);
+    return '~' + h + 'h ' + String(m % 60).padStart(2, '0') + 'm left';
+  }
+  function shortSha(s) {
+    s = String(s || '');
+    return s.length >= 12 ? s.slice(0, 8) + '…' : s;
+  }
+  function shortFileLabel(name) {
+    name = String(name || '');
+    if (/dict/.test(name)) return 'dict';
+    if (/_det/.test(name)) return 'det';
+    if (/_rec/.test(name)) return 'rec';
+    return name;
+  }
+  /** One live status line for an active download/verify entry. */
+  function formatProgressLine(a) {
+    if (!a) return '';
+    const pct = a.total > 0 ? Math.min(100, Math.floor((a.bytes / a.total) * 100)) : 0;
+    switch (a.phase) {
+      case 'connecting': return 'Connecting to download server…' + (a.bytes > 0 ? ' (resuming from ' + formatDlBytes(a.bytes) + ')' : '');
+      case 'verifying': return a.kind === 'verify' ? 'Verifying SHA-256 checksum of installed file(s)…' : 'Download complete — verifying SHA-256 checksum…';
+      case 'cancelling': return 'Cancelling… (downloaded bytes are kept for resume)';
+      case 'cancelled': return 'Cancelled';
+      case 'done': return 'Done';
+      case 'error': return 'Failed';
+      default: {
+        const parts = [];
+        if (a.fileCount > 1) parts.push('File ' + a.fileIndex + '/' + a.fileCount + (a.fileName ? ' (' + shortFileLabel(a.fileName) + ')' : ''));
+        parts.push('Downloading ' + formatDlBytes(a.bytes) + (a.total > 0 ? ' / ' + formatDlBytes(a.total) + ' (' + pct + '%)' : ''));
+        if (a.speedBps > 0) parts.push(formatDlBytes(a.speedBps) + '/s');
+        const eta = formatEta(a.etaSec);
+        if (eta) parts.push(eta);
+        return parts.join(' • ');
+      }
+    }
+  }
+  function progressPercent(a) {
+    if (!a || !(a.total > 0)) return 0;
+    return Math.max(0, Math.min(100, (a.bytes / a.total) * 100));
+  }
+  function isIndeterminate(a) {
+    return !a || a.phase === 'connecting' || a.phase === 'verifying' || !(a.total > 0);
+  }
+
   // Unified native bridge for Desktop (Tauri RIM_DESKTOP) and Android ARM64 (Capacitor plugins).
   function nativeApi() {
     const D = G.RIM_DESKTOP;
     const cap = G.Capacitor && G.Capacitor.Plugins;
     if (D) {
-      return {
+      const desktopApi = {
         platform: 'desktop',
         modelList: () => D.modelList(),
         modelDownload: (id, sha, cb) => D.modelDownload(id, sha, cb),
         modelCancel: id => D.modelCancel(id),
         modelDelete: id => D.modelDelete(id),
+        modelVerify: (id, cb) => typeof D.modelVerify === 'function' ? D.modelVerify(id, cb) : Promise.reject(new Error('modelVerify unavailable')),
         llmStatus: () => D.llmStatus(),
         llmStart: tier => D.llmStart(tier),
         llmStop: () => D.llmStop(),
@@ -539,14 +743,16 @@
         ocrExportBundle: (sheetIds, name) => D.ocrExportBundle(sheetIds, name),
         ocrImportBundle: (name, catIds) => D.ocrImportBundle(name, catIds),
       };
+      return withDownloadTracking(desktopApi, null);
     }
     if (cap && (cap.ModelManager || cap.OcrWorker || cap.LlmWorker)) {
-      return {
+      const androidApi = {
         platform: 'android',
         modelList: () => cap.ModelManager ? cap.ModelManager.list() : Promise.resolve({ packs: [], totalBytes: 0 }),
         modelDownload: (id, sha) => cap.ModelManager ? cap.ModelManager.download({ id, expectedSha256: sha || '' }) : Promise.reject(new Error('ModelManager unavailable')),
         modelCancel: id => cap.ModelManager ? cap.ModelManager.cancel({ id }) : Promise.resolve(false),
         modelDelete: id => cap.ModelManager ? cap.ModelManager.delete({ id }) : Promise.resolve(false),
+        modelVerify: id => cap.ModelManager && cap.ModelManager.verify ? cap.ModelManager.verify({ id }) : Promise.reject(new Error('Verification unavailable')),
         llmStatus: () => cap.LlmWorker ? cap.LlmWorker.getStatus() : Promise.resolve({ running: false, mode: 'no-llm' }),
         llmStart: tier => cap.LlmWorker ? cap.LlmWorker.loadModel({ tier }) : Promise.reject(new Error('LlmWorker unavailable')),
         llmStop: () => cap.LlmWorker ? cap.LlmWorker.unloadModel() : Promise.resolve(true),
@@ -559,6 +765,7 @@
         ocrExportBundle: (sheetIds, name) => cap.OcrWorker ? cap.OcrWorker.exportBundle({ sheetIds, filename: name }) : Promise.reject(new Error('OcrWorker unavailable')),
         ocrImportBundle: (name, catIds) => cap.OcrWorker ? cap.OcrWorker.importBundle({ filename: name, catalogIds: catIds }) : Promise.reject(new Error('OcrWorker unavailable')),
       };
+      return withDownloadTracking(androidApi, cap.ModelManager || null);
     }
     return null;
   }
@@ -749,6 +956,14 @@
     MODEL_MANIFEST,
     AREA_SCAN_WARN_THRESHOLD,
     nativeApi,
+    ingestModelProgress,
+    subscribeModelProgress,
+    formatDlBytes,
+    formatEta,
+    formatProgressLine,
+    progressPercent,
+    isIndeterminate,
+    shortSha,
     pinpointOcrHit,
     searchSuggestions,
     buildConfirmationSummary,

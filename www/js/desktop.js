@@ -42,6 +42,11 @@
     },
     modelCancel: id => call('model_cancel', {id: String(id)}),
     modelDelete: id => call('model_delete', {id: String(id)}),
+    modelVerify(id, onProgress) {
+      const ch = new T.Channel();
+      ch.onmessage = p => { if (typeof onProgress === 'function') { try { onProgress(p); } catch (_) {} } };
+      return call('model_verify', {id: String(id), onProgress: ch});
+    },
     llmStatus: () => call('llm_status', {}),
     llmStart: tier => call('llm_start', {tier: String(tier || '1.5b')}),
     llmStop: () => call('llm_stop', {}),

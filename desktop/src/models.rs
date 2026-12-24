@@ -1,17 +1,18 @@
 //! On-demand model & sidecar download manager (2.0.0-beta, MIT).
 //! Allowlisted HTTPS downloads only, redirect re-validation, streaming progress,
-//! pause/resume (.part + Range), cancellation, strict SHA-256 verification, delete,
-//! and storage accounting. Zero unsafe code.
+//! pause/resume (.part + Range), HTTP 416 recovery, transient-error retry, cancellation,
+//! strict SHA-256 verification against pinned upstream hashes, on-disk re-verification,
+//! delete, and storage accounting. Zero unsafe code.
 
 use crate::policy;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// One file inside a multi-file pack (e.g. the OCR pack: detector, recogniser, dictionary).
@@ -34,7 +35,7 @@ pub struct ModelPack {
     pub url: String,
     pub filename: String,
     pub approx_bytes: u64,
-    /// Expected lowercase hex SHA-256 when pinned; verified strictly if non-empty.
+    /// Pinned lowercase hex SHA-256 when known; verified strictly if non-empty.
     pub sha256: String,
     pub warning: String,
     /// Extra files of a multi-file pack. Empty for single-file packs (url/filename above).
@@ -45,37 +46,91 @@ pub struct ModelPack {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
+    pub id: String,
     pub pack: ModelPack,
     pub installed: bool,
     pub bytes_on_disk: u64,
+    /// Installed bytes (0 when not installed).
+    pub bytes: u64,
+    /// Resumable bytes: .part files, plus already finalised files of an incomplete multi-file pack.
     pub partial_bytes: u64,
     pub verified_sha256: Option<String>,
+    /// Stored SHA-256 if known, otherwise the pinned hash (may be empty for unpinned sidecars).
+    pub sha256: String,
+    /// True only when the installed files were compared against pinned SHA-256(s) and matched.
+    pub verified: bool,
+    pub verified_at: u64,
     pub downloading: bool,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelProgress {
     pub id: String,
     pub bytes: u64,
     pub total: u64,
-    pub phase: String, // "downloading" | "verifying" | "done" | "cancelled"
+    /// "connecting" | "downloading" | "verifying" | "verified" | "done" | "cancelled" | "error"
+    pub phase: String,
+    pub file_index: u32,
+    pub file_count: u32,
+    pub file_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyResult {
+    pub id: String,
+    pub ok: bool,
+    pub sha256: String,
+    pub bytes: u64,
+    pub verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelInventory {
     pub packs: Vec<ModelStatus>,
     pub total_bytes: u64,
 }
 
+/// Persisted verification record for one pack (models/installed.json).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PackMeta {
+    sha256: String,
+    verified: bool,
+    #[serde(default)]
+    verified_at: u64,
+    #[serde(default)]
+    bytes: u64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct InstalledMeta {
+    /// Legacy (pre-verification-metadata) map id -> sha256. Read for migration only.
+    #[serde(default)]
     verified: HashMap<String, String>,
+    #[serde(default)]
+    packs: HashMap<String, PackMeta>,
 }
 
 /// Pinned revision of the Apache-2.0 RapidOCR mirror on Hugging Face.
 const OCR_HF_BASE: &str =
     "https://huggingface.co/ml-resources/RapidOCR/resolve/9e3e86b140e395f7cc8fd546e809def4c7a45ff4/";
+
+/// Pinned upstream Git LFS SHA-256 values (lfs.oid from the Hugging Face API
+/// /api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main).
+pub const LLM_15B_SHA256: &str = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e";
+pub const LLM_3B_SHA256: &str = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d";
+
+/// Progress events are throttled to about this interval (phase changes are always sent).
+const EMIT_INTERVAL: Duration = Duration::from_millis(200);
+/// Automatic resume retries after a transient network error.
+const MAX_TRANSIENT_RETRIES: u32 = 2;
 
 /// Canonical manifest of on-demand downloadable packs (Apache-2.0 LLMs + PaddleOCR PP-OCRv5 + sidecars).
 pub fn manifest() -> Vec<ModelPack> {
@@ -88,8 +143,8 @@ pub fn manifest() -> Vec<ModelPack> {
             tier: Some("1.5b".into()),
             url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf".into(),
             filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf".into(),
-            approx_bytes: 1_117_000_000,
-            sha256: String::new(),
+            approx_bytes: 1_117_320_736,
+            sha256: LLM_15B_SHA256.into(),
             warning: "Mid-range default (~1.1 GB). Fast on CPU, low heat; fits Snapdragon 7 Gen 1–4 / Dimensity 7400 / 8 GB RAM and laptops.".into(),
             files: Vec::new(),
         },
@@ -101,8 +156,8 @@ pub fn manifest() -> Vec<ModelPack> {
             tier: Some("3b".into()),
             url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf".into(),
             filename: "qwen2.5-3b-instruct-q4_k_m.gguf".into(),
-            approx_bytes: 2_100_000_000,
-            sha256: String::new(),
+            approx_bytes: 2_104_932_768,
+            sha256: LLM_3B_SHA256.into(),
             warning: "Upper-mid / flagship & desktop option (~2.0 GB). Better at colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.".into(),
             files: Vec::new(),
         },
@@ -169,16 +224,25 @@ pub fn manifest() -> Vec<ModelPack> {
     ]
 }
 
-/// Files that make up a pack, as (url, filename, pinned sha256). Single-file packs have one.
-fn pack_files(pack: &ModelPack) -> Vec<(String, String, String)> {
+/// Files that make up a pack, as (url, filename, pinned sha256, expected bytes).
+fn pack_files(pack: &ModelPack) -> Vec<(String, String, String, u64)> {
     if pack.files.is_empty() {
-        vec![(pack.url.clone(), pack.filename.clone(), pack.sha256.clone())]
+        vec![(pack.url.clone(), pack.filename.clone(), pack.sha256.clone(), pack.approx_bytes)]
     } else {
         pack.files
             .iter()
-            .map(|f| (f.url.clone(), f.filename.clone(), f.sha256.clone()))
+            .map(|f| (f.url.clone(), f.filename.clone(), f.sha256.clone(), f.bytes))
             .collect()
     }
+}
+
+fn is_pinned_sha(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// True when every file of the pack has a pinned SHA-256.
+fn pack_pinned(pack: &ModelPack) -> bool {
+    pack_files(pack).iter().all(|(_, _, s, _)| is_pinned_sha(s))
 }
 
 /// Directory of the installed PP-OCRv5 ONNX pack: models/ocr-ppocrv5/.
@@ -194,7 +258,7 @@ pub fn ocr_pack_installed(root: &Path) -> bool {
     let dir = ocr_pack_dir(root);
     pack_files(&pack)
         .iter()
-        .all(|(_, name, _)| std::fs::metadata(dir.join(name)).map(|m| m.len() > 0).unwrap_or(false))
+        .all(|(_, name, _, _)| std::fs::metadata(dir.join(name)).map(|m| m.len() > 0).unwrap_or(false))
 }
 
 pub fn find_pack(id: &str) -> Option<ModelPack> {
@@ -204,10 +268,115 @@ pub fn find_pack(id: &str) -> Option<ModelPack> {
     manifest().into_iter().find(|p| p.id == id)
 }
 
+/// Pack SHA-256: the file hash for single-file packs, SHA-256 over the ordered file hashes for multi-file packs.
+fn combine_shas(shas: &[String]) -> String {
+    if shas.len() == 1 {
+        return shas[0].clone();
+    }
+    let mut h = Sha256::new();
+    for s in shas {
+        h.update(s.as_bytes());
+        h.update(b"\n");
+    }
+    format!("{:x}", h.finalize())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// What to do when the server answers a (possibly Range) request.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum RangeDecision {
+    /// 206 with an existing .part: append.
+    Resume,
+    /// 2xx otherwise: full body (restart the .part from byte 0).
+    Full,
+    /// 416 with an existing .part: check whether the .part is already complete (hash), else restart.
+    CheckPartial,
+    /// Anything else: fail with this HTTP status.
+    Fail(u16),
+}
+
+pub fn range_decision(status: u16, existing_len: u64) -> RangeDecision {
+    match status {
+        206 if existing_len > 0 => RangeDecision::Resume,
+        200..=299 => RangeDecision::Full,
+        416 if existing_len > 0 => RangeDecision::CheckPartial,
+        s => RangeDecision::Fail(s),
+    }
+}
+
+/// Transient network failures worth an automatic resume retry.
+fn is_transient_reqwest(e: &reqwest::Error) -> bool {
+    if e.is_builder() || e.is_redirect() {
+        return false;
+    }
+    e.is_timeout() || e.is_connect() || e.is_body() || e.is_request()
+}
+
+#[derive(Debug)]
+enum DlError {
+    Cancelled,
+    Transient(String),
+    Fatal(String),
+}
+
+impl DlError {
+    fn message(self) -> String {
+        match self {
+            DlError::Cancelled => "cancelled".into(),
+            DlError::Transient(m) | DlError::Fatal(m) => m,
+        }
+    }
+}
+
+enum Attempt {
+    Done(String),
+    RestartFromZero,
+}
+
+/// Progress context for one download/verify job.
+struct Job<'a> {
+    id: String,
+    file_count: u32,
+    file_index: u32,
+    file_name: String,
+    last_emit: Option<Instant>,
+    cb: &'a (dyn Fn(ModelProgress) + Send + Sync),
+}
+
+impl Job<'_> {
+    fn emit(&mut self, bytes: u64, total: u64, phase: &str, force: bool) {
+        let now = Instant::now();
+        if !force {
+            if let Some(t) = self.last_emit {
+                if now.duration_since(t) < EMIT_INTERVAL {
+                    return;
+                }
+            }
+        }
+        self.last_emit = Some(now);
+        (self.cb)(ModelProgress {
+            id: self.id.clone(),
+            bytes,
+            total,
+            phase: phase.into(),
+            file_index: self.file_index,
+            file_count: self.file_count,
+            file_name: self.file_name.clone(),
+        });
+    }
+}
+
 pub struct ModelManager {
     root: PathBuf,
     client: reqwest::Client,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    verifying: Mutex<HashSet<String>>,
 }
 
 impl ModelManager {
@@ -225,13 +394,14 @@ impl ModelManager {
                 }
             }))
             .connect_timeout(Duration::from_secs(30))
-            .read_timeout(Duration::from_secs(180))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| format!("http client: {e}"))?;
         Ok(Self {
             root,
             client,
             cancels: Mutex::new(HashMap::new()),
+            verifying: Mutex::new(HashSet::new()),
         })
     }
 
@@ -244,7 +414,6 @@ impl ModelManager {
         self.models_dir().join(&pack.filename)
     }
 
-
     fn file_path(&self, pack: &ModelPack, name: &str) -> PathBuf {
         if pack.files.is_empty() {
             self.models_dir().join(name)
@@ -254,7 +423,7 @@ impl ModelManager {
     }
 
     fn file_part_path(&self, pack: &ModelPack, name: &str) -> PathBuf {
-        let p = self.file_path(pack, name);
+        let p = self.file_path(pack, &name);
         p.with_file_name(format!("{name}.part"))
     }
 
@@ -272,46 +441,99 @@ impl ModelManager {
     fn save_meta(&self, meta: &InstalledMeta) -> Result<(), String> {
         std::fs::create_dir_all(self.models_dir()).map_err(|e| e.to_string())?;
         let data = serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?;
-        std::fs::write(self.meta_path(), data).map_err(|e| e.to_string())
+        let tmp = self.models_dir().join("installed.json.tmp");
+        std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, self.meta_path()).map_err(|e| e.to_string())
+    }
+
+    fn store_meta(&self, id: &str, sha256: &str, verified: bool, bytes: u64) {
+        let mut meta = self.load_meta();
+        meta.verified.remove(id);
+        meta.packs.insert(
+            id.to_string(),
+            PackMeta {
+                sha256: sha256.to_string(),
+                verified,
+                verified_at: if verified { now_ms() } else { 0 },
+                bytes,
+            },
+        );
+        let _ = self.save_meta(&meta);
+    }
+
+    /// (installed, bytes on disk, resumable partial bytes)
+    fn disk_state(&self, pack: &ModelPack) -> (bool, u64, u64) {
+        let mut bytes_on_disk = 0u64;
+        let mut partial_bytes = 0u64;
+        let mut installed = true;
+        for (_, name, _, _) in pack_files(pack) {
+            let path = self.file_path(pack, &name);
+            let on_disk = std::fs::metadata(&path).ok().filter(|_| path.is_file()).map(|m| m.len()).unwrap_or(0);
+            if on_disk == 0 {
+                installed = false;
+            }
+            bytes_on_disk = bytes_on_disk.saturating_add(on_disk);
+            let part = self.file_part_path(pack, &name);
+            partial_bytes = partial_bytes.saturating_add(
+                std::fs::metadata(&part).ok().filter(|_| part.is_file()).map(|m| m.len()).unwrap_or(0),
+            );
+        }
+        if !installed && !pack.files.is_empty() {
+            partial_bytes = partial_bytes.saturating_add(bytes_on_disk);
+        }
+        (installed, bytes_on_disk, partial_bytes)
+    }
+
+    fn is_downloading(&self, id: &str) -> bool {
+        self.cancels.lock().map(|m| m.contains_key(id)).unwrap_or(false)
+    }
+
+    fn status_of(&self, pack: ModelPack, meta: &InstalledMeta, downloading: bool) -> ModelStatus {
+        let (installed, bytes_on_disk, partial_bytes) = self.disk_state(&pack);
+        let rec = meta.packs.get(&pack.id);
+        let verified = installed && pack_pinned(&pack) && rec.map(|r| r.verified).unwrap_or(false);
+        let sha256 = rec
+            .map(|r| r.sha256.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| if pack.files.is_empty() { pack.sha256.clone() } else { String::new() });
+        ModelStatus {
+            id: pack.id.clone(),
+            verified_sha256: if verified { Some(sha256.clone()) } else { None },
+            downloading,
+            installed,
+            bytes_on_disk,
+            bytes: if installed { bytes_on_disk } else { 0 },
+            partial_bytes: if installed { 0 } else { partial_bytes },
+            sha256,
+            verified,
+            verified_at: if verified { rec.map(|r| r.verified_at).unwrap_or(0) } else { 0 },
+            path: self.pack_path(&pack).to_string_lossy().into_owned(),
+            pack,
+        }
     }
 
     pub fn list(&self) -> ModelInventory {
         let meta = self.load_meta();
-        let active: HashMap<String, bool> = self
+        let active: HashSet<String> = self
             .cancels
             .lock()
-            .map(|m| m.keys().map(|k| (k.clone(), true)).collect())
+            .map(|m| m.keys().cloned().collect())
             .unwrap_or_default();
         let mut total_bytes = 0u64;
-        let packs = manifest()
+        let packs: Vec<ModelStatus> = manifest()
             .into_iter()
             .map(|pack| {
-                let mut bytes_on_disk = 0u64;
-                let mut partial_bytes = 0u64;
-                let mut installed = true;
-                for (_, name, _) in pack_files(&pack) {
-                    let on_disk = std::fs::metadata(self.file_path(&pack, &name))
-                        .ok()
-                        .filter(|_| self.file_path(&pack, &name).is_file())
-                        .map(|m| m.len())
-                        .unwrap_or(0);
-                    if on_disk == 0 {
-                        installed = false;
-                    }
-                    bytes_on_disk = bytes_on_disk.saturating_add(on_disk);
-                    partial_bytes = partial_bytes.saturating_add(
-                        std::fs::metadata(self.file_part_path(&pack, &name)).map(|m| m.len()).unwrap_or(0),
-                    );
-                }
-                total_bytes = total_bytes.saturating_add(bytes_on_disk).saturating_add(partial_bytes);
-                ModelStatus {
-                    verified_sha256: meta.verified.get(&pack.id).cloned(),
-                    downloading: active.contains_key(&pack.id),
-                    installed,
-                    bytes_on_disk,
-                    partial_bytes,
-                    pack,
-                }
+                let (_, on_disk, _) = self.disk_state(&pack);
+                let st = self.status_of(pack.clone(), &meta, active.contains(&pack.id));
+                let raw_partial: u64 = pack_files(&pack)
+                    .iter()
+                    .map(|(_, name, _, _)| {
+                        let p = self.file_part_path(&pack, name);
+                        std::fs::metadata(&p).ok().filter(|_| p.is_file()).map(|m| m.len()).unwrap_or(0)
+                    })
+                    .sum();
+                total_bytes = total_bytes.saturating_add(on_disk).saturating_add(raw_partial);
+                st
             })
             .collect();
         ModelInventory { packs, total_bytes }
@@ -331,7 +553,7 @@ impl ModelManager {
         let pack = find_pack(id).ok_or_else(|| format!("unknown model pack: {id}"))?;
         self.cancel(id);
         let mut removed = false;
-        for (_, name, _) in pack_files(&pack) {
+        for (_, name, _, _) in pack_files(&pack) {
             for p in [self.file_path(&pack, &name), self.file_part_path(&pack, &name)] {
                 if p.exists() {
                     std::fs::remove_file(&p).map_err(|e| e.to_string())?;
@@ -352,8 +574,73 @@ impl ModelManager {
         }
         let mut meta = self.load_meta();
         meta.verified.remove(id);
+        meta.packs.remove(id);
         let _ = self.save_meta(&meta);
         Ok(removed)
+    }
+
+    /// Re-hash the installed file(s) on disk against the pinned SHA-256(s) and update stored metadata.
+    pub async fn verify(&self, id: &str, on_progress: impl Fn(ModelProgress) + Send + Sync) -> Result<VerifyResult, String> {
+        let pack = find_pack(id).ok_or_else(|| format!("unknown model pack: {id}"))?;
+        if self.is_downloading(id) {
+            return Err("pack is downloading; wait for it to finish before verifying".into());
+        }
+        {
+            let mut v = self.verifying.lock().map_err(|_| "lock poisoned")?;
+            if !v.insert(id.to_string()) {
+                return Err("verification already in progress".into());
+            }
+        }
+        let res = self.verify_inner(&pack, &on_progress).await;
+        if let Ok(mut v) = self.verifying.lock() {
+            v.remove(id);
+        }
+        res
+    }
+
+    async fn verify_inner(&self, pack: &ModelPack, on_progress: &(dyn Fn(ModelProgress) + Send + Sync)) -> Result<VerifyResult, String> {
+        let files = pack_files(pack);
+        let (installed, bytes, _) = self.disk_state(pack);
+        let mut job = Job {
+            id: pack.id.clone(),
+            file_count: files.len() as u32,
+            file_index: 1,
+            file_name: String::new(),
+            last_emit: None,
+            cb: on_progress,
+        };
+        job.emit(bytes, bytes, "verifying", true);
+        if !installed {
+            return Ok(VerifyResult {
+                id: pack.id.clone(),
+                ok: false,
+                sha256: String::new(),
+                bytes: 0,
+                verified: false,
+                error: Some("Pack is not installed".into()),
+            });
+        }
+        let mut shas = Vec::new();
+        let mut mismatch: Option<String> = None;
+        for (i, (_, name, pinned, _)) in files.iter().enumerate() {
+            job.file_index = i as u32 + 1;
+            job.file_name = name.clone();
+            job.emit(bytes, bytes, "verifying", true);
+            let actual = sha256_file(&self.file_path(pack, &name)).await?;
+            if !is_pinned_sha(pinned) {
+                mismatch.get_or_insert_with(|| format!("No pinned SHA-256 for {name}; cannot verify"));
+            } else if !actual.eq_ignore_ascii_case(pinned) {
+                mismatch.get_or_insert_with(|| {
+                    format!("SHA-256 mismatch for {name} (expected {}…, got {}…)", &pinned[..12], &actual[..12])
+                });
+            }
+            shas.push(actual);
+        }
+        let sha = combine_shas(&shas);
+        let ok = mismatch.is_none();
+        self.store_meta(&pack.id, &sha, ok, bytes);
+        job.emit(bytes, bytes, if ok { "verified" } else { "error" }, true);
+        Ok(VerifyResult { id: pack.id.clone(), ok, sha256: sha, bytes, verified: ok, error: mismatch })
     }
 
     pub async fn download(
@@ -361,7 +648,7 @@ impl ModelManager {
         id: &str,
         override_url: Option<&str>,
         expected_sha256: Option<&str>,
-        on_progress: impl Fn(ModelProgress),
+        on_progress: impl Fn(ModelProgress) + Send + Sync,
     ) -> Result<ModelStatus, String> {
         let pack = find_pack(id).ok_or_else(|| format!("unknown model pack: {id}"))?;
         if override_url.is_some() && !pack.files.is_empty() {
@@ -371,10 +658,16 @@ impl ModelManager {
         if !policy::is_model_download_url(url) {
             return Err("refused: model downloads are only allowed from allowlisted HTTPS hosts".into());
         }
-        let expected = expected_sha256
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&pack.sha256)
-            .to_ascii_lowercase();
+        if self.verifying.lock().map(|v| v.contains(id)).unwrap_or(false) {
+            return Err("pack is being verified; try again in a moment".into());
+        }
+        // The pinned upstream hash is authoritative; a caller hash only applies to unpinned packs.
+        let caller = expected_sha256.unwrap_or("").to_ascii_lowercase();
+        let expected = if !pack.sha256.is_empty() || !pack.files.is_empty() {
+            pack.sha256.clone()
+        } else {
+            caller
+        };
 
         let cancel_flag = Arc::new(AtomicBool::new(false));
         {
@@ -384,13 +677,30 @@ impl ModelManager {
             }
             m.insert(id.to_string(), cancel_flag.clone());
         }
-        let res = self
-            .download_inner(&pack, url, &expected, &cancel_flag, &on_progress)
-            .await;
+        let file_count = pack_files(&pack).len() as u32;
+        let mut job = Job {
+            id: pack.id.clone(),
+            file_count,
+            file_index: 1,
+            file_name: String::new(),
+            last_emit: None,
+            cb: &on_progress,
+        };
+        // Instant feedback before any network activity.
+        job.emit(0, pack.approx_bytes, "connecting", true);
+        let res = self.download_inner(&pack, url, &expected, &cancel_flag, &mut job).await;
         if let Ok(mut m) = self.cancels.lock() {
             m.remove(id);
         }
-        res
+        match res {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                let (_, _, partial) = self.disk_state(&pack);
+                let cancelled = matches!(e, DlError::Cancelled);
+                job.emit(partial, pack.approx_bytes, if cancelled { "cancelled" } else { "error" }, true);
+                Err(e.message())
+            }
+        }
     }
 
     async fn download_inner(
@@ -399,25 +709,25 @@ impl ModelManager {
         url: &str,
         expected_sha: &str,
         cancel: &AtomicBool,
-        on_progress: &impl Fn(ModelProgress),
-    ) -> Result<ModelStatus, String> {
+        job: &mut Job<'_>,
+    ) -> Result<ModelStatus, DlError> {
         tokio::fs::create_dir_all(self.models_dir())
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| DlError::Fatal(e.to_string()))?;
 
         // Build the list of files. A single-file pack may use an override URL / caller SHA.
         let multi = !pack.files.is_empty();
-        let files: Vec<(String, String, String)> = if multi {
+        let files: Vec<(String, String, String, u64)> = if multi {
             tokio::fs::create_dir_all(self.pack_path(pack))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| DlError::Fatal(e.to_string()))?;
             pack_files(pack)
         } else {
-            vec![(url.to_string(), pack.filename.clone(), expected_sha.to_string())]
+            vec![(url.to_string(), pack.filename.clone(), expected_sha.to_string(), pack.approx_bytes)]
         };
-        for (u, _, _) in &files {
+        for (u, _, _, _) in &files {
             if !policy::is_model_download_url(u) {
-                return Err("refused: model downloads are only allowed from allowlisted HTTPS hosts".into());
+                return Err(DlError::Fatal("refused: model downloads are only allowed from allowlisted HTTPS hosts".into()));
             }
         }
 
@@ -429,63 +739,49 @@ impl ModelManager {
         };
         let mut done_before = 0u64;
         let mut shas: Vec<String> = Vec::new();
-        for (i, (file_url, name, pinned)) in files.iter().enumerate() {
+        let mut all_pinned = true;
+        for (i, (file_url, name, pinned, size)) in files.iter().enumerate() {
+            job.file_index = i as u32 + 1;
+            job.file_name = name.clone();
+            if !is_pinned_sha(pinned) {
+                all_pinned = false;
+            }
             let remaining_hint: u64 = if multi {
                 pack.files.iter().skip(i + 1).map(|f| f.bytes).sum()
             } else {
                 0
             };
+            let final_path = self.file_path(pack, &name);
+            // Multi-file packs: keep files already installed and matching their pinned hash.
+            if multi && is_pinned_sha(pinned) {
+                let present = std::fs::metadata(&final_path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+                if present {
+                    let have = sha256_file(&final_path).await.map_err(DlError::Fatal)?;
+                    if have.eq_ignore_ascii_case(pinned) {
+                        done_before = done_before.saturating_add(std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0));
+                        shas.push(have);
+                        continue;
+                    }
+                }
+            }
             let sha = self
                 .download_file(
-                    pack,
-                    file_url,
-                    name,
-                    pinned,
-                    cancel,
-                    on_progress,
-                    done_before,
-                    remaining_hint,
-                    hint_total,
-                    multi,
+                    pack, file_url, name, pinned, *size, cancel, job, done_before, remaining_hint, hint_total, multi,
                 )
                 .await?;
             done_before = done_before.saturating_add(
-                tokio::fs::metadata(self.file_path(pack, name)).await.map(|m| m.len()).unwrap_or(0),
+                tokio::fs::metadata(&final_path).await.map(|m| m.len()).unwrap_or(0),
             );
             shas.push(sha);
         }
 
-        // Single-file pack: its own SHA-256. Multi-file pack: SHA-256 over the ordered file hashes.
-        let pack_sha = if shas.len() == 1 {
-            shas[0].clone()
-        } else {
-            let mut h = Sha256::new();
-            for s in &shas {
-                h.update(s.as_bytes());
-                h.update(b"\n");
-            }
-            format!("{:x}", h.finalize())
-        };
+        let pack_sha = combine_shas(&shas);
+        self.store_meta(&pack.id, &pack_sha, all_pinned, done_before);
 
-        let mut meta = self.load_meta();
-        meta.verified.insert(pack.id.clone(), pack_sha.clone());
-        let _ = self.save_meta(&meta);
+        job.emit(done_before, done_before, "done", true);
 
-        on_progress(ModelProgress {
-            id: pack.id.clone(),
-            bytes: done_before,
-            total: done_before,
-            phase: "done".into(),
-        });
-
-        Ok(ModelStatus {
-            pack: pack.clone(),
-            installed: true,
-            bytes_on_disk: done_before,
-            partial_bytes: 0,
-            verified_sha256: Some(pack_sha),
-            downloading: false,
-        })
+        let meta = self.load_meta();
+        Ok(self.status_of(pack.clone(), &meta, false))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -495,34 +791,120 @@ impl ModelManager {
         url: &str,
         name: &str,
         expected_sha: &str,
+        expected_size: u64,
         cancel: &AtomicBool,
-        on_progress: &impl Fn(ModelProgress),
+        job: &mut Job<'_>,
         done_before: u64,
         remaining_hint: u64,
         hint_total: u64,
         multi: bool,
-    ) -> Result<String, String> {
-        if let Some(parent) = self.file_path(pack, name).parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    ) -> Result<String, DlError> {
+        if let Some(parent) = self.file_path(pack, &name).parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|e| DlError::Fatal(e.to_string()))?;
         }
-        let part = self.file_part_path(pack, name);
-        let final_path = self.file_path(pack, name);
+        let part = self.file_part_path(pack, &name);
+        let final_path = self.file_path(pack, &name);
+        let mut retries = 0u32;
+        let mut restarted_from_zero = false;
 
-        let existing_len = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(DlError::Cancelled);
+            }
+            match self
+                .download_attempt(
+                    url, name, expected_sha, expected_size, cancel, job, done_before, remaining_hint, hint_total,
+                    multi, &part, &final_path, &mut restarted_from_zero,
+                )
+                .await
+            {
+                Ok(Attempt::Done(sha)) => return Ok(sha),
+                Ok(Attempt::RestartFromZero) => continue,
+                Err(DlError::Transient(msg)) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(DlError::Cancelled);
+                    }
+                    if retries < MAX_TRANSIENT_RETRIES {
+                        retries += 1;
+                        tokio::time::sleep(Duration::from_millis(800 * retries as u64)).await;
+                        continue; // resume from the .part file
+                    }
+                    return Err(DlError::Fatal(format!("{msg}. Tap Retry to resume.")));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_attempt(
+        &self,
+        url: &str,
+        name: &str,
+        expected_sha: &str,
+        expected_size: u64,
+        cancel: &AtomicBool,
+        job: &mut Job<'_>,
+        done_before: u64,
+        remaining_hint: u64,
+        hint_total: u64,
+        multi: bool,
+        part: &Path,
+        final_path: &Path,
+        restarted_from_zero: &mut bool,
+    ) -> Result<Attempt, DlError> {
+        let mut existing_len = tokio::fs::metadata(part).await.ok().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0);
+        job.emit(
+            done_before + existing_len,
+            if multi { hint_total } else { expected_size.max(existing_len) },
+            "connecting",
+            true,
+        );
         let mut req = self.client.get(url);
         if existing_len > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
         }
-        let resp = req.send().await.map_err(|e| format!("download failed: {e}"))?;
+        let resp = req.send().await.map_err(|e| {
+            if is_transient_reqwest(&e) {
+                DlError::Transient(format!("network error: {e}"))
+            } else {
+                DlError::Fatal(format!("download failed: {e}"))
+            }
+        })?;
         // Defence in depth: the final URL after redirects must still be allowlisted.
         if !policy::is_model_download_url(resp.url().as_str()) {
-            return Err("refused: download ended on a non-allowlisted host".into());
+            return Err(DlError::Fatal("refused: download ended on a non-allowlisted host".into()));
         }
-        let status = resp.status();
-        let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
-        if !status.is_success() && !resumed {
-            return Err(format!("HTTP {}", status.as_u16()));
+        let status = resp.status().as_u16();
+        if status == 408 || status == 429 || status >= 500 {
+            return Err(DlError::Transient(format!("HTTP {status} from download server")));
         }
+        let resumed = match range_decision(status, existing_len) {
+            RangeDecision::Resume => true,
+            RangeDecision::Full => {
+                existing_len = 0;
+                false
+            }
+            RangeDecision::CheckPartial => {
+                // Range Not Satisfiable: the .part may already be complete, or stale.
+                job.emit(done_before + existing_len, done_before + existing_len, "verifying", true);
+                let actual = sha256_file(part).await.map_err(DlError::Fatal)?;
+                let size_ok = expected_size == 0 || existing_len == expected_size;
+                if is_pinned_sha(expected_sha) && actual.eq_ignore_ascii_case(expected_sha) && size_ok {
+                    tokio::fs::rename(part, final_path).await.map_err(|e| DlError::Fatal(e.to_string()))?;
+                    return Ok(Attempt::Done(actual));
+                }
+                if *restarted_from_zero {
+                    return Err(DlError::Fatal(
+                        "server refused to resume (HTTP 416) and the partial file did not verify".into(),
+                    ));
+                }
+                *restarted_from_zero = true;
+                let _ = tokio::fs::remove_file(part).await;
+                return Ok(Attempt::RestartFromZero);
+            }
+            RangeDecision::Fail(s) => return Err(DlError::Fatal(format!("HTTP {s}"))),
+        };
 
         let content_len = resp.content_length().unwrap_or(0);
         let file_total = if resumed {
@@ -536,73 +918,66 @@ impl ModelManager {
             } else {
                 hint_total.max(done_before)
             }
-        } else {
+        } else if file_total > 0 {
             file_total
+        } else {
+            expected_size
         };
         if file_total > policy::MODEL_MAX_BYTES {
-            return Err("file exceeds maximum allowed model size".into());
+            return Err(DlError::Fatal("file exceeds maximum allowed model size".into()));
         }
 
         let mut file = if resumed {
-            tokio::fs::OpenOptions::new()
-                .append(true)
-                .open(&part)
-                .await
-                .map_err(|e| e.to_string())?
+            tokio::fs::OpenOptions::new().append(true).open(part).await.map_err(|e| DlError::Fatal(e.to_string()))?
         } else {
-            tokio::fs::File::create(&part)
-                .await
-                .map_err(|e| e.to_string())?
+            tokio::fs::File::create(part).await.map_err(|e| DlError::Fatal(e.to_string()))?
         };
 
         let mut written = if resumed { existing_len } else { 0 };
+        job.emit(done_before.saturating_add(written), total, "downloading", true);
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             if cancel.load(Ordering::SeqCst) {
-                on_progress(ModelProgress {
-                    id: pack.id.clone(),
-                    bytes: done_before.saturating_add(written),
-                    total,
-                    phase: "cancelled".into(),
-                });
-                return Err("cancelled".into());
+                let _ = file.flush().await;
+                return Err(DlError::Cancelled);
             }
-            let bytes = chunk.map_err(|e| format!("stream error: {e}"))?;
+            let bytes = chunk.map_err(|e| DlError::Transient(format!("connection interrupted: {e}")))?;
             written = written.saturating_add(bytes.len() as u64);
             if written > policy::MODEL_MAX_BYTES {
-                let _ = tokio::fs::remove_file(&part).await;
-                return Err("file exceeds maximum allowed model size".into());
+                drop(file);
+                let _ = tokio::fs::remove_file(part).await;
+                return Err(DlError::Fatal("file exceeds maximum allowed model size".into()));
             }
-            file.write_all(&bytes).await.map_err(|e| e.to_string())?;
-            on_progress(ModelProgress {
-                id: pack.id.clone(),
-                bytes: done_before.saturating_add(written),
-                total,
-                phase: "downloading".into(),
-            });
+            file.write_all(&bytes).await.map_err(|e| DlError::Fatal(e.to_string()))?;
+            job.emit(done_before.saturating_add(written), total, "downloading", false);
         }
-        file.flush().await.map_err(|e| e.to_string())?;
+        file.flush().await.map_err(|e| DlError::Fatal(e.to_string()))?;
+        let _ = file.sync_all().await;
         drop(file);
-
-        on_progress(ModelProgress {
-            id: pack.id.clone(),
-            bytes: done_before.saturating_add(written),
-            total,
-            phase: "verifying".into(),
-        });
-
-        let actual_sha = sha256_file(&part).await?;
-        if !expected_sha.is_empty() && actual_sha != expected_sha {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(format!(
-                "SHA-256 verification failed (expected {expected_sha}, got {actual_sha})"
-            ));
+        if cancel.load(Ordering::SeqCst) {
+            return Err(DlError::Cancelled);
+        }
+        if content_len > 0 && written < file_total {
+            return Err(DlError::Transient(format!("connection closed early ({written} of {file_total} bytes)")));
         }
 
-        tokio::fs::rename(&part, &final_path)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(actual_sha)
+        job.emit(done_before.saturating_add(written), total, "verifying", true);
+        let actual_sha = sha256_file(part).await.map_err(DlError::Fatal)?;
+        if !expected_sha.is_empty() && !is_pinned_sha(expected_sha) {
+            let _ = tokio::fs::remove_file(part).await;
+            return Err(DlError::Fatal("invalid expected SHA-256".into()));
+        }
+        if is_pinned_sha(expected_sha) && !actual_sha.eq_ignore_ascii_case(expected_sha) {
+            let _ = tokio::fs::remove_file(part).await;
+            return Err(DlError::Fatal(format!(
+                "SHA-256 verification failed for {name} (expected {}…, got {}…)",
+                &expected_sha[..12],
+                &actual_sha[..12]
+            )));
+        }
+
+        tokio::fs::rename(part, final_path).await.map_err(|e| DlError::Fatal(e.to_string()))?;
+        Ok(Attempt::Done(actual_sha))
     }
 }
 
@@ -626,6 +1001,12 @@ pub async fn sha256_file(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    fn tmp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rim-models-{tag}-{}-{}", std::process::id(), now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn manifest_has_both_apache_tiers_and_ocr_pack() {
         let m = manifest();
@@ -648,24 +1029,134 @@ mod tests {
     }
 
     #[test]
+    fn llm_packs_have_pinned_upstream_sha256_and_exact_sizes() {
+        let a = find_pack("llm-1.5b").unwrap();
+        let b = find_pack("llm-3b").unwrap();
+        // Git LFS oids from https://huggingface.co/api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main
+        assert_eq!(a.sha256, "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e");
+        assert_eq!(a.approx_bytes, 1_117_320_736);
+        assert_eq!(b.sha256, "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d");
+        assert_eq!(b.approx_bytes, 2_104_932_768);
+        assert!(pack_pinned(&a) && pack_pinned(&b) && pack_pinned(&find_pack("ocr-ppocrv5").unwrap()));
+        assert!(!pack_pinned(&find_pack("sidecar-llama").unwrap()), "sidecar hashes are not pinned yet");
+        // Android pins the same values.
+        let java = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/app/src/main/java/com/aerogenin/retroindiamaps/ModelManagerPlugin.java"),
+        )
+        .unwrap();
+        assert!(java.contains(LLM_15B_SHA256) && java.contains(LLM_3B_SHA256));
+    }
+
+    #[test]
+    fn http_416_decisions() {
+        assert_eq!(range_decision(206, 10), RangeDecision::Resume);
+        assert_eq!(range_decision(200, 10), RangeDecision::Full);
+        assert_eq!(range_decision(200, 0), RangeDecision::Full);
+        assert_eq!(range_decision(206, 0), RangeDecision::Full);
+        assert_eq!(range_decision(416, 10), RangeDecision::CheckPartial);
+        assert_eq!(range_decision(416, 0), RangeDecision::Fail(416));
+        assert_eq!(range_decision(404, 10), RangeDecision::Fail(404));
+    }
+
+    #[test]
+    fn list_reports_partial_downloading_and_unverified_state() {
+        let dir = tmp("list");
+        let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
+        std::fs::create_dir_all(mgr.models_dir()).unwrap();
+        let pack = find_pack("llm-1.5b").unwrap();
+        std::fs::write(mgr.file_part_path(&pack, &pack.filename), vec![0u8; 1234]).unwrap();
+        let inv = mgr.list();
+        let s = inv.packs.iter().find(|s| s.id == "llm-1.5b").unwrap();
+        assert!(!s.installed && !s.verified && !s.downloading);
+        assert_eq!(s.partial_bytes, 1234);
+        assert_eq!(s.bytes, 0);
+        assert_eq!(s.sha256, LLM_15B_SHA256, "pinned hash is reported even before install");
+
+        // An installed file without verification metadata is "installed (unverified)".
+        std::fs::write(mgr.file_path(&pack, &pack.filename), b"not the real model").unwrap();
+        let s = mgr.list().packs.into_iter().find(|s| s.id == "llm-1.5b").unwrap();
+        assert!(s.installed && !s.verified);
+        assert_eq!(s.partial_bytes, 0);
+
+        // A registered cancel flag shows as downloading; cancel() sets it.
+        mgr.cancels.lock().unwrap().insert("llm-1.5b".into(), Arc::new(AtomicBool::new(false)));
+        assert!(mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().downloading);
+        assert!(mgr.cancel("llm-1.5b"));
+        assert!(!mgr.cancel("llm-3b"));
+        let json = serde_json::to_value(mgr.list()).unwrap();
+        let p0 = &json["packs"][0];
+        for k in ["id", "installed", "bytes", "partialBytes", "downloading", "sha256", "verified"] {
+            assert!(p0.get(k).is_some(), "missing {k}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_rehashes_installed_files_against_pinned_sha256() {
+        tauri::async_runtime::block_on(async {
+            let dir = tmp("verify");
+            let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
+            let phases = Mutex::new(Vec::<String>::new());
+
+            let r = mgr.verify("llm-1.5b", |p| phases.lock().unwrap().push(p.phase)).await.unwrap();
+            assert!(!r.ok && r.error.as_deref() == Some("Pack is not installed"));
+
+            let pack = find_pack("llm-1.5b").unwrap();
+            std::fs::create_dir_all(mgr.models_dir()).unwrap();
+            std::fs::write(mgr.file_path(&pack, &pack.filename), b"tampered").unwrap();
+            let r = mgr.verify("llm-1.5b", |p| phases.lock().unwrap().push(p.phase)).await.unwrap();
+            assert!(!r.ok && !r.verified && r.error.unwrap().contains("mismatch"));
+            assert!(phases.lock().unwrap().iter().any(|p| p == "verifying"));
+            assert!(!mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
+
+            // Metadata claiming verified is honoured by list() only while installed; a failed verify clears it.
+            mgr.store_meta("llm-1.5b", LLM_15B_SHA256, true, 8);
+            assert!(mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
+            let _ = mgr.verify("llm-1.5b", |_| {}).await.unwrap();
+            assert!(!mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
+
+            // OCR pack: garbage files must fail against the pinned hashes.
+            let ocr = find_pack("ocr-ppocrv5").unwrap();
+            std::fs::create_dir_all(mgr.pack_path(&ocr)).unwrap();
+            for (_, n, _, _) in pack_files(&ocr) {
+                std::fs::write(mgr.pack_path(&ocr).join(n), b"x").unwrap();
+            }
+            let r = mgr.verify("ocr-ppocrv5", |_| {}).await.unwrap();
+            assert!(!r.ok);
+
+            // Unpinned sidecar can never be reported verified.
+            let sc = find_pack("sidecar-llama").unwrap();
+            std::fs::write(mgr.file_path(&sc, &sc.filename), b"zip").unwrap();
+            let r = mgr.verify("sidecar-llama", |_| {}).await.unwrap();
+            assert!(!r.ok && r.error.unwrap().contains("No pinned"));
+            assert!(mgr.verify("nope", |_| {}).await.is_err());
+
+            // Delete removes verification metadata.
+            mgr.store_meta("llm-1.5b", LLM_15B_SHA256, true, 8);
+            mgr.delete("llm-1.5b").unwrap();
+            assert!(!mgr.load_meta().packs.contains_key("llm-1.5b"));
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
     fn sha256_verification_and_delete_accounting() {
         tauri::async_runtime::block_on(async {
-        let dir = std::env::temp_dir().join(format!("rim-models-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tmp("acct");
         let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
         let pack = find_pack("ocr-ppocrv5").unwrap();
         std::fs::create_dir_all(mgr.models_dir()).unwrap();
-        let dir = mgr.pack_path(&pack);
-        std::fs::create_dir_all(&dir).unwrap();
-        let names: Vec<String> = pack_files(&pack).into_iter().map(|(_, n, _)| n).collect();
+        let pdir = mgr.pack_path(&pack);
+        std::fs::create_dir_all(&pdir).unwrap();
+        let names: Vec<String> = pack_files(&pack).into_iter().map(|(_, n, _, _)| n).collect();
         assert_eq!(names.len(), 3);
-        std::fs::write(dir.join(&names[0]), b"hello-onnx-pack").unwrap();
-        assert!(!ocr_pack_installed(&dir), "partial pack must not count as installed");
+        std::fs::write(pdir.join(&names[0]), b"hello-onnx-pack").unwrap();
+        assert!(!ocr_pack_installed(&mgr.root), "partial pack must not count as installed");
         for n in &names[1..] {
-            std::fs::write(dir.join(n), b"x").unwrap();
+            std::fs::write(pdir.join(n), b"x").unwrap();
         }
 
-        let digest = sha256_file(&dir.join(&names[0])).await.unwrap();
+        let digest = sha256_file(&pdir.join(&names[0])).await.unwrap();
         assert_eq!(digest.len(), 64);
 
         let inv = mgr.list();
@@ -681,7 +1172,7 @@ mod tests {
     #[test]
     fn refuses_non_allowlisted_override_url() {
         tauri::async_runtime::block_on(async {
-        let dir = std::env::temp_dir().join(format!("rim-models-refuse-{}", std::process::id()));
+        let dir = tmp("refuse");
         let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
         let err = mgr
             .download("llm-1.5b", Some("https://evil.example.com/model.gguf"), None, |_| {})
@@ -689,6 +1180,18 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("allowlisted"));
         let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn duplicate_download_of_same_pack_is_rejected() {
+        tauri::async_runtime::block_on(async {
+            let dir = tmp("dup");
+            let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
+            mgr.cancels.lock().unwrap().insert("llm-1.5b".into(), Arc::new(AtomicBool::new(false)));
+            let err = mgr.download("llm-1.5b", None, None, |_| {}).await.unwrap_err();
+            assert!(err.contains("already in progress"));
+            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 }

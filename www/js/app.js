@@ -670,6 +670,134 @@
   $('#btnNear').onclick = locate;
 
   /* ---------------- Smart Search & OCR Settings / Model Manager (in About & #/smart) ---------------- */
+  // Model Manager state: last modelList() result per pack, plus the module-level active-download map in smartsearch.js.
+  const mmState = { list: Object.create(null), listed: false };
+  let mmUnsub = null;
+  const mmApi = () => { const SM = window.RIM_SMART; return SM ? SM.nativeApi() : null; };
+  const mmActive = () => { const api = mmApi(); return api && api.activeDownloads ? api.activeDownloads() : {}; };
+  const mmErrors = () => { const api = mmApi(); return api && api.modelErrors ? api.modelErrors() : {}; };
+  const mmNotices = () => { const api = mmApi(); return api && api.modelNotices ? api.modelNotices() : {}; };
+  const dlBytes = b => window.RIM_SMART.formatDlBytes(b);
+
+  function mmStatusOf(p) {
+    const s = mmState.list[p.id];
+    if (s) return s;
+    return { id: p.id, installed: false, bytes: 0, partialBytes: 0, downloading: false, sha256: '', verified: false, unknown: true };
+  }
+
+  /** Badge + primary action for a pack row, from modelList() state. */
+  function mmBadge(p, s) {
+    const SM = window.RIM_SMART;
+    if (!mmApi()) return { cls: 'none', text: 'Available in the Android ARM64 and Desktop apps', action: 'download' };
+    if (!mmState.listed) return { cls: 'none', text: 'Checking…', action: 'download' };
+    if (s.installed && s.verified) return { cls: 'ok', text: '✓ Installed & Verified · ' + dlBytes(s.bytes || s.bytesOnDisk) + (s.sha256 ? ' · sha256: ' + SM.shortSha(s.sha256) : ''), action: 'installed' };
+    if (s.installed) return { cls: 'warn', text: '⚠ Installed (unverified) · ' + dlBytes(s.bytes || s.bytesOnDisk), action: 'installed' };
+    if (s.partialBytes > 0) return { cls: 'paused', text: '⏸ Paused / Partial (' + dlBytes(s.partialBytes) + ' saved)', action: 'resume' };
+    return { cls: 'none', text: 'Not installed', action: 'download' };
+  }
+
+  function modelRowHtml(p, cfg) {
+    return `<div class="model-row" data-pack-id="${esc(p.id)}">
+      <div class="model-head"><b>${esc(p.label)}</b> <span class="badge">${esc(p.licence)}</span><div class="hint">${esc(p.warning)}</div></div>
+      <div class="model-status"><span class="mm-badge none" data-mm="badge">Checking…</span></div>
+      <div class="dl-panel hidden" data-mm="panel">
+        <div class="dl-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-fill" data-mm="fill" style="width:0%"></div></div>
+        <div class="dl-line"><span data-mm="line" role="status" aria-live="polite"></span>
+          <button type="button" class="chip dl-cancel" data-model-cancel="${esc(p.id)}">✕ Cancel</button></div>
+      </div>
+      <div class="dl-error hidden" data-mm="error" role="alert"></div>
+      <div class="dl-notice hidden" data-mm="notice" role="status"></div>
+      <div class="btns model-actions" data-mm="actions" style="margin:6px 0 0">
+        <button type="button" class="chip pri" data-model-dl="${esc(p.id)}">⬇ Download (${dlBytes(p.approxBytes)})</button>
+        <button type="button" class="chip" data-model-verify="${esc(p.id)}">✓ Verify SHA-256</button>
+        <button type="button" class="chip" data-model-del="${esc(p.id)}">🗑 Remove</button>
+        ${p.tier ? `<button type="button" class="chip${cfg.tier === p.tier ? ' on' : ''}" data-model-tier="${esc(p.tier)}">Use ${esc(p.tier.toUpperCase())}</button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  /** Update one pack row in place (no full re-render, so live progress is smooth). */
+  function paintModelRow(row, p) {
+    const SM = window.RIM_SMART;
+    const cfg = SM.loadConfig();
+    const s = mmStatusOf(p);
+    let active = mmActive()[p.id] || null;
+    // Native reports a download in flight that this page did not start (e.g. after a WebView reload).
+    if (!active && s.downloading) active = { id: p.id, kind: 'download', phase: 'downloading', bytes: s.partialBytes || 0, total: p.approxBytes, fileIndex: 1, fileCount: 1, speedBps: 0, etaSec: null };
+    const err = mmErrors()[p.id];
+    const notice = mmNotices()[p.id];
+    const q = k => row.querySelector(`[data-mm="${k}"]`);
+    const badge = mmBadge(p, s);
+    const bEl = q('badge');
+    bEl.className = 'mm-badge ' + (active ? 'busy' : badge.cls);
+    bEl.textContent = active ? (active.kind === 'verify' ? 'Verifying…' : (active.phase === 'connecting' ? 'Starting download…' : 'Downloading…')) : badge.text;
+
+    const panel = q('panel');
+    panel.classList.toggle('hidden', !active);
+    if (active) {
+      const fill = q('fill'), track = fill.parentElement;
+      const ind = SM.isIndeterminate(active);
+      fill.classList.toggle('indeterminate', ind);
+      fill.style.width = ind ? '100%' : SM.progressPercent(active).toFixed(1) + '%';
+      if (ind) track.removeAttribute('aria-valuenow'); else track.setAttribute('aria-valuenow', String(Math.round(SM.progressPercent(active))));
+      q('line').textContent = SM.formatProgressLine(active);
+      const cb = row.querySelector('[data-model-cancel]');
+      cb.classList.toggle('hidden', active.kind === 'verify');
+      cb.disabled = !!active.cancelRequested;
+    }
+
+    const eEl = q('error');
+    eEl.classList.toggle('hidden', !err || !!active);
+    if (err && !active) eEl.innerHTML = `<b>Download failed:</b> ${esc(err)} <button type="button" class="chip" data-model-retry="${esc(p.id)}">↻ Retry</button>`;
+    const nEl = q('notice');
+    nEl.classList.toggle('hidden', !notice || !!active);
+    if (notice && !active) { nEl.className = 'dl-notice ' + (notice.ok ? 'ok' : 'bad'); nEl.textContent = (notice.ok ? '✓ ' : '✗ ') + notice.text; }
+
+    const dl = row.querySelector('[data-model-dl]');
+    const vf = row.querySelector('[data-model-verify]');
+    const rm = row.querySelector('[data-model-del]');
+    const busy = !!active;
+    const native = !!mmApi();
+    dl.classList.toggle('hidden', badge.action === 'installed' || !!err);
+    dl.disabled = busy || !native;
+    dl.textContent = badge.action === 'resume' ? '▶ Resume Download' : '⬇ Download (' + dlBytes(p.approxBytes) + ')';
+    vf.classList.toggle('hidden', !s.installed);
+    vf.disabled = busy;
+    rm.classList.toggle('hidden', !(s.installed || s.partialBytes > 0));
+    rm.disabled = busy && active.kind === 'verify';
+    const tier = row.querySelector('[data-model-tier]');
+    if (tier) tier.classList.toggle('on', cfg.tier === p.tier);
+  }
+
+  function paintModelRows() {
+    const SM = window.RIM_SMART;
+    if (!SM) return;
+    document.querySelectorAll('#modelList .model-row').forEach(row => {
+      const p = SM.MODEL_MANIFEST.find(x => x.id === row.dataset.packId);
+      if (p) paintModelRow(row, p);
+    });
+  }
+
+  /** Ask the native side for real pack state and repaint. */
+  async function refreshModelList() {
+    const api = mmApi();
+    if (!api) { paintModelRows(); return; }
+    try {
+      const inv = await api.modelList();
+      const map = Object.create(null);
+      for (const s of (inv && inv.packs) || []) {
+        const id = s.id || (s.pack && s.pack.id);
+        if (!id) continue;
+        map[id] = Object.assign({}, s, {
+          partialBytes: Number(s.partialBytes != null ? s.partialBytes : s.partial_bytes) || 0,
+          bytes: Number(s.bytes != null ? s.bytes : s.bytesOnDisk) || 0,
+        });
+      }
+      mmState.list = map; mmState.listed = true;
+    } catch (e) { /* keep previous state */ }
+    paintModelRows();
+  }
+
   function smartSettingsHtml() {
     const SM = window.RIM_SMART;
     if (!SM) return '';
@@ -687,14 +815,7 @@
     const hist = SM.loadHistory();
     const ctxInfo = SM.contextUsage(hist, cfg.contextLimit || 4096);
     const pct = Math.round(ctxInfo.ratio * 100);
-    const packsHtml = SM.MODEL_MANIFEST.map(p => `<div class="model-row" data-pack-id="${esc(p.id)}">
-      <div><b>${esc(p.label)}</b> <span class="badge">${esc(p.licence)}</span><div class="hint">${esc(p.warning)}</div></div>
-      <div class="btns" style="margin:4px 0 0">
-        <button type="button" class="chip" data-model-dl="${esc(p.id)}">⬇ Download (${fmtBytes(p.approxBytes)})</button>
-        <button type="button" class="chip" data-model-del="${esc(p.id)}">🗑 Remove</button>
-        ${p.tier ? `<button type="button" class="chip${cfg.tier === p.tier ? ' on' : ''}" data-model-tier="${esc(p.tier)}">Use ${esc(p.tier.toUpperCase())}</button>` : ''}
-      </div>
-    </div>`).join('');
+    const packsHtml = SM.MODEL_MANIFEST.map(p => modelRowHtml(p, cfg)).join('');
 
     return `<h2>Smart Search &amp; Crash-Safe OCR</h2><div class="card big">
       <p class="hint" style="margin:0 0 8px">Search directly from the top search bar. Disambiguation suggestions appear first; no map tiles are downloaded or OCR-scanned until you select and confirm a place.</p>
@@ -738,31 +859,64 @@
     document.querySelectorAll('[data-model-tier]').forEach(b => {
       b.onclick = () => { cfg.tier = b.dataset.modelTier; SM.saveConfig(cfg); toast('Active LLM tier set to ' + cfg.tier.toUpperCase(), 3000); redraw(); };
     });
-    document.querySelectorAll('[data-model-dl]').forEach(b => {
-      b.onclick = async () => {
-        const id = b.dataset.modelDl;
-        if (!api) { toast('On-demand model downloads run in Desktop and Android ARM64 builds.', 5000); return; }
-        b.disabled = true; b.textContent = 'Downloading…';
-        try {
-          await api.modelDownload(id, '', p => {
-            if (p && p.total > 0) b.textContent = Math.round((p.bytes / p.total) * 100) + '% (' + (p.phase || 'downloading') + ')';
-          });
-          toast('Downloaded & SHA-256 verified: ' + id, 4000);
-          redraw();
-        } catch (e) {
-          toast('Download failed: ' + ST.errText(e), 6000);
-          b.disabled = false; b.textContent = 'Retry download';
-        }
-      };
-    });
-    document.querySelectorAll('[data-model-del]').forEach(b => {
-      b.onclick = async () => {
-        const id = b.dataset.modelDel;
+
+    if (!$('#modelList')) return;
+    // Live updates: repaint rows on every progress change; refresh list state when an operation ends.
+    if (mmUnsub) { mmUnsub(); mmUnsub = null; }
+    if (api && api.onModelProgress) {
+      mmUnsub = api.onModelProgress((id, a) => {
+        if (!document.getElementById('modelList')) return;
+        paintModelRows();
+        if (!a) refreshModelList();
+      });
+    }
+    paintModelRows();
+    refreshModelList();
+
+    const startDownload = async id => {
+      if (!api) { toast('On-demand model downloads run in Desktop and Android ARM64 builds.', 5000); return; }
+      if (mmActive()[id]) return;
+      const pr = api.modelDownload(id, '');
+      paintModelRows();
+      try {
+        const res = await pr;
+        if (res && res.verified === false) toast('Downloaded ' + id + ', but it could not be SHA-256 verified (no pinned hash).', 5000);
+        else toast('Downloaded & SHA-256 verified: ' + id, 4000);
+      } catch (e) {
+        if (!/cancel/i.test(String(e && e.message || e))) toast('Download failed: ' + ST.errText(e), 5000);
+      }
+      await refreshModelList();
+    };
+    const list = $('#modelList');
+    list.onclick = async ev => {
+      const t = ev.target.closest('button');
+      if (!t || !list.contains(t)) return;
+      const ds = t.dataset;
+      if (ds.modelDl || ds.modelRetry) { await startDownload(ds.modelDl || ds.modelRetry); return; }
+      if (ds.modelCancel) {
+        if (!api) return;
+        t.disabled = true;
+        try { await api.modelCancel(ds.modelCancel); } catch (e) { toast('Cancel: ' + ST.errText(e), 4000); }
+        return;
+      }
+      if (ds.modelVerify) {
+        const id = ds.modelVerify;
+        if (!api) return;
+        try { await api.modelVerify(id); } catch (e) { toast('Verify: ' + ST.errText(e), 5000); }
+        await refreshModelList();
+        return;
+      }
+      if (ds.modelDel) {
+        const id = ds.modelDel;
         if (!api) { toast('Model storage is managed in Desktop and Android ARM64 builds.', 4000); return; }
-        if (!confirm('Remove downloaded pack ' + id + ' from this device?')) return;
-        try { await api.modelDelete(id); toast('Removed ' + id, 3000); redraw(); } catch (e) { toast(ST.errText(e), 5000); }
-      };
-    });
+        if (!confirm('Remove downloaded pack ' + id + ' (and any partial download) from this device?')) return;
+        try {
+          if (mmActive()[id]) { try { await api.modelCancel(id); } catch (_) {} }
+          await api.modelDelete(id); toast('Removed ' + id, 3000);
+        } catch (e) { toast(ST.errText(e), 5000); }
+        await refreshModelList();
+      }
+    };
     const exp = $('#btnOcrExport'), imp = $('#btnOcrImport');
     if (exp) exp.onclick = async () => {
       if (!api) { toast('OCR export is available on Desktop and Android ARM64 builds.', 4000); return; }
@@ -773,7 +927,7 @@
       if (!api) { toast('OCR import is available on Desktop and Android ARM64 builds.', 4000); return; }
       const fn = prompt('Enter .rimocr bundle filename in exports folder:', 'retro-india-maps.rimocr');
       if (!fn) return;
-      try { const rep = await api.ocrImportBundle(fn, Object.keys(D.byId)); toast(`Imported ${(rep.imported || []).length} sheet(s).`, 5000); }
+      try { const rep = await api.ocrImportBundle(fn, Object.keys(D.byId)); toast('Imported ' + (rep.imported || []).length + ' sheet(s).', 5000); }
       catch (e) { toast('Import: ' + ST.errText(e), 5000); }
     };
   }
