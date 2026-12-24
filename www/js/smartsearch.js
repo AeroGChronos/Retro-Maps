@@ -807,6 +807,32 @@
     }
   }
 
+
+  // Proximity-aware place identity for the unified Places list (no rounding buckets, so 26.714 and 26.716 match).
+  const PLACE_SUFFIX_RE = /^(?:railway )?(?:jn|jnc|junction|station|stn|halt)$/;
+  function placeNamesMatch(a, b) {
+    const fold = x => normalizeName(String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+    const na = fold(a), nb = fold(b);
+    if (!na || !nb) return null;
+    if (na === nb) return 'same';
+    const [sh, lo] = na.length <= nb.length ? [na, nb] : [nb, na];
+    if (lo.startsWith(sh + ' ') && PLACE_SUFFIX_RE.test(lo.slice(sh.length + 1))) return 'suffix';
+    return null;
+  }
+  function distanceKm(aLat, aLon, bLat, bLon) {
+    const R = 6371, rad = Math.PI / 180;
+    const dLat = (bLat - aLat) * rad, dLon = (bLon - aLon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  // Same name within ~5 km, or name + station/junction suffix within ~3 km => the same place.
+  function samePlace(a, b) {
+    const m = placeNamesMatch(a.name, b.name);
+    if (!m) return false;
+    const d = distanceKm(Number(a.lat), Number(a.lon), Number(b.lat), Number(b.lon));
+    return m === 'same' ? d <= 5 : d <= 3;
+  }
+
   // Search-Bar-First disambiguation suggestions (NO tile downloads and NO OCR scanning here!).
   // Combines instant local catalog/gazetteer + local OCR index + (when enabled) keyless web lookup.
   async function searchSuggestions(query, D, opts) {
@@ -816,7 +842,6 @@
     if (!q) return { query: '', suggestions: [], ocrHits: [], tilesSearched: false, sourcesUsed: [] };
 
     const suggestions = [];
-    const seen = new Set();
     const sourcesUsed = ['local-gazetteer'];
 
     const addSuggestion = c => {
@@ -824,38 +849,48 @@
       const lat = Number(c.lat), lon = Number(c.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       if (lat < CATALOG_BOUNDS.minLat || lat > CATALOG_BOUNDS.maxLat || lon < CATALOG_BOUNDS.minLon || lon > CATALOG_BOUNDS.maxLon) return;
-      const key = normalizeName(c.name) + '@' + lat.toFixed(2) + ',' + lon.toFixed(2);
-      if (seen.has(key)) return;
-      seen.add(key);
+      const name = sanitizeText(c.name, 120);
+      if (!name) return;
+      const desc = sanitizeText(c.snippet || c.description || '', 260);
+      // Duplicate of an already-listed place: enrich that row instead of adding another.
+      const dup = suggestions.find(x => samePlace(x, { name, lat, lon }));
+      if (dup) {
+        if (desc && (!dup.description || (dup.source === 'gazetteer' && desc.length > dup.description.length && c.source !== 'gazetteer'))) dup.description = desc;
+        if (c.source && c.source !== dup.source && !dup.alsoFrom.includes(c.source)) dup.alsoFrom.push(c.source);
+        return;
+      }
       const sheets = D.sheetsAt(lat, lon).slice().sort((a, b) => (OV_RANK[a.src] ?? 9) - (OV_RANK[b.src] ?? 9));
       const primary = sheets[0] || null;
       suggestions.push({
-        id: key,
-        name: sanitizeText(c.name, 120),
+        id: normalizeName(name) + '@' + lat.toFixed(4) + ',' + lon.toFixed(4),
+        name,
         subtitle: sanitizeText(c.subtitle || c.state || (primary ? primary.no + ' · ' + primary.name : ''), 140),
-        description: sanitizeText(c.snippet || c.description || '', 260),
+        description: desc,
         lat,
         lon,
         source: c.source || 'gazetteer',
+        alsoFrom: [],
+        placeIndex: Number.isInteger(c.placeIndex) ? c.placeIndex : null,
         sheetCount: sheets.length,
         primarySheet: primary ? { id: primary.id, no: primary.no, name: primary.name, src: primary.src, y: primary.y } : null,
         needsConfirm: true,
       });
     };
 
-    // 1. Instant local gazetteer & stations
+    // 1. Instant local gazetteer & stations (D.search places carry name/kind/state)
     let local = { stations: [], places: [] };
     try { local = D.search(q) || local; } catch (_) {}
     if (!Array.isArray(local.stations)) local.stations = [];
     if (!Array.isArray(local.places)) local.places = [];
-    for (const p of [...local.stations, ...local.places].slice(0, 6)) {
+    for (const p of [...local.places, ...local.stations].slice(0, 40)) {
       addSuggestion({
-        name: p.n,
-        subtitle: [p.k === 's' ? 'Railway station' : p.k === 'h' ? 'Historic site' : 'Place', p.st].filter(Boolean).join(' · '),
-        description: p.d || '',
+        name: p.name || p.n,
+        subtitle: [p.kind === 'station' ? 'Railway station' : p.kind === 'historic' ? 'Historic site' : 'Place', p.state].filter(Boolean).join(' · '),
+        description: p.note || p.d || '',
         lat: p.lat,
         lon: p.lon,
         source: 'gazetteer',
+        placeIndex: p.i,
       });
     }
 
@@ -873,7 +908,8 @@
 
     // 3. Keyless web lookup for disambiguation when Smart Search is enabled (still zero tile downloads!)
     if (o.webEnabled && typeof o.lookup === 'function') {
-      const tryL = async (src, term) => { try { return await o.lookup(src, term); } catch (_) { return null; } };
+      // Native lookups (Android/desktop) return the response body as a JSON string; parsers expect objects.
+      const tryL = async (src, term) => { try { const t = await o.lookup(src, term); return typeof t === 'string' ? JSON.parse(t) : t; } catch (_) { return null; } };
       const [nom, wiki] = await Promise.all([tryL('nominatim', q), tryL('wikipedia-search', q)]);
       for (const c of parseNominatim(nom)) {
         sourcesUsed.push('nominatim');
@@ -891,7 +927,7 @@
 
     return {
       query: q,
-      suggestions: suggestions.slice(0, 8),
+      suggestions: suggestions.slice(0, 30),
       ocrHits,
       tilesSearched: false,
       sourcesUsed: Array.from(new Set(sourcesUsed)),
@@ -970,6 +1006,7 @@
     shortSha,
     pinpointOcrHit,
     searchSuggestions,
+    samePlace,
     buildConfirmationSummary,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

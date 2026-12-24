@@ -494,9 +494,10 @@
     loadWiki();
   }
 
-  /* ---------------- search (Search-Bar-First Disambiguation + Confirmation + OCR) ---------------- */
-  let qSuggestTimer = null, qLastSuggestions = [], qLastOcrHits = [], qSelectedCandidate = null;
-  function hideDrop() { const d = $('#qDrop'); if (d) { d.classList.add('hidden'); d.innerHTML = ''; } }
+  /* ---------------- search (places shown directly in the #/search body + confirmation card) ---------------- */
+  // No floating dropdown: typing lists the matching places in the page body. Nothing is downloaded or
+  // OCR-scanned until the user taps a place and confirms it on the Area Confirmation Card.
+  let qSuggestTimer = null, qLastSuggestions = [], qLastOcrHits = [], qSelectedCandidate = null, qLiveFor = null, qLivePending = false;
   function getLookupFn() {
     if (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function') {
       return (s, term) => window.RIM_DESKTOP.lookup(s, term);
@@ -504,17 +505,19 @@
     return null;
   }
   async function fetchLiveSuggestions(q) {
-    // Suggestions are best-effort: any failure (native OCR index, web lookup, rendering) must never
-    // break typing in #q or surface as an unhandled rejection.
+    // Best-effort: any failure (native OCR index, web lookup, rendering) must never break typing in #q.
+    qLivePending = true;
     try {
       await fetchLiveSuggestionsInner(q);
     } catch (_) {
       /* keep the search bar usable */
     }
+    qLivePending = false;
+    if (state.q.trim() === q.trim() && document.body.dataset.route === 'search') runSearch();
   }
   async function fetchLiveSuggestionsInner(q) {
     const SM = window.RIM_SMART;
-    if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; hideDrop(); return; }
+    if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; qLiveFor = null; return; }
     let res;
     try {
       const cfg = SM.loadConfig();
@@ -531,20 +534,21 @@
     if (state.q.trim() !== q.trim()) return;
     qLastSuggestions = res.suggestions || [];
     qLastOcrHits = res.ocrHits || [];
-    renderDrop();
-    if (document.body.dataset.route === 'search') renderSearchSuggestions();
+    qLiveFor = q.trim();
   }
-  function renderDrop() {
-    const drop = $('#qDrop');
-    if (!drop) return;
-    const q = state.q.trim();
-    if (!q || (!qLastSuggestions.length && !qLastOcrHits.length)) { hideDrop(); return; }
-    const items = qLastSuggestions.slice(0, 6).map((s, idx) =>
-      `<button type="button" class="q-sug" data-sug-idx="${idx}" role="option"><b>${esc(s.name)}</b> <span class="badge">${esc(s.source)}</span><small>${esc(s.subtitle || (s.lat.toFixed(3) + ', ' + s.lon.toFixed(3)))} · ${s.sheetCount} sheet${s.sheetCount === 1 ? '' : 's'}</small></button>`
-    ).join('');
-    const ocrBanner = qLastOcrHits.length ? `<div class="q-sug-meta">${qLastOcrHits.length} indexed OCR label hit${qLastOcrHits.length === 1 ? '' : 's'} · tiles are not scanned until you pick a place</div>` : '';
-    drop.innerHTML = items + ocrBanner;
-    drop.classList.remove('hidden');
+  // Places for the body: the latest live result (local + OCR index + web, already deduplicated) when it is for
+  // this query, otherwise the instant local-only list.
+  async function placesForBody(q) {
+    if (qLiveFor === q && qLastSuggestions.length) return qLastSuggestions;
+    const SM = window.RIM_SMART;
+    if (!SM) return [];
+    try { return (await SM.searchSuggestions(q, D, {})).suggestions || []; } catch (_) { return []; }
+  }
+  const SRC_LABEL = { gazetteer: 'Catalogue', nominatim: 'OpenStreetMap', wikipedia: 'Wikipedia', wikidata: 'Wikidata', ocr: 'OCR' };
+  function placeCandRow(c, idx) {
+    const sub = [c.subtitle, c.description && c.description !== c.subtitle ? c.description : ''].filter(Boolean).join(' · ');
+    const src = [c.source].concat(c.alsoFrom || []).map(s => SRC_LABEL[s] || s).filter((s, i, a) => a.indexOf(s) === i).join(' + ');
+    return `<div class="row place-cand${qSelectedCandidate && qSelectedCandidate.id === c.id ? ' on' : ''}" data-place-idx="${idx}" tabindex="0" role="button" aria-label="${esc('Confirm area: ' + c.name)}"><div class="tx"><b>${esc(c.name)}</b> <span class="badge">${esc(src)}</span>${sub ? `<small class="wrap">${esc(sub)}</small>` : ''}<small>${esc(GEO.fmtLL(c.lat, c.lon))} · ${c.sheetCount} covering sheet${c.sheetCount === 1 ? '' : 's'}</small></div><span class="go">›</span></div>`;
   }
   function renderConfirmationCard(cand) {
     const box = $('#sConfirm');
@@ -607,59 +611,82 @@
       toast('Area OCR: ' + ST.errText(e), 6000);
     }
   }
-  function renderSearchSuggestions() {
-    const box = $('#sSug');
-    if (!box) return;
-    if (!qLastSuggestions.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<h2>Place suggestions (pick one to confirm area &amp; tile)</h2><p class="hint" style="margin:0 0 6px">No map tiles are downloaded or OCR-scanned until you choose a place below.</p>` +
-      qLastSuggestions.map((s, idx) => `<div class="shr" data-sug-idx="${idx}" role="button" tabindex="0"><span class="y">${s.sheetCount}</span><div class="tx"><b>${esc(s.name)}</b> <span class="badge">${esc(s.source)}</span><small>${esc(s.subtitle || GEO.fmtLL(s.lat, s.lon))}</small></div></div>`).join('');
-  }
   function vSearch() {
-    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), coordinates (<i>26.71, 88.43</i>), or vanished places via Smart Search &amp; OCR.</p><div id="sConfirm"></div><div id="sSug"></div><div id="sres"></div>`);
+    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), coordinates (<i>26.71, 88.43</i>), or vanished places via Smart Search &amp; OCR.</p><div id="sConfirm"></div><div id="sres"></div>`);
     runSearch();
     if (qSelectedCandidate) renderConfirmationCard(qSelectedCandidate);
-    renderSearchSuggestions();
   }
-  function runSearch() {
+  let qBodyPlaces = [], qRunSeq = 0;
+  async function runSearch() {
     const box = $('#sres'); if (!box || !D) return; const q = state.q.trim();
+    const my = ++qRunSeq;
     if (!q) {
-      qSelectedCandidate = null;
+      qSelectedCandidate = null; qBodyPlaces = [];
       const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
-      const sg = $('#sSug'); if (sg) sg.innerHTML = '';
       box.innerHTML = ['Siliguri Road', 'Kishanganj City', 'Sevoke', '78 B/6', 'NG 45-7', '26.71, 88.43', 'Lumding', 'Badarpur', 'Silchar'].map(x => `<a class="yr" data-q="${esc(x)}">${esc(x)}</a>`).join('');
       return;
     }
-    const r = D.search(q); let h = '';
+    const r = D.search(q);
+    const places = await placesForBody(q);
+    if (my !== qRunSeq || !$('#sres') || state.q.trim() !== q) return;
+    qBodyPlaces = places;
+    let h = '';
     if (r.coords) h += `<h2>Coordinates</h2>` + row({href: `#/at/${r.coords[0].toFixed(5)},${r.coords[1].toFixed(5)}`, title: 'Sheets covering ' + GEO.fmtLL(r.coords[0], r.coords[1]), ic: '◎'});
-    if (r.places.length) h += `<h2>Places</h2>` + r.places.map(p => placeRow(p)).join('');
-    if (r.stations.length) h += `<h2>Stations &amp; railway sites</h2>` + r.stations.map(p => placeRow(p)).join('');
-    if (r.sheets.length) h += `<h2>Sheets</h2>` + r.sheets.map(e => row({href: `#/sheetno/${e.s.src}/${enc(e.s.no)}`, title: e.s.no + ' · ' + e.s.name, sub: D.seriesLabel(e.s.src) + ' · ' + e.n + ' edition' + (e.n > 1 ? 's' : ''), ic: 'map'})).join('');
-    box.innerHTML = h || `<div class="empty">No catalogue match for “${esc(q)}”. Select a web suggestion above or enable Smart Search &amp; OCR in About → Settings.</div>`;
+    if (places.length) {
+      h += `<h2>Places</h2><p class="hint" style="margin:0 0 6px">Tap a place to confirm its area. No map tiles are downloaded or OCR-scanned until you confirm.${qLivePending ? ' Looking up more places…' : ''}</p>`
+        + places.map((c, i) => placeCandRow(c, i)).join('');
+    }
+    if (r.sheets.length) h += `<h2>Map sheets</h2>` + r.sheets.map(e => row({href: `#/sheetno/${e.s.src}/${enc(e.s.no)}`, title: e.s.no + ' · ' + e.s.name, sub: D.seriesLabel(e.s.src) + ' · ' + e.n + ' edition' + (e.n > 1 ? 's' : ''), ic: 'map'})).join('');
+    const ocrRows = (qLiveFor === q ? qLastOcrHits : []).map(hit => {
+      const SM = window.RIM_SMART;
+      const s = D.byId[hit.sheet_id || hit.sheetId];
+      if (!s || !SM) return '';
+      const pin = SM.pinpointOcrHit(hit, s, GR, hit.full_w, hit.full_h);
+      return row({href: pin ? pin.overlayHref : '#/sheet/' + enc(s.id), title: hit.text || '', sub: `${s.no} · ${s.name}${pin ? ' · ' + GEO.fmtLL(pin.lat, pin.lon) : ''}`, ic: '⌕'});
+    }).filter(Boolean);
+    if (ocrRows.length) h += `<h2>Indexed OCR labels</h2><p class="hint" style="margin:0 0 6px">From sheets already scanned on this device.</p>` + ocrRows.join('');
+    box.innerHTML = h || `<div class="empty">Nothing found for “${esc(q)}”. Try another spelling, a sheet number or coordinates, or enable Smart Search &amp; OCR in About → Settings for web lookup.</div>`;
+  }
+  function selectPlace(idx) {
+    const cand = qBodyPlaces[idx];
+    if (!cand) return;
+    qSelectedCandidate = cand;
+    if (document.body.dataset.route !== 'search') { go('#/search'); return; }
+    renderConfirmationCard(cand);
+    runSearch();
+    const cf = $('#sConfirm');
+    if (cf && cf.scrollIntoView) cf.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+  function runExample(q) {
+    state.q = q; $('#q').value = q; qSelectedCandidate = null;
+    const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
+    if (document.body.dataset.route !== 'search') location.hash = '#/search'; else runSearch();
+    fetchLiveSuggestions(q);
   }
   $('#q').addEventListener('input', e => {
     state.q = e.target.value;
     qSelectedCandidate = null;
+    const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
     if (document.body.dataset.route !== 'search') { location.hash = '#/search'; } else runSearch();
     clearTimeout(qSuggestTimer);
     qSuggestTimer = setTimeout(() => fetchLiveSuggestions(state.q), 280);
   });
-  $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; if (qLastSuggestions.length) renderDrop(); });
-  $('#searchForm').addEventListener('submit', e => { e.preventDefault(); hideDrop(); $('#q').blur(); fetchLiveSuggestions(state.q); });
+  $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; });
+  $('#searchForm').addEventListener('submit', e => {
+    e.preventDefault(); $('#q').blur();
+    if (document.body.dataset.route !== 'search') location.hash = '#/search'; else runSearch();
+    clearTimeout(qSuggestTimer);
+    fetchLiveSuggestions(state.q);
+  });
   document.addEventListener('click', e => {
-    const sug = e.target.closest('[data-sug-idx]');
-    if (sug) {
-      const idx = Number(sug.dataset.sugIdx);
-      const cand = qLastSuggestions[idx];
-      if (cand) {
-        qSelectedCandidate = cand;
-        hideDrop();
-        if (document.body.dataset.route !== 'search') go('#/search');
-        else renderConfirmationCard(cand);
-      }
-      return;
-    }
-    if (!e.target.closest('#searchForm') && !e.target.closest('#qDrop')) hideDrop();
-    const a = e.target.closest('[data-q]'); if (a) { state.q = a.dataset.q; $('#q').value = state.q; runSearch(); fetchLiveSuggestions(state.q); }
+    const pc = e.target.closest('[data-place-idx]');
+    if (pc) { selectPlace(Number(pc.dataset.placeIdx)); return; }
+    const a = e.target.closest('[data-q]'); if (a) runExample(a.dataset.q);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const pc = e.target.closest && e.target.closest('[data-place-idx]');
+    if (pc) { e.preventDefault(); selectPlace(Number(pc.dataset.placeIdx)); }
   });
 
   /* ---------------- near me (GPS) ---------------- */

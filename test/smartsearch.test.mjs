@@ -192,7 +192,7 @@ const FIXTURES = {
 // Phase 2: Search-bar-first disambiguation, zero-tile-search guard, confirmation summary, OCR pinpointing & no standalone Chat button
 {
   const html = fs.readFileSync('www/index.html', 'utf8');
-  ok('no standalone header Chat button (#btnSmart removed)', !html.includes('id="btnSmart"') && html.includes('id="qDrop"'));
+  ok('no standalone header Chat button (#btnSmart removed) and no floating suggestion dropdown', !html.includes('id="btnSmart"') && !html.includes('id="qDrop"'));
 
   ok('MODEL_MANIFEST includes both Apache-2.0 LLM tiers and PaddleOCR pack',
     SM.MODEL_MANIFEST.length === 3 &&
@@ -228,6 +228,53 @@ const FIXTURES = {
   );
   ok('pinpointOcrHit converts pixel bbox deterministically via GR.Georef into verified #/overlay link',
     pinned !== null && Number.isFinite(pinned.lat) && Number.isFinite(pinned.lon) && pinned.overlayHref.startsWith('#/overlay/' + encodeURIComponent(sampleSheet.id) + '?lat='));
+}
+
+
+// Body-only search: proximity deduplication of the unified Places list (no rounding buckets, suffix-aware names)
+{
+  const appJs = fs.readFileSync('www/js/app.js', 'utf8');
+  ok('app.js renders no dropdown and no separate #sSug list', !appJs.includes('qDrop') && !appJs.includes('#sSug') && !appJs.includes('renderDrop'));
+  ok('search body has one Places list of tappable candidates that open the confirmation card',
+    appJs.includes('<h2>Places</h2>') && appJs.includes('data-place-idx') && appJs.includes('renderConfirmationCard(cand)') &&
+    !appJs.includes('<h2>Stations &amp; railway sites</h2>') && !appJs.includes('Place suggestions'));
+
+  ok('samePlace: boundary-split coordinates 26.714 vs 26.716 with the same name are one place',
+    SM.samePlace({ name: 'Testpur', lat: 26.714, lon: 88.43 }, { name: 'Testpur', lat: 26.716, lon: 88.43 }) === true);
+  ok('samePlace: Badarpur vs Badarpur Junction within ~3 km are one place',
+    SM.samePlace({ name: 'Badarpur', lat: 24.8685, lon: 92.5961 }, { name: 'Badarpur Junction', lat: 24.8700, lon: 92.5800 }) === true);
+  ok('samePlace: Badarpur vs Badarpur Jn within ~3 km are one place',
+    SM.samePlace({ name: 'Badarpur', lat: 24.8685, lon: 92.5900 }, { name: 'Badarpur Jn', lat: 24.8700, lon: 92.5800 }) === true);
+  ok('samePlace: same name more than ~5 km apart stays separate',
+    SM.samePlace({ name: 'Rampur', lat: 26.70, lon: 88.40 }, { name: 'Rampur', lat: 26.80, lon: 88.40 }) === false);
+  ok('samePlace: different places nearby (Badarpur vs Badarpur Railway Town) stay separate',
+    SM.samePlace({ name: 'Badarpur', lat: 24.8685, lon: 92.5961 }, { name: 'Badarpur Railway Town', lat: 24.8711, lon: 92.5704 }) === false);
+
+  const bd = await SM.searchSuggestions('Badarpur', D, {
+    webEnabled: true,
+    lookup: async (src) => {
+      if (src === 'nominatim') return JSON.stringify([
+        { display_name: 'Badarpur, Karimganj, Assam, India', lat: '24.8691', lon: '92.5955' },
+        { display_name: 'Badarpur Junction, Assam, India', lat: '24.8702', lon: '92.5810' },
+      ]);
+      return JSON.stringify({});
+    },
+    ocrSearch: async () => [],
+  });
+  const names = bd.suggestions.map(s => s.name);
+  ok('Badarpur: web "Badarpur" and "Badarpur Junction" merge into the gazetteer rows (no duplicate rows)',
+    names.filter(n => /^badarpur$/i.test(n)).length === 1 && !names.some(n => /badarpur junction/i.test(n)), names.join(' | '));
+  ok('Badarpur: merged web description enriches the existing gazetteer row',
+    bd.suggestions.some(s => /^badarpur$/i.test(s.name) && /Karimganj/.test(s.description)), JSON.stringify(bd.suggestions.map(s => [s.name, s.description])));
+  ok('Badarpur: distinct nearby "Badarpur Railway Town" is kept', names.some(n => /Railway Town/.test(n)), names.join(' | '));
+  ok('unified Places list uses real gazetteer names and downloads no tiles',
+    bd.suggestions.every(s => s.name.length > 0) && bd.tilesSearched === false);
+
+  const sg = await SM.searchSuggestions('Siliguri', D, { webEnabled: false });
+  const sn = sg.suggestions.map(s => s.name);
+  ok('Siliguri: local places carry names and "Siliguri Junction" merges into Siliguri',
+    sn.length >= 2 && sn.every(n => n.length > 0) && sn.includes('Siliguri') && !sn.includes('Siliguri Junction'), sn.join(' | '));
+  ok('Siliguri: no duplicate names in the list', new Set(sn.map(n => n.toLowerCase())).size === sn.length, sn.join(' | '));
 }
 
 done();

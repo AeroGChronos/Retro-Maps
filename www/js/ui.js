@@ -71,7 +71,7 @@
   const typing = t => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) && t.type !== 'range';
   const viewerOpen = () => !$('#viewer').classList.contains('hidden');
   const rowsIn = () => { const pane = viewerOpen() ? null : (doc.activeElement && doc.activeElement.closest && doc.activeElement.closest('#side,#screen,#wikiPane')) || (body.dataset.pane === 'side' ? $('#side') : $('#screen'));
-    return pane ? [...pane.querySelectorAll('.row[data-href], .shr[data-href]')].filter(r => r.offsetParent) : []; };
+    return pane ? [...pane.querySelectorAll('.row[data-href], .shr[data-href], .row[data-place-idx]')].filter(r => r.offsetParent) : []; };
   doc.addEventListener('keydown', e => {
     const r = RIM(), t = e.target;
     if (e.key === 'Escape') {

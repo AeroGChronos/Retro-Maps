@@ -265,18 +265,11 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 .smart-cfg{display:grid;gap:6px;margin-top:8px;font-size:13px}
 .smart-cfg input,.smart-cfg select{padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--input-bg);color:var(--ink)}
 
-/* 2.0.0-beta Phase 2: Search-bar-first disambiguation dropdown, confirmation card & model manager */
-/* Search-bar dropdown sits just below #top (56px + status-bar inset), opaque in every theme, scrollable with the keyboard open. */
-.q-drop{position:fixed;top:calc(56px + var(--safe-top) + 4px);left:12px;right:12px;max-width:640px;margin:0 auto;z-index:1200;background:var(--paper3);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.22);max-height:min(55vh,360px);overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-.q-drop.hidden{display:none}
-.q-sug{display:block;width:100%;text-align:left;padding:10px 12px;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);cursor:pointer;font:inherit}
-.q-sug:hover,.q-sug:focus,.q-sug:active,.q-sug[aria-selected="true"]{background:var(--paper2);outline:none}
-.q-sug:last-child{border-bottom:0}
-.q-sug small{display:block;color:var(--mute);margin-top:2px;font-size:12px}
-.q-sug .badge{vertical-align:baseline;margin:0 0 0 6px;font-size:10.5px;padding:0 7px;letter-spacing:.5px}
-.q-sug-meta{padding:6px 12px;font-size:12px;color:var(--mute);background:var(--paper2);border-top:1px solid var(--line)}
+/* 2.0.0-beta Phase 2: search confirmation card & model manager */
 .confirm-card{border-left:4px solid var(--sepia)}
 .confirm-card .badge{flex:none;margin-right:0;white-space:nowrap}
+.row.place-cand .badge{vertical-align:baseline;margin:0 0 0 6px;font-size:10.5px;padding:0 7px;letter-spacing:.5px}
+.row.place-cand.on{box-shadow:inset 3px 0 0 var(--sepia);background:var(--paper2)}
 .model-row{padding:10px 0;border-top:1px solid var(--line)}
 .model-row:first-child{border-top:0;padding-top:4px}
 

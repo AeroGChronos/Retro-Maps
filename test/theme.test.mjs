@@ -226,10 +226,11 @@ function makeEnv(opts = {}) {
   ok('www defines at least the core palette tokens', ['--paper', '--paper2', '--paper3', '--ink', '--sepia', '--mute', '--line', '--safe-top'].every(v => defs.has(v)));
   ok('no undefined CSS custom properties in www/ (' + files.length + ' files scanned)', bad.length === 0, bad.join(', '));
   const cssAll = fs.readFileSync('www/css/app.css', 'utf8');
-  const drop = /\.q-drop\{([^}]*)\}/.exec(cssAll);
-  ok('#qDrop background is opaque var(--paper3)', !!drop && drop[1].includes('background:var(--paper3)'));
-  ok('#qDrop top clears #top including the status-bar inset', !!drop && drop[1].includes('top:calc(56px + var(--safe-top) + 4px)'));
-  ok('#qDrop scrolls when tall (max-height + overflow-y)', !!drop && /max-height:min\(55vh,\s*360px\)/.test(drop[1]) && drop[1].includes('overflow-y:auto'));
+  const htmlAll = fs.readFileSync('www/index.html', 'utf8');
+  const appJs = fs.readFileSync('www/js/app.js', 'utf8');
+  ok('floating suggestion dropdown (#qDrop) is removed: places are listed in the search body',
+    !htmlAll.includes('qDrop') && !cssAll.includes('.q-drop') && !cssAll.includes('.q-sug') && !appJs.includes('qDrop') && !appJs.includes('sSug'));
+  ok('search body keeps the confirmation card and badge pill styling', cssAll.includes('.confirm-card{') && cssAll.includes('.badge{'));
 }
 
 done();

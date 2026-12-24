@@ -153,9 +153,11 @@ ok('no Wikipedia match is handled gracefully (message + search link, no error)',
 
 /* ---------- 9. search ---------- */
 await page.fill('#q', 'siliguri'); await hashIs(page, /#\/search/); await settle(page);
-{ const t = await text(page); ok('search: places and stations (incl. historic)', /Places/.test(t) && /Stations & railway sites/i.test(t) && /Siliguri Road/.test(t)); await shot(page, '10-search'); }
+{ const t = await text(page); ok('search: one Places list in the body (incl. historic), no floating dropdown', /Places/.test(t) && !/Stations & railway sites/i.test(t) && /Siliguri Road/.test(t) && !(await page.$('#qDrop')) && (await page.$$('#sres h2')).filter(Boolean).length >= 1); await shot(page, '10-search'); }
+{ const names = await page.$$eval('#sres .place-cand b', els => els.map(e => e.firstChild.textContent.trim().toLowerCase())); ok('search: no duplicate place names in the body list', names.length > 0 && new Set(names).size === names.length, names.join(' | ')); }
+{ await page.click('#sres .place-cand'); await settle(page); ok('search: tapping a place opens the Area Confirmation Card (no tiles before)', !!(await page.$('#sConfirm .confirm-card')) && /Confirm area/.test(await text(page, '#sConfirm'))); await shot(page, '10b-search-confirm'); }
 await page.fill('#q', '78 B/6'); await settle(page);
-ok('search: sheet number', /Sheets/.test(await text(page)) && /78 B\/6/.test(await text(page)));
+ok('search: sheet number', /Map sheets/.test(await text(page)) && /78 B\/6/.test(await text(page)));
 await page.fill('#q', 'NG 45-7'); await settle(page); ok('search: AMS sheet number', /NG 45-7/.test(await text(page)));
 await page.fill('#q', 'Darjeeling District'); await settle(page); ok('search: sheet name', /Darjeeling District/.test(await text(page)));
 await page.fill('#q', 'Lumding'); await settle(page); ok('search: another place (Lumding)', /Lumding/.test(await text(page)));
