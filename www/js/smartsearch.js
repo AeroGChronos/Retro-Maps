@@ -934,6 +934,27 @@
     };
   }
 
+  // In-app hash routes only ('#/...', never empty) so a confirmation-card link can never render href="" (which lands on home).
+  function safeRoute(h) {
+    return typeof h === 'string' && /^#\/\S+$/.test(h) && h.length > 2 ? h : null;
+  }
+  // Guarantee every edition on the primary sheet carries usable overlay/sheet routes (overlay falls back to the sheet page).
+  function normalizeSheetLinks(group) {
+    const editions = (Array.isArray(group.editions) ? group.editions : []).map(e => {
+      const links = Object.assign({}, e && e.links);
+      const sheet = safeRoute(links.sheet) || (e && e.id != null && e.id !== '' ? '#/sheet/' + encodeURIComponent(e.id) : null);
+      links.sheet = sheet;
+      links.overlay = safeRoute(links.overlay) || sheet;
+      return Object.assign({}, e, { links });
+    }).filter(e => e.links.sheet);
+    return Object.assign({}, group, { editions });
+  }
+  function normalizePinLinks(pin) {
+    const sheet = safeRoute(pin.sheetHref) || (pin.sheetId ? '#/sheet/' + encodeURIComponent(pin.sheetId) : null);
+    const ov = safeRoute(pin.overlayHref) || sheet;
+    return ov ? Object.assign({}, pin, { overlayHref: ov, sheetHref: sheet || ov }) : null;
+  }
+
   // Builds the brief confirmation summary card after the user selects a suggestion from #q.
   function buildConfirmationSummary(suggestion, D, GR, ocrHits) {
     if (!suggestion) return null;
@@ -946,7 +967,8 @@
         const s = D.byId[h.sheet_id || h.sheetId];
         if (!s) continue;
         const pin = pinpointOcrHit(h, s, GR, h.full_w, h.full_h);
-        if (pin) pinnedOcr.push(pin);
+        const np = pin && normalizePinLinks(pin);
+        if (np) pinnedOcr.push(np);
       }
     }
     const primary = card.sheets[0] || null;
@@ -957,8 +979,9 @@
       lat: card.lat,
       lon: card.lon,
       source: card.source,
-      atHref: card.atHref,
-      primarySheet: primary,
+      // resolveCandidate() exposes the location link as card.links.at (there is no card.atHref).
+      atHref: safeRoute(card.links && card.links.at) || ('#/at/' + card.lat.toFixed(6) + ',' + card.lon.toFixed(6)),
+      primarySheet: primary ? normalizeSheetLinks(primary) : null,
       sheets: card.sheets,
       allSheetIds: allSheets.map(s => s.id),
       totalSheets: allSheets.length,

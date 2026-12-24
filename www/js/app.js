@@ -557,7 +557,7 @@
     const sum = SM.buildConfirmationSummary(cand, D, GR, qLastOcrHits);
     if (!sum) { box.innerHTML = ''; return; }
     const pSheet = sum.primarySheet;
-    const ocrHtml = sum.pinnedOcr.length ? `<div class="hint" style="margin-top:6px"><b>Pinned OCR labels:</b> ${sum.pinnedOcr.slice(0, 4).map(h => `<a class="yr" href="${esc(h.overlayHref)}">${esc(h.text)} (${esc(h.sheetNo)})</a>`).join('')}</div>` : '';
+    const ocrHtml = sum.pinnedOcr.length ? `<div class="hint" style="margin-top:6px"><b>Pinned OCR labels:</b> ${sum.pinnedOcr.slice(0, 4).map(h => `<a class="yr" href="${esc(h.overlayHref || h.sheetHref)}">${esc(h.text)} (${esc(h.sheetNo)})</a>`).join('')}</div>` : '';
     const warnHtml = sum.areaScanWarn ? `<p class="hint" style="margin:6px 0 0">Note: ${sum.totalSheets} sheets cover this area (above the ${sum.areaWarnThreshold}-sheet warning threshold). Wi-Fi only is on by default.</p>` : '';
     box.innerHTML = `<div class="card big confirm-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -570,7 +570,7 @@
       ${warnHtml}
       <div class="btns" style="margin-top:8px">
         ${pSheet && pSheet.editions && pSheet.editions[0] ? `<a class="chip pri" href="${esc(pSheet.editions[0].links.overlay || pSheet.editions[0].links.sheet)}">✓ Yes — Open ${esc(pSheet.no)}</a>` : ''}
-        <a class="chip" href="${esc(sum.atHref)}">All ${sum.totalSheets} sheets here</a>
+        <a class="chip" href="${esc(sum.atHref || ('#/at/' + sum.lat.toFixed(6) + ',' + sum.lon.toFixed(6)))}">All ${sum.totalSheets} sheets here</a>
         ${pSheet && pSheet.editions && pSheet.editions[0] ? `<button type="button" class="chip" id="btnConfirmOcr" data-ocr-sheet="${esc(pSheet.editions[0].id)}">Scan this sheet (OCR)</button>` : ''}
         ${sum.allSheetIds.length > 1 ? `<button type="button" class="chip" id="btnConfirmAreaOcr">Scan sheets in this area (${sum.totalSheets})</button>` : ''}
       </div>

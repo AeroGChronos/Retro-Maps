@@ -156,6 +156,28 @@ await page.fill('#q', 'siliguri'); await hashIs(page, /#\/search/); await settle
 { const t = await text(page); ok('search: one Places list in the body (incl. historic), no floating dropdown', /Places/.test(t) && !/Stations & railway sites/i.test(t) && /Siliguri Road/.test(t) && !(await page.$('#qDrop')) && (await page.$$('#sres h2')).filter(Boolean).length >= 1); await shot(page, '10-search'); }
 { const names = await page.$$eval('#sres .place-cand b', els => els.map(e => e.firstChild.textContent.trim().toLowerCase())); ok('search: no duplicate place names in the body list', names.length > 0 && new Set(names).size === names.length, names.join(' | ')); }
 { await page.click('#sres .place-cand'); await settle(page); ok('search: tapping a place opens the Area Confirmation Card (no tiles before)', !!(await page.$('#sConfirm .confirm-card')) && /Confirm area/.test(await text(page, '#sConfirm'))); await shot(page, '10b-search-confirm'); }
+{ const hrefs = await page.$$eval('#sConfirm .confirm-card a[href], #sConfirm .confirm-card a', els => els.map(a => a.getAttribute('href')));
+  ok('confirm card: every link is a non-empty #/... route', hrefs.length >= 2 && hrefs.every(h => /^#\/\S+$/.test(h || '')), JSON.stringify(hrefs));
+  const allLink = page.locator('#sConfirm .confirm-card a.chip:has-text("sheets here")');
+  const label = (await allLink.count()) ? (await allLink.first().textContent()).trim() : '';
+  ok('confirm card: has the "All N sheets here" link', /^All \d+ sheets? here$/.test(label) || /^All \d+ sheets here$/.test(label), label);
+  await allLink.first().click(); await settle(page);
+  const h = await page.evaluate(() => location.hash);
+  ok('confirm card: "All N sheets here" navigates to #/at/... (not the home page)', /^#\/at\/-?\d+\.\d+,-?\d+\.\d+$/.test(h), h);
+  try { await hashIs(page, /^#\/at\//); } catch (_) {}
+  const t = await text(page);
+  ok('confirm card: "All N sheets here" lands on the location page listing the covering sheets', /Old sheets covering this place/.test(t), t.slice(0, 80));
+  await shot(page, '10c-search-confirm-all-sheets');
+  await page.fill('#q', 'siliguri'); await hashIs(page, /#\/search/); await settle(page);
+  await page.click('#sres .place-cand'); await settle(page);
+  const openLink = page.locator('#sConfirm .confirm-card a.chip.pri');
+  if (await openLink.count()) {
+    const oh = await openLink.first().getAttribute('href');
+    await openLink.first().click(); await settle(page);
+    const h2 = await page.evaluate(() => location.hash);
+    ok('confirm card: primary "Yes — Open" link navigates to its sheet overlay/sheet route', /^#\/(overlay|sheet)\//.test(oh || '') && /^#\/(overlay|sheet)\//.test(h2), oh + ' -> ' + h2);
+  } else ok('confirm card: primary "Yes — Open" link present', false, 'missing');
+}
 await page.fill('#q', '78 B/6'); await settle(page);
 ok('search: sheet number', /Map sheets/.test(await text(page)) && /78 B\/6/.test(await text(page)));
 await page.fill('#q', 'NG 45-7'); await settle(page); ok('search: AMS sheet number', /NG 45-7/.test(await text(page)));

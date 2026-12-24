@@ -218,6 +218,30 @@ const FIXTURES = {
   ok('buildConfirmationSummary builds verified area summary, covering sheets, and Wi-Fi-only area flag',
     summary !== null && summary.totalSheets > 0 && summary.primarySheet !== null && summary.wifiOnlyDefault === true && summary.areaWarnThreshold === 20);
 
+  const ROUTE_RE = /^#\/\S+$/;
+  ok('buildConfirmationSummary "All N sheets here" link is a real #/at/lat,lon route (never undefined/empty)',
+    typeof summary.atHref === 'string' && /^#\/at\/-?\d+\.\d+,-?\d+\.\d+$/.test(summary.atHref) &&
+    summary.atHref === '#/at/' + summary.lat.toFixed(6) + ',' + summary.lon.toFixed(6), String(summary.atHref));
+  const pEds = summary.primarySheet ? summary.primarySheet.editions : null;
+  ok('buildConfirmationSummary primary sheet editions carry non-empty #/... overlay and sheet links',
+    Array.isArray(pEds) && pEds.length > 0 && pEds.every(e => e.links && ROUTE_RE.test(e.links.overlay || '') && ROUTE_RE.test(e.links.sheet || '') && e.links.sheet.startsWith('#/sheet/')),
+    pEds ? JSON.stringify(pEds.map(e => e.links)) : 'none');
+  {
+    const pinSheet = D.sheets.find(s => s.src === 'ams' && s.b && s.b.length === 4);
+    const sumPin = SM.buildConfirmationSummary(sug.suggestions[0], D, GR, [{ text: 'SILIGURI', bbox_px: [1000, 1200, 1200, 1240], confidence: 0.9, sheet_id: pinSheet.id, full_w: 4000, full_h: 4000 }]);
+    ok('buildConfirmationSummary pinned OCR labels carry non-empty #/overlay links',
+      sumPin && sumPin.pinnedOcr.every(h => ROUTE_RE.test(h.overlayHref || '')), sumPin ? JSON.stringify(sumPin.pinnedOcr.map(h => h.overlayHref)) : 'null');
+  }
+  for (const cand of sug.suggestions) {
+    const sm = SM.buildConfirmationSummary(cand, D, GR, []);
+    if (!sm) continue;
+    const eds = (sm.primarySheet && sm.primarySheet.editions) || [];
+    if (!(/^#\/at\/-?\d+\.\d+,-?\d+\.\d+$/.test(sm.atHref || '') && eds.every(e => ROUTE_RE.test(e.links.overlay || '') && ROUTE_RE.test(e.links.sheet || '')))) {
+      ok('confirmation-card links valid for every suggestion', false, cand.name + ' ' + sm.atHref); break;
+    }
+  }
+  ok('confirmation-card links valid for every suggestion', sug.suggestions.every(c => { const sm = SM.buildConfirmationSummary(c, D, GR, []); return !sm || (/^#\/at\/-?\d+\.\d+,-?\d+\.\d+$/.test(sm.atHref || '') && ((sm.primarySheet && sm.primarySheet.editions) || []).every(e => ROUTE_RE.test(e.links.overlay || '') && ROUTE_RE.test(e.links.sheet || ''))); }));
+
   const sampleSheet = D.sheets.find(s => s.src === 'ams' && s.b && s.b.length === 4);
   const pinned = SM.pinpointOcrHit(
     { text: 'GEILEKHOLA', bbox_px: [1000, 1200, 1200, 1240], confidence: 0.92, sheet_id: sampleSheet.id },
