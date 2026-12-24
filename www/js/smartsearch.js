@@ -882,6 +882,13 @@
     try { local = D.search(q) || local; } catch (_) {}
     if (!Array.isArray(local.stations)) local.stations = [];
     if (!Array.isArray(local.places)) local.places = [];
+    for (const t of (Array.isArray(o.extraTerms) ? o.extraTerms : []).slice(0, 3)) {
+      try {
+        const lt = D.search(sanitizeText(t, 120)) || {};
+        local.places = local.places.concat(lt.places || []);
+        local.stations = local.stations.concat(lt.stations || []);
+      } catch (_) {}
+    }
     for (const p of [...local.places, ...local.stations].slice(0, 40)) {
       addSuggestion({
         name: p.name || p.n,
@@ -906,21 +913,48 @@
       } catch (_) {}
     }
 
-    // 3. Keyless web lookup for disambiguation when Smart Search is enabled (still zero tile downloads!)
+    // 3. Keyless web lookup for disambiguation when online (still zero tile downloads!).
+    //    Nominatim + Wikipedia run in parallel; Wikidata + DuckDuckGo only when fewer than 3 grounded candidates.
+    const webTerms = [q].concat(Array.isArray(o.extraTerms) ? o.extraTerms : [])
+      .map(t => sanitizeText(t, 120)).filter(Boolean)
+      .filter((t, i, a) => a.findIndex(x => x.toLowerCase() === t.toLowerCase()) === i).slice(0, 3);
     if (o.webEnabled && typeof o.lookup === 'function') {
-      // Native lookups (Android/desktop) return the response body as a JSON string; parsers expect objects.
-      const tryL = async (src, term) => { try { const t = await o.lookup(src, term); return typeof t === 'string' ? JSON.parse(t) : t; } catch (_) { return null; } };
-      const [nom, wiki] = await Promise.all([tryL('nominatim', q), tryL('wikipedia-search', q)]);
-      for (const c of parseNominatim(nom)) {
-        sourcesUsed.push('nominatim');
-        addSuggestion({ name: c.name, subtitle: 'OpenStreetMap · ' + (c.snippet || ''), snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'nominatim' });
-      }
-      const wTitles = parseWikipediaSearch(wiki);
-      if (wTitles.length) {
-        sourcesUsed.push('wikipedia');
-        const coords = parseWikipediaCoords(await tryL('wikipedia-coords', wTitles.slice(0, 3).map(t => t.title).join('|')));
-        for (const c of coords) {
-          addSuggestion({ name: c.name, subtitle: 'Wikipedia', snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'wikipedia' });
+      // Native lookups (Android/desktop) return the response body as a JSON string (or {ok, body}); parsers expect objects.
+      const tryL = async (src, term) => {
+        try {
+          let t = await o.lookup(src, term);
+          if (t && typeof t === 'object' && typeof t.body === 'string') { if (t.ok === false) return null; t = t.body; }
+          return typeof t === 'string' ? JSON.parse(t) : t;
+        } catch (_) { return null; }
+      };
+      const addNom = nom => { for (const c of parseNominatim(nom)) { sourcesUsed.push('nominatim'); addSuggestion({ name: c.name, subtitle: 'OpenStreetMap · ' + (c.snippet || ''), snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'nominatim' }); } };
+      const addWiki = coords => { for (const c of parseWikipediaCoords(coords)) { sourcesUsed.push('wikipedia'); addSuggestion({ name: c.name, subtitle: 'Wikipedia', snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'wikipedia' }); } };
+      for (const term of webTerms) {
+        const [nom, wiki] = await Promise.all([tryL('nominatim', term), tryL('wikipedia_search', term)]);
+        addNom(nom);
+        const wTitles = parseWikipediaSearch(wiki);
+        if (wTitles.length) addWiki(await tryL('wikipedia_coords', wTitles.slice(0, 4).map(t => t.title).join('|')));
+        if (suggestions.length < 3) {
+          const wdIds = parseWikidataSearch(await tryL('wikidata_search', term)).slice(0, 4).map(x => x.id);
+          if (wdIds.length) {
+            for (const c of parseWikidataEntities(await tryL('wikidata_entities', wdIds.join('|')))) {
+              sourcesUsed.push('wikidata');
+              addSuggestion({ name: c.name, subtitle: 'Wikidata' + (c.snippet ? ' · ' + c.snippet : ''), snippet: c.snippet, lat: c.lat, lon: c.lon, source: 'wikidata' });
+            }
+          }
+        }
+        if (suggestions.length < 3) {
+          // DuckDuckGo Instant Answer has no coordinates: use its heading as another grounded lookup term.
+          const ddg = parseDuckDuckGo(await tryL('duckduckgo', term));
+          if (ddg.length) {
+            sourcesUsed.push('duckduckgo');
+            const heading = sanitizeText(ddg[0].name || '', 100);
+            if (heading && heading.toLowerCase() !== term.toLowerCase() && heading !== 'Instant Answer') {
+              const [n2, w2] = await Promise.all([tryL('nominatim', heading), tryL('wikipedia_coords', heading)]);
+              addNom(n2);
+              addWiki(w2);
+            }
+          }
         }
       }
     }
@@ -932,6 +966,139 @@
       tilesSearched: false,
       sourcesUsed: Array.from(new Set(sourcesUsed)),
     };
+  }
+
+
+  // ---- On-device LLM helpers for the Search-Bar-First workflow (strictly local: Android :llm process / desktop loopback sidecar) ----
+  function extractJsonObject(text) {
+    const s = String(text || '');
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) return null;
+    try { const o = JSON.parse(s.slice(a, b + 1)); return o && typeof o === 'object' ? o : null; } catch (_) { return null; }
+  }
+
+  function llmTextFromReply(r) {
+    if (r == null) return '';
+    let v = r;
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { return r; } }
+    if (typeof v === 'string') return v;
+    if (v && typeof v.text === 'string') return v.text;
+    if (v && typeof v.reply === 'string' && v.reply) return v.reply;
+    const c = v && v.choices && v.choices[0] && v.choices[0].message && v.choices[0].message.content;
+    return typeof c === 'string' ? c : '';
+  }
+
+  /** Ask the on-device model (never a remote endpoint) for JSON. Returns text or throws. */
+  async function askOnDeviceLlm(api, cfg, messages, maxTokens) {
+    if (!api) throw new Error('No on-device LLM bridge');
+    const body = JSON.stringify({
+      messages: messages.map(m => ({ role: m.role, content: sanitizeText(m.content, 1500) })),
+      max_tokens: maxTokens, temperature: 0.1, tier: (cfg && cfg.tier) || "1.5b",
+    });
+    if (api.platform === 'android') {
+      const r = await api.llmChat(body);
+      if (r && r.ok === false) throw new Error(r.error || 'Local LLM failed');
+      return llmTextFromReply(r);
+    }
+    // Desktop: built-in sidecar on 127.0.0.1 (loopback only), else the configured loopback Ollama / LM Studio.
+    let st = null;
+    try { st = await api.llmStatus(); } catch (_) {}
+    if (st && !st.running && st.sidecar_installed && (st.installed_tiers || []).length && typeof api.llmStart === 'function') {
+      try { st = await api.llmStart(cfg.tier || (st.installed_tiers || [])[0] || '1.5b'); } catch (_) {}
+    }
+    if (st && st.running && typeof api.llmChat === 'function') return llmTextFromReply(await api.llmChat(body));
+    if (isLoopbackUrl(cfg.endpoint)) {
+      return callLocalLlm({ endpoint: cfg.endpoint, model: cfg.model, maxTokens, messages: messages.map(m => ({ role: m.role, text: m.content })) });
+    }
+    throw new Error('Local LLM is not available');
+  }
+
+  /** Which on-device model (if any) can be used right now: {available, tier, downloaded, reason}. */
+  async function llmAvailability(api, cfg) {
+    const out = { available: false, downloaded: false, tier: (cfg && cfg.tier) || '1.5b', runtime: true, reason: '' };
+    if (!api) { out.reason = 'Local LLM runs in the Android and desktop apps.'; return out; }
+    try {
+      const ml = await api.modelList();
+      const packs = (ml && (ml.packs || ml.models)) || (Array.isArray(ml) ? ml : []);
+      const llm = packs.filter(p => /^llm-/.test(String(p.id || '')) && (p.installed || p.verified || p.state === 'installed'));
+      out.downloaded = llm.length > 0;
+      if (llm.length && !llm.some(p => p.id === 'llm-' + out.tier)) out.tier = String(llm[0].id).replace(/^llm-/, '');
+    } catch (_) {}
+    if (api.platform === 'android') {
+      try {
+        const st = await api.llmStatus();
+        if (st && st.runtimeAvailable === false) { out.runtime = false; out.reason = 'Native LLM runtime unavailable.'; }
+        if (st && st.activeTier) { out.tier = st.activeTier; out.downloaded = true; }
+      } catch (_) {}
+      out.available = out.downloaded && out.runtime;
+    } else {
+      try {
+        const st = await api.llmStatus();
+        out.downloaded = out.downloaded || !!((st && st.installed_tiers) || []).length;
+        out.available = out.downloaded || !!(cfg && cfg.endpoint && isLoopbackUrl(cfg.endpoint) && cfg.mode === 'local-llm');
+      } catch (_) { out.available = out.downloaded; }
+    }
+    if (!out.available && !out.reason) out.reason = 'No local LLM model downloaded yet.';
+    return out;
+  }
+
+  /** Parse the LLM's JSON place extraction into clean search terms (names only; never coordinates or URLs). */
+  function parseLlmPlaceTerms(text, original) {
+    const o = extractJsonObject(stripModelLinks(text));
+    if (!o) return [];
+    const list = [];
+    for (const k of ['places', 'names', 'variants', 'historical', 'alternates']) {
+      const v = o[k];
+      if (Array.isArray(v)) list.push(...v);
+      else if (typeof v === 'string') list.push(v);
+    }
+    if (typeof o.place === 'string') list.unshift(o.place);
+    const orig = normalizeName(original);
+    const out = [];
+    for (const x of list) {
+      if (typeof x !== 'string') continue;
+      const t = sanitizeText(x.replace(/https?:\/\/\S+/gi, ''), 80).replace(/[<>{}[\]"]/g, '').trim();
+      if (t.length < 2 || /\d/.test(t) || /link removed/i.test(t)) continue;
+      if (normalizeName(t) === orig) continue;
+      if (out.some(y => y.toLowerCase() === t.toLowerCase())) continue;
+      out.push(t);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  const LLM_EXTRACT_SYSTEM = 'You extract place names from a map search query about India, Bangladesh, Pakistan, Nepal, Bhutan, Myanmar or Sri Lanka. '
+    + 'Reply with JSON only, no prose: {"places":["..."]}. List the core modern place name first, then up to 3 historical, colonial or alternate spellings. '
+    + 'Only place, station, river or region names. Never include coordinates, URLs or explanations.';
+
+  async function llmExtractPlaces(api, cfg, query) {
+    const txt = await askOnDeviceLlm(api, cfg, [
+      { role: 'system', content: LLM_EXTRACT_SYSTEM },
+      { role: 'user', content: 'Query: ' + sanitizeText(query, 200) },
+    ], 80);
+    return parseLlmPlaceTerms(txt, query);
+  }
+
+  /** Grounded 1-2 sentence confirmation summary from verified facts only. */
+  async function llmSummarizePlace(api, cfg, facts) {
+    const f = facts || {};
+    const lines = [
+      'Name: ' + sanitizeText(f.name, 120),
+      'Coordinates: ' + Number(f.lat).toFixed(4) + ', ' + Number(f.lon).toFixed(4),
+      f.description ? 'Description: ' + sanitizeText(f.description, 300) : '',
+      'Covering sheets: ' + ((f.sheets || []).slice(0, 5).map(s => sanitizeText((s.no || '') + (s.y ? ' (' + s.y + ')' : ''), 60)).join(', ') || 'none'),
+    ].filter(Boolean).join('\n');
+    const txt = await askOnDeviceLlm(api, cfg, [
+      { role: 'system', content: 'Summarize the verified place facts below in 1-2 short plain sentences for a map user. Use only these facts. Do not add coordinates, sheet numbers, dates, URLs or links that are not listed.' },
+      { role: 'user', content: lines },
+    ], 120);
+    let out = stripModelLinks(txt).replace(/\s+/g, ' ').trim();
+    // Never let the model introduce coordinates that differ from the grounded ones.
+    const gl = Number(f.lat).toFixed(2).slice(0, 4), gn = Number(f.lon).toFixed(2).slice(0, 4);
+    for (const m of out.match(/\d{1,3}\.\d+/g) || []) {
+      if (!(m.startsWith(gl) || m.startsWith(gn))) { out = ''; break; }
+    }
+    return sanitizeText(out, 400);
   }
 
   // In-app hash routes only ('#/...', never empty) so a confirmation-card link can never render href="" (which lands on home).
@@ -1031,5 +1198,10 @@
     searchSuggestions,
     samePlace,
     buildConfirmationSummary,
+    llmAvailability,
+    llmExtractPlaces,
+    llmSummarizePlace,
+    parseLlmPlaceTerms,
+    askOnDeviceLlm,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

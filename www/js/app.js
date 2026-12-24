@@ -502,7 +502,31 @@
     if (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function') {
       return (s, term) => window.RIM_DESKTOP.lookup(s, term);
     }
+    const cap = window.Capacitor && window.Capacitor.Plugins;
+    if (cap && cap.Lookup && typeof cap.Lookup.fetch === 'function') {
+      // Native Android lookup (LookupPlugin): allowlisted HTTPS, off the WebView, so the page CSP is unchanged.
+      return (s, term) => cap.Lookup.fetch({ source: String(s), query: String(term) }).then(r => {
+        if (r && r.ok === false) throw new Error(r.error || 'lookup failed');
+        return r && typeof r.body === 'string' ? r.body : '';
+      });
+    }
     return null;
+  }
+  // Keyless public web place lookup works whenever the device is online (no Smart Search opt-in needed).
+  // The hardware notice still gates Local LLM / OCR model downloads.
+  function webLookupAllowed() { return !!state.online && typeof getLookupFn() === 'function'; }
+  let qLiveStatus = null;      // { q, pills: [..] } shown on #/search while lookup / LLM is working or afterwards
+  let qSubmittedFor = null;    // query last submitted with Enter / Search
+  const qLlmTerms = {};        // query -> extra place terms from the on-device LLM
+  const qLlmTried = new Set();
+  function setLiveStatus(q, pills) {
+    qLiveStatus = { q: String(q).trim(), pills: pills.filter(Boolean) };
+    if (document.body.dataset.route === 'search') runSearch();
+  }
+  function statusPillsHtml(q) {
+    if (!qLiveStatus || qLiveStatus.q !== q || !qLiveStatus.pills.length) return '';
+    return `<div class="search-status" role="status" aria-live="polite" style="margin:4px 0 8px">` +
+      qLiveStatus.pills.map(p => `<span class="badge status-pill${p.busy ? ' busy' : ''}" style="margin:0 6px 4px 0;display:inline-block">${p.busy ? '<span class="spin" aria-hidden="true">◌</span> ' : ''}${esc(p.text)}${p.link ? ` <a href="#/smart">${esc(p.link)}</a>` : ''}</span>`).join('') + `</div>`;
   }
   async function fetchLiveSuggestions(q) {
     // Best-effort: any failure (native OCR index, web lookup, rendering) must never break typing in #q.
@@ -519,17 +543,56 @@
     const SM = window.RIM_SMART;
     if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; qLiveFor = null; return; }
     let res;
+    const pills = [];
     try {
       const cfg = SM.loadConfig();
       const api = SM.nativeApi();
-      res = await SM.searchSuggestions(q, D, {
-        webEnabled: !!(cfg.accepted && state.online),
-        lookup: getLookupFn(),
-        ocrSearch: api ? term => api.ocrSearch(term, null, 15) : null,
-      });
+      const web = webLookupAllowed();
+      const ocrSearch = api ? term => api.ocrSearch(term, null, 15) : null;
+      if (web) setLiveStatus(q, [{ text: 'Searching web places… (OpenStreetMap · Wikipedia)', busy: true }]);
+      const extra0 = qLlmTerms[q.trim()] || [];
+      res = await SM.searchSuggestions(q, D, { webEnabled: web, lookup: getLookupFn(), ocrSearch, extraTerms: extra0 });
+      if (web) {
+        const used = (res.sourcesUsed || []).filter(x => ['nominatim', 'wikipedia', 'wikidata', 'duckduckgo'].includes(x))
+          .map(x => ({ nominatim: 'OpenStreetMap', wikipedia: 'Wikipedia', wikidata: 'Wikidata', duckduckgo: 'DuckDuckGo' }[x]));
+        pills.push({ text: used.length ? 'Web lookup: ' + used.join(' · ') : 'Web lookup: no extra web places' });
+      } else if (typeof getLookupFn() === 'function' && !state.online) {
+        pills.push({ text: 'Offline: showing on-device places only' });
+      }
+      // On-device LLM: interpret descriptive / historical / misspelled queries (on submit, or when results are zero/ambiguous).
+      if (state.q.trim() === q.trim() && cfg.mode === 'local-llm') {
+        const n = (res.suggestions || []).length;
+        const want = qSubmittedFor === q.trim() || n === 0 || n > 3;
+        if (want && !qLlmTried.has(q.trim()) && q.trim().length >= 3) {
+          const av = await SM.llmAvailability(api, cfg);
+          if (!av.available) {
+            pills.push({ text: 'Local LLM: ' + (av.reason || 'no model downloaded yet') + '.', link: 'Open Model Manager' });
+          } else {
+            qLlmTried.add(q.trim());
+            const label = 'Local LLM (' + String(av.tier || '1.5b').toUpperCase() + ')';
+            setLiveStatus(q, pills.concat([{ text: label + ': interpreting query…', busy: true }]));
+            if (state.q.trim() === q.trim()) { qLastSuggestions = res.suggestions || []; qLastOcrHits = res.ocrHits || []; qLiveFor = q.trim(); if (document.body.dataset.route === 'search') runSearch(); }
+            let terms = [];
+            try { terms = await SM.llmExtractPlaces(api, Object.assign({}, cfg, { tier: av.tier }), q); } catch (e) { terms = []; pills.push({ text: label + ': unavailable (' + SM.sanitizeText(e && e.message || e, 80) + ')' }); }
+            if (terms.length) {
+              qLlmTerms[q.trim()] = terms;
+              pills.push({ text: label + ': also searched ' + terms.map(t => '“' + t + '”').join(', ') });
+              if (state.q.trim() === q.trim()) {
+                const res2 = await SM.searchSuggestions(q, D, { webEnabled: web, lookup: getLookupFn(), ocrSearch, extraTerms: terms });
+                if (res2 && Array.isArray(res2.suggestions)) res = res2;
+              }
+            } else if (!pills.some(p => p.text.startsWith(label))) {
+              pills.push({ text: label + ': no extra place names found' });
+            }
+          }
+        } else if (qLlmTerms[q.trim()]) {
+          pills.push({ text: 'Local LLM: also searched ' + qLlmTerms[q.trim()].map(t => '“' + t + '”').join(', ') });
+        }
+      }
     } catch (_) {
       res = { suggestions: [], ocrHits: [] };
     }
+    if (state.q.trim() === q.trim()) qLiveStatus = { q: q.trim(), pills };
     if (!res || typeof res !== 'object') res = { suggestions: [], ocrHits: [] };
     if (state.q.trim() !== q.trim()) return;
     qLastSuggestions = res.suggestions || [];
@@ -539,7 +602,7 @@
   // Places for the body: the latest live result (local + OCR index + web, already deduplicated) when it is for
   // this query, otherwise the instant local-only list.
   async function placesForBody(q) {
-    if (qLiveFor === q && qLastSuggestions.length) return qLastSuggestions;
+    if (qLiveFor === q) return qLastSuggestions;
     const SM = window.RIM_SMART;
     if (!SM) return [];
     try { return (await SM.searchSuggestions(q, D, {})).suggestions || []; } catch (_) { return []; }
@@ -575,10 +638,33 @@
         ${sum.allSheetIds.length > 1 ? `<button type="button" class="chip" id="btnConfirmAreaOcr">Scan sheets in this area (${sum.totalSheets})</button>` : ''}
       </div>
     </div>`;
+    enhanceConfirmationWithLlm(cand, sum);
     const btnOcr = $('#btnConfirmOcr');
     if (btnOcr) btnOcr.onclick = () => triggerSheetOcr(btnOcr.dataset.ocrSheet);
     const btnArea = $('#btnConfirmAreaOcr');
     if (btnArea) btnArea.onclick = () => triggerAreaOcr(sum.allSheetIds);
+  }
+  let qConfirmSeq = 0;
+  async function enhanceConfirmationWithLlm(cand, sum) {
+    const SM = window.RIM_SMART, my = ++qConfirmSeq;
+    try {
+      if (!SM || typeof SM.llmSummarizePlace !== 'function') return;
+      const cfg = SM.loadConfig();
+      if (cfg.mode !== 'local-llm') return;
+      const api = SM.nativeApi();
+      const av = await SM.llmAvailability(api, cfg);
+      if (!av.available) return;
+      const sheets = (sum.sheets || []).flatMap(g => (g.editions || []).map(e => ({ no: g.no, y: e.year })));
+      const txt = await SM.llmSummarizePlace(api, Object.assign({}, cfg, { tier: av.tier }), { name: sum.name, lat: sum.lat, lon: sum.lon, description: sum.description, sheets });
+      if (!txt || my !== qConfirmSeq || qSelectedCandidate !== cand) return;
+      const card = $('#sConfirm .confirm-card');
+      if (!card) return;
+      const p = document.createElement('p');
+      p.className = 'hint llm-summary'; p.style.margin = '6px 0';
+      p.textContent = txt + ' (Local LLM summary of the verified facts above)';
+      const btns = card.querySelector('.btns');
+      card.insertBefore(p, btns || null);
+    } catch (_) { /* grounded card stays as is */ }
   }
   async function triggerSheetOcr(sheetId) {
     const SM = window.RIM_SMART;
@@ -630,7 +716,7 @@
     const places = await placesForBody(q);
     if (my !== qRunSeq || !$('#sres') || state.q.trim() !== q) return;
     qBodyPlaces = places;
-    let h = '';
+    let h = statusPillsHtml(q);
     if (r.coords) h += `<h2>Coordinates</h2>` + row({href: `#/at/${r.coords[0].toFixed(5)},${r.coords[1].toFixed(5)}`, title: 'Sheets covering ' + GEO.fmtLL(r.coords[0], r.coords[1]), ic: '◎'});
     if (places.length) {
       h += `<h2>Places</h2><p class="hint" style="margin:0 0 6px">Tap a place to confirm its area. No map tiles are downloaded or OCR-scanned until you confirm.${qLivePending ? ' Looking up more places…' : ''}</p>`
@@ -645,7 +731,8 @@
       return row({href: pin ? pin.overlayHref : '#/sheet/' + enc(s.id), title: hit.text || '', sub: `${s.no} · ${s.name}${pin ? ' · ' + GEO.fmtLL(pin.lat, pin.lon) : ''}`, ic: '⌕'});
     }).filter(Boolean);
     if (ocrRows.length) h += `<h2>Indexed OCR labels</h2><p class="hint" style="margin:0 0 6px">From sheets already scanned on this device.</p>` + ocrRows.join('');
-    box.innerHTML = h || `<div class="empty">Nothing found for “${esc(q)}”. Try another spelling, a sheet number or coordinates, or enable Smart Search &amp; OCR in About → Settings for web lookup.</div>`;
+    const empty = `<div class="empty">Nothing found for “${esc(q)}”. Try another spelling, a sheet number or coordinates${qLivePending ? ', or wait for the web lookup to finish' : ''}.</div>`;
+    box.innerHTML = h ? h + (places.length || r.sheets.length || r.coords || ocrRows.length ? '' : empty) : empty;
   }
   function selectPlace(idx) {
     const cand = qBodyPlaces[idx];
@@ -665,7 +752,7 @@
   }
   $('#q').addEventListener('input', e => {
     state.q = e.target.value;
-    qSelectedCandidate = null;
+    qSelectedCandidate = null; qSubmittedFor = null;
     const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
     if (document.body.dataset.route !== 'search') { location.hash = '#/search'; } else runSearch();
     clearTimeout(qSuggestTimer);
@@ -674,6 +761,7 @@
   $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; });
   $('#searchForm').addEventListener('submit', e => {
     e.preventDefault(); $('#q').blur();
+    qSubmittedFor = state.q.trim();
     if (document.body.dataset.route !== 'search') location.hash = '#/search'; else runSearch();
     clearTimeout(qSuggestTimer);
     fetchLiveSuggestions(state.q);

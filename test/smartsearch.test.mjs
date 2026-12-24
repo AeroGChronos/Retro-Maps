@@ -301,4 +301,69 @@ const FIXTURES = {
   ok('Siliguri: no duplicate names in the list', new Set(sn.map(n => n.toLowerCase())).size === sn.length, sn.join(' | '));
 }
 
+
+// Android web lookup wiring + canonical source keys + Wikidata/DuckDuckGo fallback + on-device LLM helpers
+{
+  const fs2 = fs;
+  const appJs = fs2.readFileSync('www/js/app.js', 'utf8');
+  const lp = fs2.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/LookupPlugin.java', 'utf8');
+  const main = fs2.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/MainActivity.java', 'utf8');
+  ok('app.js getLookupFn uses desktop RIM_DESKTOP.lookup and Android Capacitor Lookup.fetch',
+    appJs.includes('window.RIM_DESKTOP.lookup') && appJs.includes('cap.Lookup.fetch({ source: String(s), query: String(term) })'));
+  ok('keyless web lookup runs whenever online (not gated on the Smart Search hardware notice)',
+    appJs.includes('function webLookupAllowed() { return !!state.online') && !appJs.includes('cfg.accepted && state.online'));
+  ok('LookupPlugin registered in MainActivity', main.includes('registerPlugin(LookupPlugin.class)'));
+  ok('LookupPlugin implements all six source keys and accepts hyphen variants',
+    ['"nominatim"', '"wikipedia_search"', '"wikipedia_coords"', '"wikidata_search"', '"wikidata_entities"', '"duckduckgo"'].every(k => lp.includes('case ' + k)) &&
+    lp.includes("replace('-', '_')"));
+  ok('LookupPlugin uses the strict HTTPS allowlist, the app User-Agent, 10 s timeouts and a 512 KB cap',
+    ['nominatim.openstreetmap.org', 'en.wikipedia.org', 'www.wikidata.org', 'api.duckduckgo.com'].every(h => lp.includes('"' + h + '"')) &&
+    lp.includes('RetroIndiaMaps/2.0.0-beta (Android; https://github.com/AeroGChronos/Retro-Maps)') &&
+    lp.includes('TIMEOUT_MS = 10_000') && lp.includes('MAX_BYTES = 512 * 1024') && lp.includes('refused redirect to non-allowlisted host'));
+  ok('LookupPlugin never references Google/ArcGIS keys', !/googleapis|arcgis.com|[?&](key|api_key|apiKey)=/i.test(lp));
+
+  const calls = [];
+  const r1 = await SM.searchSuggestions('Lumding', D, {
+    webEnabled: true,
+    lookup: async (src, term) => {
+      calls.push(src);
+      if (src === 'nominatim') return { ok: true, body: JSON.stringify([{ name: 'Lumding', display_name: 'Lumding, Hojai, Assam, India', lat: '25.7490', lon: '93.1700' }]) };
+      return { ok: true, body: '{}' };
+    },
+  });
+  ok('searchSuggestions uses canonical underscore source names and accepts Android {ok, body} replies',
+    calls.includes('nominatim') && calls.includes('wikipedia_search') && !calls.some(c => c.includes('-')) &&
+    r1.suggestions.some(s => /lumding/i.test(s.name) && s.sheetCount >= 0), calls.join(','));
+  ok('Wikidata/DuckDuckGo fallback skipped when >= 3 grounded candidates exist',
+    r1.suggestions.length < 3 || !calls.includes('wikidata_search'), calls.join(',') + ' n=' + r1.suggestions.length);
+
+  const calls2 = [];
+  const r2 = await SM.searchSuggestions('Zzzqqq obscure rail halt', D, {
+    webEnabled: true,
+    lookup: async (src) => {
+      calls2.push(src);
+      if (src === 'wikidata_search') return JSON.stringify({ search: [{ id: 'Q1234', label: 'Obscure Halt' }] });
+      if (src === 'wikidata_entities') return JSON.stringify({ entities: { Q1234: { id: 'Q1234', labels: { en: { value: 'Obscure Halt' } }, claims: { P625: [{ mainsnak: { datavalue: { value: { latitude: 26.7, longitude: 88.4 } } } }] } } } });
+      return JSON.stringify(src === 'nominatim' ? [] : {});
+    },
+  });
+  ok('fewer than 3 candidates -> Wikidata search + entities fallback runs and resolves covering sheets',
+    calls2.includes('wikidata_search') && calls2.includes('wikidata_entities') && calls2.includes('duckduckgo') &&
+    r2.suggestions.some(s => s.name === 'Obscure Halt' && s.source === 'wikidata'), calls2.join(',') + ' | ' + r2.suggestions.map(s => s.name).join('|'));
+
+  const r3 = await SM.searchSuggestions('old station', D, {
+    webEnabled: false,
+    extraTerms: ['Siliguri'],
+  });
+  ok('extraTerms (LLM-extracted names) are also searched in the local gazetteer',
+    r3.suggestions.some(s => /siliguri/i.test(s.name)), r3.suggestions.map(s => s.name).join('|'));
+
+  ok('parseLlmPlaceTerms reads JSON-only replies and drops URLs/coordinates/duplicates',
+    JSON.stringify(SM.parseLlmPlaceTerms('Sure: {"places":["Siliguri Road","Teesta Valley","https://x.y","26.71, 88.43","old station near Siliguri"]}', 'old station near Siliguri')) === JSON.stringify(['Siliguri Road', 'Teesta Valley']),
+    JSON.stringify(SM.parseLlmPlaceTerms('Sure: {"places":["Siliguri Road","Teesta Valley","https://x.y","26.71, 88.43","old station near Siliguri"]}', 'old station near Siliguri')));
+  ok('parseLlmPlaceTerms returns [] for non-JSON output', SM.parseLlmPlaceTerms('I think it is Siliguri', 'x').length === 0);
+  const av = await SM.llmAvailability(null, { mode: 'local-llm' });
+  ok('llmAvailability without a native bridge reports unavailable (rule + web fallback)', av.available === false);
+}
+
 done();
