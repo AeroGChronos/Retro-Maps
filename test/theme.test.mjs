@@ -209,4 +209,27 @@ function makeEnv(opts = {}) {
   ok('MaterialYouPlugin checks Build.VERSION_CODES.S and reads system_accent1', pluginJava.includes('Build.VERSION_CODES.S') && pluginJava.includes('system_accent1_500'));
 }
 
+// Regression guard: every var(--x) used in www/ must be a defined custom property (the search dropdown used
+// undefined --card/--muted/--accent/--top-h, leaving it transparent and overlapping the search bar).
+{
+  const files = [];
+  const walk = (d) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const q = d + '/' + f.name; if (f.isDirectory()) { if (!/^(vendor|lib)$/.test(f.name)) walk(q); } else if (/\.(css|html|js)$/.test(f.name)) files.push(q); } };
+  walk('www');
+  const texts = files.map(f => [f, fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')]);
+  const defs = new Set();
+  for (const [, t] of texts) {
+    for (const m of t.matchAll(/(--[\w-]+)\s*:/g)) defs.add(m[1]);
+    for (const m of t.matchAll(/setProperty\(\s*['"`](--[\w-]+)/g)) defs.add(m[1]);
+  }
+  const bad = [];
+  for (const [f, t] of texts) for (const m of t.matchAll(/var\(\s*(--[\w-]+)/g)) if (!defs.has(m[1])) bad.push(f + ' ' + m[1]);
+  ok('www defines at least the core palette tokens', ['--paper', '--paper2', '--paper3', '--ink', '--sepia', '--mute', '--line', '--safe-top'].every(v => defs.has(v)));
+  ok('no undefined CSS custom properties in www/ (' + files.length + ' files scanned)', bad.length === 0, bad.join(', '));
+  const cssAll = fs.readFileSync('www/css/app.css', 'utf8');
+  const drop = /\.q-drop\{([^}]*)\}/.exec(cssAll);
+  ok('#qDrop background is opaque var(--paper3)', !!drop && drop[1].includes('background:var(--paper3)'));
+  ok('#qDrop top clears #top including the status-bar inset', !!drop && drop[1].includes('top:calc(56px + var(--safe-top) + 4px)'));
+  ok('#qDrop scrolls when tall (max-height + overflow-y)', !!drop && /max-height:min\(55vh,\s*360px\)/.test(drop[1]) && drop[1].includes('overflow-y:auto'));
+}
+
 done();
