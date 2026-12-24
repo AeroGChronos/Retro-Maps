@@ -810,7 +810,8 @@
   // Search-Bar-First disambiguation suggestions (NO tile downloads and NO OCR scanning here!).
   // Combines instant local catalog/gazetteer + local OCR index + (when enabled) keyless web lookup.
   async function searchSuggestions(query, D, opts) {
-    const q = sanitizeText(query, 160);
+    let q = '';
+    try { q = sanitizeText(query, 160); } catch (_) { q = ''; }
     const o = opts || {};
     if (!q) return { query: '', suggestions: [], ocrHits: [], tilesSearched: false, sourcesUsed: [] };
 
@@ -843,7 +844,10 @@
     };
 
     // 1. Instant local gazetteer & stations
-    const local = D.search(q);
+    let local = { stations: [], places: [] };
+    try { local = D.search(q) || local; } catch (_) {}
+    if (!Array.isArray(local.stations)) local.stations = [];
+    if (!Array.isArray(local.places)) local.places = [];
     for (const p of [...local.stations, ...local.places].slice(0, 6)) {
       addSuggestion({
         name: p.n,

@@ -294,6 +294,7 @@ public class ModelManagerPlugin extends Plugin {
 
     @PluginMethod
     public void list(PluginCall call) {
+      try {
         File dir = modelsDir(getContext());
         JSArray arr = new JSArray();
         long total = 0;
@@ -328,10 +329,14 @@ public class ModelManagerPlugin extends Plugin {
         ret.put("packs", arr);
         ret.put("totalBytes", total);
         call.resolve(ret);
+      } catch (Throwable t) {
+        call.reject("Could not list model packs: " + t);
+      }
     }
 
     @PluginMethod
     public void cancel(PluginCall call) {
+      try {
         String id = call.getString("id", "");
         AtomicBoolean flag = cancels.get(id);
         boolean found = false;
@@ -342,10 +347,14 @@ public class ModelManagerPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("cancelled", found);
         call.resolve(ret);
+      } catch (Throwable t) {
+        call.reject("Cancel failed: " + t);
+      }
     }
 
     @PluginMethod
     public void delete(PluginCall call) {
+      try {
         String id = call.getString("id", "");
         Pack p = findPack(id);
         if (p == null) {
@@ -375,6 +384,9 @@ public class ModelManagerPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("removed", removed);
         call.resolve(ret);
+      } catch (Throwable t) {
+        call.reject("Delete failed: " + t);
+      }
     }
 
     /**
@@ -398,7 +410,9 @@ public class ModelManagerPlugin extends Plugin {
             call.reject("Verification already in progress");
             return;
         }
-        ioPool.execute(() -> {
+        try {
+          ioPool.execute(() -> {
+           try {
             File dir = modelsDir(getContext());
             Job job = new Job(id, pack.allFiles().length);
             try {
@@ -441,12 +455,20 @@ public class ModelManagerPlugin extends Plugin {
                 ret.put("bytes", s.bytes);
                 if (!ok) ret.put("error", mismatch);
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject(readable(e));
+            } catch (Throwable e) {
+                call.reject("Verification failed: " + e);
             } finally {
                 verifying.remove(id);
             }
-        });
+           } catch (Throwable t) {
+                verifying.remove(id);
+                call.reject("Verification failed: " + t);
+           }
+          });
+        } catch (Throwable t) {
+            verifying.remove(id);
+            call.reject("Verification failed: " + t);
+        }
     }
 
     @PluginMethod
@@ -474,7 +496,9 @@ public class ModelManagerPlugin extends Plugin {
         final Job job = new Job(id, pack.allFiles().length);
         // Instant feedback: the UI switches to "Connecting…" right away.
         emit(job, 0, pack.approxBytes, "connecting", true);
-        ioPool.execute(() -> {
+        try {
+          ioPool.execute(() -> {
+           try {
             File dir = modelsDir(getContext());
             try {
                 PackFile[] files = pack.allFiles();
@@ -539,7 +563,15 @@ public class ModelManagerPlugin extends Plugin {
             } finally {
                 cancels.remove(id);
             }
-        });
+           } catch (Throwable t) {
+                cancels.remove(id);
+                call.reject("Download failed: " + t);
+           }
+          });
+        } catch (Throwable t) {
+            cancels.remove(id);
+            call.reject("Download failed: " + t);
+        }
     }
 
     /** Human-readable error text for the UI. */

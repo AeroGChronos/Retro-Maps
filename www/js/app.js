@@ -504,15 +504,30 @@
     return null;
   }
   async function fetchLiveSuggestions(q) {
+    // Suggestions are best-effort: any failure (native OCR index, web lookup, rendering) must never
+    // break typing in #q or surface as an unhandled rejection.
+    try {
+      await fetchLiveSuggestionsInner(q);
+    } catch (_) {
+      /* keep the search bar usable */
+    }
+  }
+  async function fetchLiveSuggestionsInner(q) {
     const SM = window.RIM_SMART;
     if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; hideDrop(); return; }
-    const cfg = SM.loadConfig();
-    const api = SM.nativeApi();
-    const res = await SM.searchSuggestions(q, D, {
-      webEnabled: !!(cfg.accepted && state.online),
-      lookup: getLookupFn(),
-      ocrSearch: api ? term => api.ocrSearch(term, null, 15) : null,
-    });
+    let res;
+    try {
+      const cfg = SM.loadConfig();
+      const api = SM.nativeApi();
+      res = await SM.searchSuggestions(q, D, {
+        webEnabled: !!(cfg.accepted && state.online),
+        lookup: getLookupFn(),
+        ocrSearch: api ? term => api.ocrSearch(term, null, 15) : null,
+      });
+    } catch (_) {
+      res = { suggestions: [], ocrHits: [] };
+    }
+    if (!res || typeof res !== 'object') res = { suggestions: [], ocrHits: [] };
     if (state.q.trim() !== q.trim()) return;
     qLastSuggestions = res.suggestions || [];
     qLastOcrHits = res.ocrHits || [];

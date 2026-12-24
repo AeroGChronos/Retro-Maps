@@ -89,6 +89,7 @@ public class ExportPlugin extends Plugin {
     /** "Open in…": a geo: URI with coordinates only, so Android offers every installed map app. */
     @PluginMethod
     public void openGeo(PluginCall call) {
+      try {
         String uri = call.getString("uri");
         if (uri == null || !GEO.matcher(uri).matches()) { call.reject("refused"); return; }
         JSObject ret = new JSObject();
@@ -101,5 +102,8 @@ public class ExportPlugin extends Plugin {
             ret.put("opened", false);
         }
         call.resolve(ret);
+      } catch (Throwable t) {
+        call.reject("Could not open map app: " + t);
+      }
     }
 }

@@ -24,6 +24,7 @@ public class MaterialYouPlugin extends Plugin {
 
     @PluginMethod
     public void getColors(PluginCall call) {
+      try {
         Context ctx = getContext();
         int uiMode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
@@ -70,5 +71,10 @@ public class MaterialYouPlugin extends Plugin {
             ret.put("supported", false);
         }
         call.resolve(ret);
+      } catch (Throwable t) {
+        JSObject fallback = new JSObject();
+        fallback.put("supported", false);
+        call.resolve(fallback);
+      }
     }
 }

@@ -41,8 +41,17 @@ public class LlmPlugin extends Plugin {
 
     @Override
     public void load() {
-        Context ctx = getContext();
-        ctx.bindService(new Intent(ctx, LlmService.class), conn, Context.BIND_AUTO_CREATE);
+        try {
+            Context ctx = getContext();
+            ctx.bindService(new Intent(ctx, LlmService.class), conn, Context.BIND_AUTO_CREATE);
+        } catch (Throwable ignored) {
+            // Never crash app startup because of the LLM bridge.
+        }
+    }
+
+    private static String errText(Throwable t) {
+        String m = t.getMessage();
+        return t.getClass().getSimpleName() + (m != null && !m.isEmpty() ? ": " + m : "");
     }
 
     @Override
@@ -54,6 +63,7 @@ public class LlmPlugin extends Plugin {
     }
 
     private void sendToService(int what, Bundle data, PluginCall call) {
+      try {
         if (!bound || service == null) {
             JSObject o = new JSObject();
             o.put("running", false);
@@ -67,10 +77,14 @@ public class LlmPlugin extends Plugin {
         msg.replyTo = new Messenger(new Handler(Looper.getMainLooper()) {
             @Override
             public void handleMessage(Message reply) {
-                Bundle b = reply.getData();
-                JSObject o = new JSObject();
-                for (String k : b.keySet()) o.put(k, b.get(k));
-                call.resolve(o);
+                try {
+                    Bundle b = reply.getData();
+                    JSObject o = new JSObject();
+                    for (String k : b.keySet()) o.put(k, b.get(k));
+                    call.resolve(o);
+                } catch (Throwable t) {
+                    call.reject("LLM reply failed: " + errText(t));
+                }
             }
         });
         try {
@@ -78,6 +92,9 @@ public class LlmPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("LLM IPC failed: " + e.getMessage());
         }
+      } catch (Throwable t) {
+        call.reject("LLM call failed: " + errText(t));
+      }
     }
 
     public void requestUnloadForOcr() {
