@@ -265,6 +265,21 @@ await ctx.close();
   const cerr = o.c ? Math.max(...o.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
   ok('overlay: neatline found in the scan (collar trimmed), corners within 3 px', o.how === 'neatline' && cerr < 3, `${o.how}, max corner error ${cerr.toFixed(2)} px`);
   ok('overlay: scan drawn as bent tiles over the OpenStreetMap street map (default), with its credit', o.n > 0 && o.att, JSON.stringify({ n: o.n, att: o.att }));
+  // 2.0.0-beta.2 regression: the map must paint on open without a touch/drag. Simulate Leaflet's cached size going stale
+  // (container laid out after the map was made) and check the viewer recovers by itself, with no pointer input.
+  { const before = await w.evaluate(() => document.querySelectorAll('.rim-warp .rim-wt').length);
+    await w.evaluate(() => { const m = RIM.map(); m._size = L.point(0, 0); document.querySelectorAll('.rim-warp .rim-wt').forEach(t => t.remove()); m.fire('resize'); });
+    await w.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await settle(w, 900);
+    const after = await w.evaluate(() => { const m = RIM.map(), sz = m.getSize(), el = m.getContainer(); return { n: document.querySelectorAll('.rim-warp .rim-wt').length, sx: sz.x, sy: sz.y, cw: el.clientWidth, ch: el.clientHeight }; });
+    ok('overlay: after a stale/zero cached map size the sheet redraws without any touch or drag', before > 0 && after.n > 0 && Math.abs(after.sx - after.cw) <= 1 && Math.abs(after.sy - after.ch) <= 1, JSON.stringify({ before, ...after }));
+    const ui = await w.evaluate(() => { const bar = document.querySelector('#ovBar'), tools = document.querySelector('#toolBar'), era = document.querySelector('#ovEra');
+      const h = e => Math.round(e.getBoundingClientRect().height); return { bar: h(bar), tools: h(tools), era: !!era && era.options.length, eraSel: era && era.value === RIM.current().id, auto: !!document.querySelector('#ovAuto'), exp: !!document.querySelector('#ovPinsEx'), vh: innerHeight }; });
+    ok('overlay: compact bars (each row ≤ 48 px on a phone) with era dropdown, Auto-align and Export pins', ui.bar <= 48 && ui.tools <= 48 && ui.era >= 1 && ui.eraSel && ui.auto && ui.exp, JSON.stringify(ui));
+    const eras = await w.evaluate(() => [...document.querySelector('#ovEra').options].map(o => o.textContent));
+    const yrs = eras.map(t => parseInt(t, 10)).filter(Number.isFinite);
+    ok('era dropdown lists editions oldest → newest', yrs.every((y, i) => i === 0 || y >= yrs[i - 1]), eras.join(' | '));
+  }
   await w.click('#bmSat'); await settle(w, 1500);
   ok('overlay: Satellite toggle shows EOxCloudless imagery with its credit', sat.n > 0 && await w.evaluate(() => /EOxCloudless.*CC BY 4\.0/.test(document.querySelector('.leaflet-control-attribution').textContent)), JSON.stringify({ sat: sat.n }));
   await w.click('#bmStreet'); await settle(w, 500);

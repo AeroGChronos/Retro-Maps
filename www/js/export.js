@@ -98,5 +98,38 @@ ${finds.map(w).join('\n')}
     return zip([{name: 'doc.kml', data: new TextEncoder().encode(groundOverlayKml(Object.assign({}, o, {image})))}, {name: image, data: img}]);
   }
 
-  G.RIM_EXPORT = {zip, crc32, csvText, findsKml, findsKmz, findsGpx, findsCsv, groundOverlayKml, sheetKmz};
+
+  /* ---------- 2.0.0-beta.2: alignment pins (GPX 1.1, KML, GeoJSON) ---------- */
+  // pin: {lat, lon, x, y (scan pixels), sheetId, sheetNo, year, label}
+  const pinName = (p, i) => p.label || `Pin ${i + 1}` + (p.sheetNo ? ' · ' + p.sheetNo : '');
+  const pinDesc = p => [p.sheetNo ? 'Sheet: ' + p.sheetNo + (p.year ? ' (' + p.year + ')' : '') : '', p.sheetId ? 'Sheet ID: ' + p.sheetId : '',
+    Number.isFinite(p.x) && Number.isFinite(p.y) ? `Scan pixel: ${(+p.x).toFixed(1)}, ${(+p.y).toFixed(1)}` : ''].filter(Boolean).join('\n');
+  const okPin = p => p && Number.isFinite(+p.lat) && Number.isFinite(+p.lon);
+  function pinsGpx(pins, title) {
+    const w = (p, i) => `  <wpt lat="${f6(p.lat)}" lon="${f6(p.lon)}">\n    <name>${xml(pinName(p, i))}</name>\n    <desc>${xml(pinDesc(p))}</desc>\n  </wpt>`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Retro India Maps" xmlns="http://www.topografix.com/GPX/1/1">\n  <metadata><name>${xml(title || 'Retro India Maps pins')}</name></metadata>\n${(pins || []).filter(okPin).map(w).join('\n')}\n</gpx>\n`;
+  }
+  function pinsKml(pins, title) {
+    const pm = (p, i) => `  <Placemark>\n    <name>${xml(pinName(p, i))}</name>\n    <description>${xml(pinDesc(p))}</description>\n    <ExtendedData>${p.sheetId ? `<Data name="sheetId"><value>${xml(p.sheetId)}</value></Data>` : ''}${Number.isFinite(p.x) ? `<Data name="pixelX"><value>${(+p.x).toFixed(1)}</value></Data><Data name="pixelY"><value>${(+p.y).toFixed(1)}</value></Data>` : ''}</ExtendedData>\n    <Point><coordinates>${f6(p.lon)},${f6(p.lat)},0</coordinates></Point>\n  </Placemark>`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n  <name>${xml(title || 'Retro India Maps pins')}</name>\n${(pins || []).filter(okPin).map(pm).join('\n')}\n</Document>\n</kml>\n`;
+  }
+  // alignments (optional): [{sheetId, sheetNo, year, bounds:[s,w,n,e], corners:[[x,y]×4] TL,TR,BR,BL, cornerLatLon, scanWidth, scanHeight, manual, autoBounds}]
+  // written as a Polygon per sheet (corner positions on the modern map) plus the scan-pixel corners, so an alignment can be backed up or shared.
+  function pinsGeoJson(pins, title, alignments) {
+    const feats = (pins || []).filter(okPin).map((p, i) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [+f6(p.lon), +f6(p.lat)]},
+      properties: {name: pinName(p, i), kind: 'pin', sheetId: p.sheetId || null, sheetNo: p.sheetNo || null, year: p.year || null,
+        pixelX: Number.isFinite(p.x) ? +(+p.x).toFixed(1) : null, pixelY: Number.isFinite(p.y) ? +(+p.y).toFixed(1) : null}}));
+    for (const a of alignments || []) {
+      if (!a) continue;
+      const ring = Array.isArray(a.cornerLatLon) && a.cornerLatLon.length === 4 ? a.cornerLatLon.map(([lat, lon]) => [+f6(lon), +f6(lat)]) : null;
+      if (ring) ring.push(ring[0]);
+      feats.push({type: 'Feature', geometry: ring ? {type: 'Polygon', coordinates: [ring]} : null,
+        properties: {kind: 'alignment', name: 'Alignment · ' + (a.sheetNo || a.sheetId), sheetId: a.sheetId || null, sheetNo: a.sheetNo || null, year: a.year || null,
+          bounds: a.bounds || null, cornersPx: a.corners || null, cornerOrder: 'TL, TR, BR, BL', scanWidth: a.scanWidth || null, scanHeight: a.scanHeight || null,
+          manualCorners: !!a.manual, autoAlignedBounds: !!a.autoBounds, pins: a.pins || []}});
+    }
+    return JSON.stringify({type: 'FeatureCollection', name: title || 'Retro India Maps pins', generator: 'Retro India Maps', features: feats}, null, 1) + '\n';
+  }
+
+  G.RIM_EXPORT = {zip, crc32, csvText, findsKml, findsKmz, findsGpx, findsCsv, groundOverlayKml, sheetKmz, pinsGpx, pinsKml, pinsGeoJson};
 })(typeof window !== 'undefined' ? window : globalThis);

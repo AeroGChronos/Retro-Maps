@@ -125,7 +125,9 @@ const OCR_HF_BASE: &str =
 /// Pinned upstream Git LFS SHA-256 values (lfs.oid from the Hugging Face API
 /// /api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main).
 pub const LLM_15B_SHA256: &str = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e";
-pub const LLM_3B_SHA256: &str = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d";
+/// Qwen3-4B-Instruct-2507 Q4_K_M (2.0.0-beta.2): lfs.oid from /api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF (Apache-2.0).
+/// Qwen publishes no GGUF repo for the 2507 instruct release; unsloth's is Apache-2.0 like the base model.
+pub const LLM_3B_SHA256: &str = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597";
 
 /// Progress events are throttled to about this interval (phase changes are always sent).
 const EMIT_INTERVAL: Duration = Duration::from_millis(200);
@@ -151,14 +153,14 @@ pub fn manifest() -> Vec<ModelPack> {
         ModelPack {
             id: "llm-3b".into(),
             kind: "llm".into(),
-            label: "Qwen2.5-3B-Instruct (Q4_K_M, Flagship / Desktop)".into(),
+            label: "Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)".into(),
             licence: "Apache-2.0".into(),
             tier: Some("3b".into()),
-            url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf".into(),
-            filename: "qwen2.5-3b-instruct-q4_k_m.gguf".into(),
-            approx_bytes: 2_104_932_768,
+            url: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf".into(),
+            filename: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf".into(),
+            approx_bytes: 2_497_281_120,
             sha256: LLM_3B_SHA256.into(),
-            warning: "Upper-mid / flagship & desktop option (~2.0 GB). Better at colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.".into(),
+            warning: "Upper-mid / flagship & desktop option (~2.5 GB, Apache-2.0). Stronger on Indian place names, colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.".into(),
             files: Vec::new(),
         },
         ModelPack {
@@ -1035,8 +1037,10 @@ mod tests {
         // Git LFS oids from https://huggingface.co/api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main
         assert_eq!(a.sha256, "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e");
         assert_eq!(a.approx_bytes, 1_117_320_736);
-        assert_eq!(b.sha256, "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d");
-        assert_eq!(b.approx_bytes, 2_104_932_768);
+        assert_eq!(b.sha256, "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597");
+        assert!(b.label.contains("Qwen3-4B-Instruct-2507") && b.licence == "Apache-2.0");
+        assert!(b.url.starts_with("https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/"));
+        assert_eq!(b.approx_bytes, 2_497_281_120);
         assert!(pack_pinned(&a) && pack_pinned(&b) && pack_pinned(&find_pack("ocr-ppocrv5").unwrap()));
         assert!(!pack_pinned(&find_pack("sidecar-llama").unwrap()), "sidecar hashes are not pinned yet");
         // Android pins the same values.

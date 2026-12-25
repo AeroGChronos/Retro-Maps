@@ -261,7 +261,7 @@ public class OcrDatabase extends SQLiteOpenHelper {
         JSONObject manifest = new JSONObject();
         manifest.put("format", "rim-ocr-index");
         manifest.put("format_version", 1);
-        manifest.put("app_version", "2.0.0-beta.1");
+        manifest.put("app_version", "2.0.0-beta.2");
         manifest.put("platform", "android-arm64");
         JSONArray sheetsArr = new JSONArray();
 

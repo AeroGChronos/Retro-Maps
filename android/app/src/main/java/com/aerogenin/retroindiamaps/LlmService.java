@@ -94,7 +94,7 @@ public class LlmService extends Service {
 
     private File modelFileForTier(String tier) {
         String fname = "3b".equals(tier)
-                ? "qwen2.5-3b-instruct-q4_k_m.gguf"
+                ? "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
                 : "qwen2.5-1.5b-instruct-q4_k_m.gguf";
         return new File(ModelManagerPlugin.modelsDir(this), fname);
     }

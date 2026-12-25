@@ -59,6 +59,8 @@
         this._el.style.clipPath = 'polygon(' + poly.map(p => p[0].toFixed(1) + 'px ' + p[1].toFixed(1) + 'px').join(',') + ')';
       },
       setGeoref(geo) { this._geo = geo; this._tiles.forEach(t => { t.key = null; }); this._update(); },
+      // 2.0.0-beta.2: redraw on demand (after the viewer is laid out) without waiting for a move/zoom
+      redraw() { this._update(); },
       getEvents() { return {moveend: this._update, zoomend: this._update, resize: this._update, viewreset: this._update, zoomanim: this._anim}; },
       onAdd(map) {
         this._el = L.DomUtil.create('div', 'rim-warp leaflet-zoom-animated');
@@ -139,7 +141,7 @@
   // AMS sheets use the AMS neatline finder; Survey of India / Pakistan sheets the SoI one (deep collars, printed frame).
   // opts.sample: the scan sampler (tests); default sampleImage.
   // 1.3.3 audit: bump DET when a neatline finder changes, so scans it refused before are looked at again once.
-  const DET = 3;
+  const DET = 4;   // 4: 2.0.0-beta.2 relaxed frame pass for combined sheets
   // four finite [x, y] corners making a convex outline with some area (stored data can be stale or damaged)
   function goodCorners(c) {
     if (!Array.isArray(c) || c.length !== 4 || !c.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return false;
@@ -148,7 +150,13 @@
   }
   async function place(ST, s, src, opts) {
     const sample = (opts && opts.sample) || sampleImage;
-    const b = GR.sheetBounds(s), saved = load(ST, s.id), soi = GR.isSoi(s);
+    let b = GR.sheetBounds(s);
+    const saved = load(ST, s.id), soi = GR.isSoi(s);
+    // 2.0.0-beta.2: bounds read from the printed corner ticks by Auto-align (kept per sheet) replace the catalogue block
+    const autoBounds = Array.isArray(saved.ab) && saved.ab.length === 4 && saved.ab.every(Number.isFinite) && GR.saneBounds(saved.ab, b) ? saved.ab.slice() : null;
+    if (autoBounds) b = autoBounds;
+    const combined = soi && GR.isCombinedNo && (GR.isCombinedNo(s.no) || GR.isCombinedNo(s.id));
+    let partialFrame = false;
     let corners = null, found = false, manual = false;
     if (goodCorners(saved.c) && saved.w > 0) {
       if (saved.m) { const f = src.width / saved.w; corners = saved.c.map(([x, y]) => [x * f, y * f]); found = manual = true; }   // marked by hand: any copy of the scan
@@ -163,7 +171,7 @@
       let ran = false;
       try {
         const detect = soi ? GR.detectSoiNeatline : GR.detectNeatline;
-        const im = await sample(src); let r = detect(im, {ratio: GR.blockRatio(b)}); ran = true;
+        const im = await sample(src); let r = detect(im, {ratio: GR.blockRatio(GR.sheetBounds(s) || b), combined}); ran = true;
         if (!r.ok && soi) {
           // 1.3.3 test2: a 2600 px copy can blur a thin neatline until the detector misses it (78 B/5 1923 Preliminary at Sevoke:
           // top neatline lost at 2600 px, found from 2800 px). Look again at up to 4096 px before giving up; the same shape/frame
@@ -172,20 +180,21 @@
           const big = Math.min(src.width || 0, 4096);
           if (big >= im.width * 1.05) {
             let im2 = null;
-            try { im2 = await sample(src, big); const r2 = detect(im2, {ratio: GR.blockRatio(b)});
+            try { im2 = await sample(src, big); const r2 = detect(im2, {ratio: GR.blockRatio(GR.sheetBounds(s) || b), combined});
               if (r2.ok) { r = r2; r.corners = r2.corners.map(([x, y]) => [x * im2.scale / im.scale, y * im2.scale / im.scale]); }
             } catch (e) { /* keep the first result */ }
             if (im2) im2.data = null;
           }
         }
-        if (r.ok && goodCorners(r.corners)) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; } else why = r.why || 'unexpected shape';
+        if (r.ok && goodCorners(r.corners)) { corners = r.corners.map(([x, y]) => [x * im.scale, y * im.scale]); found = true; partialFrame = !!r.partialFrame; } else why = r.why || 'unexpected shape';
         im.data = null;
       } catch (e) { why = 'could not read the scan'; }
-      if (corners) { saved.c = corners.map(c => c.map(v => Math.round(v * 10) / 10)); saved.w = src.width; delete saved.m; delete saved.nf; delete saved.nfWhy; save(ST, s.id, saved); }
+      if (corners) { saved.c = corners.map(c => c.map(v => Math.round(v * 10) / 10)); saved.w = src.width; delete saved.m; delete saved.nf; delete saved.nfWhy; if (partialFrame) saved.pf = 1; else delete saved.pf; save(ST, s.id, saved); }
       else if (ran) { saved.nf = nfTag; saved.nfWhy = String(why).slice(0, 120); save(ST, s.id, saved); }   // not when the scan could not be read (try again)
     }
     if (!corners) corners = [[0, 0], [src.width, 0], [src.width, src.height], [0, src.height]];
-    return {bounds: b, corners, found, manual, why, datum: GR.sheetDatum(s), pins: saved.pins || []};
+    if (saved.pf && found && !manual) partialFrame = true;
+    return {bounds: b, corners, found, manual, why, datum: GR.sheetDatum(s), pins: saved.pins || [], partialFrame, autoBounds: !!autoBounds, combined: !!combined, nominal: GR.sheetBounds(s)};
   }
   // The user marked the neatline's 4 corners (TL, TR, BR, BL, in scan pixels of this copy of the scan): kept per sheet.
   function saveCorners(ST, id, corners, width) { const v = load(ST, id); v.c = corners.map(c => c.map(x => Math.round(x * 10) / 10)); v.w = width; v.m = 1; save(ST, id, v); }

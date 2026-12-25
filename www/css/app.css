@@ -294,3 +294,16 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 .dl-notice.ok{color:var(--green);font-weight:600}
 .dl-notice.bad{color:var(--red);font-weight:600}
 .model-actions .chip[disabled]{opacity:.55;cursor:default}
+/* ---- 2.0.0-beta.2: compact viewer bars (overlay + tools), era switcher and pin export selects ---- */
+.ovbar.compact{flex-wrap:nowrap;gap:4px;padding:3px 6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.ovbar.compact .chip{padding:3px 9px;font-size:12.5px;border-radius:12px;min-height:32px;line-height:1.2;flex:none}
+.ovbar.compact .op{gap:4px;font-size:12px;flex:none}
+.ovbar.compact input[type=range]{width:84px}
+.ovbar.compact .seg{flex:none;border-radius:12px}
+.ov-era{flex:none;max-width:190px;min-height:32px;padding:2px 6px;font-size:12.5px;border-radius:12px;border:1px solid var(--sepia);background:var(--paper2);color:var(--ink);cursor:pointer}
+.ov-exp{max-width:84px}
+body[data-input=mouse] .ovbar.compact .chip{padding:2px 8px;font-size:12.5px;min-height:28px}
+body[data-input=touch] .ovbar.compact .chip,body[data-input=pen] .ovbar.compact .chip{min-height:36px;padding:4px 9px}
+body[data-input=touch] .ovbar.compact input[type=range],body[data-input=pen] .ovbar.compact input[type=range]{height:36px}
+body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
+@media (max-width:520px){.ovbar.compact .opTxt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.ov-era{max-width:150px}.ovbar.compact input[type=range]{width:64px}}

@@ -208,7 +208,7 @@
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
     const img = new Image();
     img.onload = () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
-      L.imageOverlay(url, b).addTo(vmap); vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5)); document.body.dataset.viewer = w + 'x' + h;
+      L.imageOverlay(url, b).addTo(vmap); vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5)); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, null);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -225,7 +225,7 @@
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
     const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
     L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
-    vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5)); document.body.dataset.viewer = w + 'x' + h;
+    vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5)); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, null);
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
 
@@ -238,6 +238,168 @@
   const ovs = {on: true, op: Math.min(1, Math.max(0.1, +ST.get('rim.ovop', 0.75) || 0.75)), swipe: false, sx: 0.5, pin: 0, pend: null, cn: null, margin: false};
   const CORNER = ['top-left (north-west)', 'top-right (north-east)', 'bottom-right (south-east)', 'bottom-left (south-west)'];
   let ovApi = null;   // the open overlay's controls, for the keyboard shortcuts
+
+  /* ---------------- 2.0.0-beta.2: era switcher, auto-align, pin export, first-paint fix ---------------- */
+  // Leaflet caches the container size when the map is made. If the viewer (or its bars) is laid out a frame later, or the
+  // WebView has not painted yet, the cached size is stale/zero and neither the base map nor the warped sheet tiles are
+  // drawn until a touch/drag causes a move. Re-measure after layout and redraw the overlay without needing a gesture.
+  function wakeMap(map, layer) {
+    if (!map) return;
+    const kick = () => {
+      if (!vmap || vmap !== map) return;
+      try {
+        const el = map.getContainer();
+        if (!el || !el.clientWidth || !el.clientHeight) return;
+        map.invalidateSize({animate: false, pan: false});
+        if (layer && typeof layer.redraw === 'function') layer.redraw();
+      } catch (e) { /* map removed */ }
+    };
+    requestAnimationFrame(() => { kick(); requestAnimationFrame(kick); });
+    setTimeout(kick, 120); setTimeout(kick, 450);
+    const el = map.getContainer();
+    if (window.ResizeObserver && el) { const ro = new ResizeObserver(() => kick()); ro.observe(el); setTimeout(() => ro.disconnect(), 2500); }
+  }
+
+  const scaleShort = sc => { const m = /1\s*:\s*([\d,]+)/.exec(String(sc || '')); if (!m) return String(sc || ''); const n = +m[1].replace(/,/g, ''); return n >= 1000 ? '1:' + Math.round(n / 1000) + 'k' : '1:' + n; };
+  // Sheets/editions that can be laid over the modern map and cover the given spot, oldest first.
+  function eraCandidates(lat, lon, current) {
+    if (!D || !Number.isFinite(lat) || !Number.isFinite(lon)) return current ? [current] : [];
+    const list = D.sheets.filter(s => Array.isArray(s.b) && GEO.contains(s.b, lat, lon) && canOverlay(s));
+    if (current && !list.some(s => s.id === current.id)) list.push(current);
+    return list.sort((a, b) => (a.y || 9999) - (b.y || 9999) || String(a.no).localeCompare(String(b.no)) || String(a.id).localeCompare(String(b.id)));
+  }
+  const eraLabel = s => [s.y || '—', scaleShort(s.sc), s.no].concat(/\bOSM\b/.test(s.name || '') ? ['OSM'] : []).filter(Boolean).join(' · ');
+  function fillEraSelect(s) {
+    const sel = $('#ovEra'); if (!sel || !vmap) return;
+    const c = vmap.getCenter();
+    let list = eraCandidates(c.lat, c.lng, s);
+    if (list.length > 60) { const near = x => x.id === s.id || x.no === s.no || x.src === s.src; list = list.filter(near).concat(list.filter(x => !near(x))).slice(0, 60); if (!list.some(x => x.id === s.id)) list.unshift(s); }
+    sel.innerHTML = list.map(x => '<option value="' + esc(x.id) + '"' + (x.id === s.id ? ' selected' : '') + '>' + esc(eraLabel(x)) + '</option>').join('');
+    sel.value = s.id;
+    sel.onchange = () => {
+      const id = sel.value; if (!id || id === s.id || !vmap) return;
+      const cc = vmap.getCenter(), z = vmap.getZoom();
+      go('#/overlay/' + enc(id) + '?lat=' + cc.lat.toFixed(6) + '&lon=' + cc.lng.toFixed(6) + '&z=' + z);
+    };
+  }
+
+  // Alignment pins. scope 'sheet' = current sheet only; 'all' = every sheet with saved overlay data.
+  function collectPins(scope, s) {
+    const out = [], aligns = [];
+    const ids = [];
+    if (scope === 'all') { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('rim.ov.')) ids.push(k.slice(7)); } }
+    else if (s) ids.push(s.id);
+    for (const id of ids) {
+      const sh = D.byId[id]; let v; try { v = JSON.parse(localStorage.getItem('rim.ov.' + id) || 'null'); } catch (e) { v = null; }
+      if (!v || typeof v !== 'object') continue;
+      const live = s && s.id === id && ovApi && ovApi.scanWidth ? ovApi.scanWidth() : 0;
+      const wpx = +v.w || live || 0;
+      const pins = (Array.isArray(v.pins) ? v.pins : []).filter(p => p && Array.isArray(p.ll) && Array.isArray(p.p));
+      pins.forEach((p, i) => {
+        out.push({lat: +p.ll[0], lon: +p.ll[1], x: wpx ? p.p[0] * wpx : NaN, y: wpx ? p.p[1] * wpx : NaN, sheetId: id, sheetNo: sh ? sh.no : '', year: sh ? sh.y : null, label: 'Pin ' + (i + 1) + (sh ? ' · ' + sh.no + (sh.y ? ' (' + sh.y + ')' : '') : '')});
+      });
+      if (sh && (pins.length || Array.isArray(v.c))) {
+        const bounds = Array.isArray(v.ab) && v.ab.length === 4 ? v.ab : GR.sheetBounds(sh);
+        let cornerLatLon = null;
+        try {
+          if (OV.goodCorners(v.c) && bounds && wpx) {
+            const geo = GR.Georef(bounds, v.c, pins.map(p => ({px: [p.p[0] * wpx, p.p[1] * wpx], ll: p.ll})), {datum: GR.sheetDatum(sh)});
+            cornerLatLon = v.c.map(([x, y]) => geo.toLatLng(x, y));
+          }
+        } catch (e) { cornerLatLon = null; }
+        aligns.push({sheetId: id, sheetNo: sh.no, year: sh.y, bounds, corners: v.c || null, cornerLatLon, scanWidth: wpx || null, manual: !!v.m, autoBounds: Array.isArray(v.ab),
+          pins: pins.map(p => ({x: +(p.p[0] * wpx).toFixed(1), y: +(p.p[1] * wpx).toFixed(1), lat: p.ll[0], lon: p.ll[1]}))});
+      }
+    }
+    return {pins: out, aligns};
+  }
+  async function exportPins(kind) {
+    const EX = window.RIM_EXPORT, MT = window.RIM_MAPTOOLS, s = vCur;
+    if (!EX || !MT || !s || !kind) return;
+    const all = kind.startsWith('all-'), fmt = kind.replace(/^all-/, '');
+    const {pins, aligns} = collectPins(all ? 'all' : 'sheet', s);
+    const wantsAlign = fmt === 'align' || (all && fmt === 'geojson');
+    if (!pins.length && !(wantsAlign && aligns.length)) { toast(all ? 'No saved pins on any sheet yet.' : 'No pins on this sheet yet. Use Pin to add some.'); return; }
+    const stamp = new Date().toISOString().slice(0, 10), base = 'RetroIndiaMaps-pins-' + (all ? 'all-sheets' : String(s.no).replace(/[^\w]+/g, '_')) + '-' + stamp;
+    let blob, name;
+    if (fmt === 'gpx') { blob = new Blob([EX.pinsGpx(pins, 'Retro India Maps pins')], {type: 'application/gpx+xml'}); name = base + '.gpx'; }
+    else if (fmt === 'kml') { blob = new Blob([EX.pinsKml(pins, 'Retro India Maps pins')], {type: 'application/vnd.google-earth.kml+xml'}); name = base + '.kml'; }
+    else { blob = new Blob([EX.pinsGeoJson(pins, 'Retro India Maps pins', wantsAlign ? aligns : null)], {type: 'application/geo+json'}); name = base + '.geojson'; }
+    try { const r = await MT.saveExport(name, blob, false); toast('Saved ' + r.where + ' (' + pins.length + ' pin' + (pins.length === 1 ? '' : 's') + ')', 6000); if (r.android) MT.shareExport(r.name); }
+    catch (e) { toast('Could not export pins: ' + (e && e.message || e), 6000); }
+  }
+
+  /* ----- Auto-align: relaxed printed frame + corner-tick OCR (+ optional local LLM cleanup) ----- */
+  function collarCrops(im, corners) {
+    // im: sampled RGBA image; corners TL, TR, BR, BL in the same pixels. One crop per corner covering the collar outside it.
+    const W = im.width, H = im.height, out = {};
+    const cw = Math.round(Math.min(W, H) * 0.16), ch = Math.round(Math.min(W, H) * 0.12), inset = Math.round(Math.min(W, H) * 0.02);
+    const names = ['tl', 'tr', 'br', 'bl'];
+    corners.forEach((c, i) => {
+      const left = i === 0 || i === 3, top = i === 0 || i === 1;
+      let x0 = left ? c[0] - cw : c[0] - inset, x1 = left ? c[0] + inset : c[0] + cw;
+      let y0 = top ? c[1] - ch : c[1] - inset, y1 = top ? c[1] + inset : c[1] + ch;
+      x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1));
+      const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0), d = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) d.set(im.data.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x1) * 4), y * w * 4);
+      out[names[i]] = {data: d, width: w, height: h, rect: [x0, y0, x1, y1]};
+    });
+    return out;
+  }
+  function cropToDataUrl(c, scale) {
+    const cv = document.createElement('canvas'); cv.width = Math.round(c.width * scale); cv.height = Math.round(c.height * scale);
+    const t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
+    t.getContext('2d').putImageData(new ImageData(c.data, c.width, c.height), 0, 0);
+    const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(t, 0, 0, cv.width, cv.height);
+    const u = cv.toDataURL('image/png'); cv.width = cv.height = t.width = t.height = 0; return u;
+  }
+
+  async function ocrCropTexts(crops, s, src, pl) {
+    // 1. a native crop reader, if a future build exposes one
+    const SM = window.RIM_SMART, api = SM && SM.nativeApi ? SM.nativeApi() : null;
+    const cap = window.Capacitor && window.Capacitor.Plugins, DK = window.RIM_DESKTOP;
+    const texts = {};
+    let reader = null;
+    if (cap && cap.OcrWorker && typeof cap.OcrWorker.recognizeImage === 'function') reader = async u => { const r = await cap.OcrWorker.recognizeImage({image: u.split(',')[1]}); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
+    else if (DK && typeof DK.ocrRecognizeImage === 'function') reader = async u => { const r = await DK.ocrRecognizeImage(u.split(',')[1]); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
+    if (reader) {
+      for (const k of Object.keys(crops)) { try { texts[k] = await reader(cropToDataUrl(crops[k], 2)); } catch (e) { texts[k] = ''; } }
+      return {texts, source: 'crop-ocr'};
+    }
+    // 2. otherwise use the text this device already read from this sheet (OCR index), keeping lines that sit in a corner collar
+    if (!api || typeof api.ocrSearch !== 'function') return {texts, source: 'none'};
+    const nominal = pl.nominal || pl.bounds || [];
+    const queries = new Set();
+    for (const v of nominal) if (Number.isFinite(v)) { queries.add(String(Math.floor(v))); queries.add(String(Math.ceil(v))); }
+    const hits = [], seen = new Set();
+    for (const q of queries) {
+      let hs = []; try { hs = await api.ocrSearch(q, s.id, 200); } catch (e) { hs = []; }
+      for (const h of hs || []) { if ((h.sheet_id || h.sheetId) !== s.id) continue; const key = (h.text || '') + '|' + JSON.stringify(h.bbox_px || h.bboxPx); if (!seen.has(key)) { seen.add(key); hits.push(h); } }
+    }
+    if (!hits.length) return {texts, source: 'index-empty'};
+    const fw = +(hits[0].full_w) || src.width, fh = +(hits[0].full_h) || src.height;
+    const names = ['tl', 'tr', 'br', 'bl'];
+    pl.corners.forEach((c, i) => {
+      const cx = c[0] / src.width * fw, cy = c[1] / src.height * fh, rx = fw * 0.14, ry = fh * 0.10;
+      const near = hits.filter(h => { const b = h.bbox_px || h.bboxPx; if (!Array.isArray(b)) return false; const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; return Math.abs(x - cx) <= rx && Math.abs(y - cy) <= ry; });
+      texts[names[i]] = near.map(h => h.text || '').join(' ');
+    });
+    return {texts, source: 'index'};
+  }
+  async function llmCleanTicks(texts, nominal) {
+    const SM = window.RIM_SMART; if (!SM || !SM.nativeApi || !SM.askOnDeviceLlm) return null;
+    const api = SM.nativeApi(); if (!api) return null;
+    try {
+      const st = await api.llmStatus(); if (!st || !st.running) return null;   // only when a model is already loaded
+      const msg = [{role: 'system', content: 'You read noisy OCR of degree/minute figures printed at the corners of old Survey of India maps. Reply with JSON only: {"tl":"...","tr":"...","br":"...","bl":"..."} where each value lists the latitude and longitude figures of that corner, like "9° 30\' 79° 15\'". Keep only figures you can see; do not invent.'},
+        {role: 'user', content: 'Nominal block south,west,north,east: ' + JSON.stringify(nominal) + '\nOCR text per corner: ' + JSON.stringify(texts)}];
+      const out = await SM.askOnDeviceLlm(api, {}, msg, 200);
+      const a = String(out || '').indexOf('{'), b = String(out || '').lastIndexOf('}');
+      if (a < 0 || b <= a) return null;
+      const o = JSON.parse(String(out).slice(a, b + 1));
+      return o && typeof o === 'object' ? {tl: String(o.tl || ''), tr: String(o.tr || ''), br: String(o.br || ''), bl: String(o.bl || '')} : null;
+    } catch (e) { return null; }
+  }
   async function vOverlay(parts, q) {
     const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
     page('<div class="empty">Opening…</div>');
@@ -292,7 +454,7 @@
     };
     vmap.on('move zoom resize viewreset', clip);
     const hint = () => { $('#vMsg').textContent = ovs.cn ? `Mark the border: tap the ${CORNER[ovs.cn.length]} corner of the map, where its edge lines meet (${ovs.cn.length + 1} of 4). Zoom in for precision · Esc cancels` : ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
-      (pl.found ? '' : 'Could not find the sheet border, so its position is approximate. Tap ⌗ Corners to mark the 4 corners of the map, or pin two spots. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
+      (pl.found ? (pl.partialFrame && !pl.autoBounds ? 'Combined sheet: the printed border was found, but it may cover only part of the joined sheets. Tap Auto-align to read the corner figures, or pin spots. · ' : '') : 'Could not find the sheet border, so its position is approximate. Tap Auto-align, ⌗ Corners to mark the 4 corners of the map, or pin two spots. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
     const refit = () => { geo = geoNow(); layer.setGeoref(geo); drawPins(); };
     // marking the 4 corners by hand (when the border was not found, or was found wrongly): the whole scan is shown, each tap is
     // turned into a scan pixel through the current placement, and the 4 corners then replace the automatic ones (kept per sheet)
@@ -314,6 +476,60 @@
       else return;
       paint(); hint(); drawPins();
     });
+    // 2.0.0-beta.2 Auto-align: (1) re-detect the printed border, with the relaxed frame pass for combined sheets;
+    // (2) crop the collar outside the four neatline corners and read the printed degree/minute figures (native crop OCR if
+    // available, else text this device already indexed for this sheet); (3) parse + sanity-check them into true bounds.
+    let autoBusy = false;
+    async function autoAlignSheet() {
+      if (autoBusy) return; autoBusy = true;
+      const btn = $('#ovAuto'); if (btn) btn.disabled = true;
+      try {
+        $('#vMsg').textContent = 'Auto-align: looking for the printed border…';
+        const nominal = pl.nominal || GR.sheetBounds(s);
+        let im = null;
+        try { im = await OV.sampleImage(src, Math.min(src.width || 2600, 2600)); } catch (e) { im = null; }
+        let frameNote = '';
+        if (im && !pl.manual) {
+          const detect = GR.isSoi(s) ? GR.detectSoiNeatline : GR.detectNeatline;
+          let r = detect(im, {ratio: GR.blockRatio(nominal), combined: !!pl.combined});
+          if (r && r.ok && OV.goodCorners(r.corners)) {
+            const k = src.width / im.width;
+            pl.corners = r.corners.map(([x, y]) => [x * k, y * k]); pl.found = true; pl.partialFrame = !!r.partialFrame;
+            const v = store(); v.c = pl.corners.map(c => c.map(x => Math.round(x * 10) / 10)); v.w = src.width; delete v.m; if (r.partialFrame) v.pf = 1; else delete v.pf; OV.save(ST, s.id, v);
+            frameNote = r.partialFrame ? 'Printed border found (combined sheet, cropped frame). ' : 'Printed border found. ';
+          } else frameNote = pl.found ? '' : 'Printed border not found. ';
+        }
+        let texts = {}, source = 'none';
+        if (im && pl.found) {
+          const k = im.width / src.width;
+          const crops = collarCrops(im, pl.corners.map(([x, y]) => [x * k, y * k]));
+          const got = await ocrCropTexts(crops, s, src, pl); texts = got.texts; source = got.source;
+        }
+        if (im) im.data = null;
+        let parsed = Object.values(texts).some(t => t && t.trim()) ? GR.parseCornerBoundsFromText(texts, nominal) : {ok: false, why: 'no corner figures read'};
+        let viaLlm = false;
+        if (!parsed.ok && Object.values(texts).some(t => t && t.trim())) {
+          const cleaned = await llmCleanTicks(texts, nominal);
+          if (cleaned) { const p2 = GR.parseCornerBoundsFromText(cleaned, nominal); if (p2.ok) { parsed = p2; viaLlm = true; } }
+        }
+        if (parsed.ok) {
+          const v = store(); v.ab = parsed.bounds; OV.save(ST, s.id, v);
+          pl.bounds = parsed.bounds.slice(); pl.autoBounds = true;
+          refit(); paint(); drawPins();
+          const b = parsed.bounds, f = x => { const d = Math.floor(x), m = Math.round((x - d) * 60); return d + '°' + String(m).padStart(2, '0') + "'"; };
+          const msg = frameNote + 'Auto-aligned from the corner figures' + (viaLlm ? ' (cleaned up by the local LLM)' : '') + ': ' + f(b[0]) + '–' + f(b[2]) + ' N, ' + f(b[1]) + '–' + f(b[3]) + ' E.';
+          $('#vMsg').textContent = msg; toast(msg, 7000);
+          document.body.dataset.overlay = pl.manual ? 'manual' : 'auto';
+        } else {
+          refit(); paint(); drawPins();
+          const why = source === 'none' ? 'On-device text reading is not available here.' : source === 'index-empty' ? 'No text has been read from this sheet yet.' : 'The corner figures could not be read reliably (' + parsed.why + ').';
+          const msg = frameNote + 'Auto-align: ' + why + ' Download the OCR pack in About → Settings and scan this sheet, or tap 📍 Pin on three spots that are not in a straight line.';
+          $('#vMsg').textContent = msg; toast(msg, 8000);
+        }
+        fillEraSelect(s);
+      } catch (e) { toast('Auto-align failed: ' + (e && e.message || e), 6000); }
+      finally { autoBusy = false; if (btn) btn.disabled = false; }
+    }
     ovApi = {
       toggle() { ovs.on = !ovs.on; paint(); },
       opacity(d) { ovs.op = Math.min(1, Math.max(0.1, Math.round((ovs.op + d) * 20) / 20)); ovs.on = true; ST.set('rim.ovop', ovs.op); paint(); },
@@ -325,6 +541,8 @@
       cornerTap(lat, lon) { if (ovs.cn) cornerTap({lat, lng: lon}); },
       placement: () => ({found: pl.found, manual: pl.manual, why: pl.why, datum: pl.datum, corners: pl.corners.map(c => c.slice()), bounds: pl.bounds.slice()}),
       geo: () => geo,
+      scanWidth: () => W,
+      autoAlign: () => autoAlignSheet(),
       undo() { const v = store(); if (!(v.pins || []).length) return; v.pins.pop(); OV.save(ST, s.id, v); refit(); paint(); toast('Removed the last pin'); },
       reset() { const v = store(); if (!(v.pins || []).length && !pl.manual) return; if (!confirm(pl.manual ? 'Remove all pins and the corners you marked on this sheet, and go back to the automatic position?' : 'Remove all pins on this sheet and go back to the automatic position?')) return;
         v.pins = []; OV.save(ST, s.id, v); if (pl.manual) { OV.clearCorners(ST, s.id); return route(); } refit(); paint(); },
@@ -357,6 +575,12 @@
       },
     }) : null;
     if (tools) { const prev = cleanup; cleanup = () => { try { tools.destroy(); } catch (e) {} prev(); }; ovApi.tools = tools; }
+    // era switch: keep the same centre and zoom
+    const ez = parseFloat(q.get('z'));
+    if (jump && Number.isFinite(ez)) vmap.setView(jump, Math.max(4, Math.min(18, ez)), {animate: false});
+    fillEraSelect(s);
+    vmap.on('moveend', () => fillEraSelect(s));
+    wakeMap(vmap, layer);
   }
   $('#ovOn').onclick = () => ovApi && ovApi.toggle();
   $('#ovOp').oninput = e => ovApi && ovApi.setOpacity(e.target.value / 100);
@@ -366,6 +590,8 @@
   $('#ovReset').onclick = () => ovApi && ovApi.reset();
   $('#ovCorners').onclick = () => ovApi && ovApi.corners();
   $('#ovMargin').onclick = () => ovApi && ovApi.margin();
+  if ($('#ovAuto')) $('#ovAuto').onclick = () => ovApi && ovApi.autoAlign && ovApi.autoAlign();
+  if ($('#ovPinsEx')) $('#ovPinsEx').onchange = e => { const k = e.target.value; e.target.value = ''; exportPins(k); };
   $('#vOv').onclick = () => vCur && go('#/overlay/' + enc(vCur.id));
   $('#wikiPane').addEventListener('click', e => { const h = $('#screen').onclick; if (h) h(e); });   // the place page's Wikipedia controls, moved to the right pane
   $('#ovSwipe').addEventListener('pointerdown', e => {
@@ -1135,7 +1361,7 @@
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);
     WIKI = window.RIM_WIKI.create({cache: ST.wikiCache, online: () => state.online});
-    window.RIM = {D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
+    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
     route();
   }
   boot().catch(e => { console.error(e); page(`<div class="empty">Failed to load the catalogue: ${esc(ST.errText(e))}</div>`); });

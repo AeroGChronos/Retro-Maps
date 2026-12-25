@@ -19,7 +19,7 @@
     recommended: 'Flagship mobile chips (Snapdragon 8 / Dimensity 9000+ with 12 GB RAM) or desktop dedicated GPUs with AI capabilities.',
     tiers: Object.freeze([
       { id: '1.5b', label: 'Mid-range Default (1.5B–1.7B Q4_K_M, ~1.1 GB)', licence: 'Apache-2.0', note: 'Fast on CPU, low heat; ideal for Snapdragon 7 Gen 1/2, Dimensity 7400, 8 GB RAM.' },
-      { id: '3b', label: 'Flagship / Desktop (3B Q4_K_M, ~2.0 GB)', licence: 'Apache-2.0', note: 'Better at colonial spellings & noisy OCR; warmer/slower on base mid-range phones.' },
+      { id: '3b', label: 'Flagship / Desktop (Qwen3-4B Q4_K_M, ~2.5 GB)', licence: 'Apache-2.0', note: 'Stronger on Indian place names, colonial spellings & noisy OCR; warmer/slower on base mid-range phones.' },
     ]),
     caveats: 'Uses battery and can warm your device. Answers can be wrong and OCR can misread old lettering; sheet links and coordinates are always verified against the app catalogue.',
   });
@@ -500,10 +500,10 @@
       id: 'llm-3b',
       kind: 'llm',
       tier: '3b',
-      label: 'Qwen2.5-3B-Instruct (Q4_K_M, Flagship / Desktop)',
+      label: 'Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)',
       licence: 'Apache-2.0',
-      approxBytes: 2100000000,
-      warning: 'Upper-mid / flagship & desktop option (~2.0 GB). Better at colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.',
+      approxBytes: 2497281120,
+      warning: 'Upper-mid / flagship & desktop option (~2.5 GB, Apache-2.0). Stronger on Indian place names, colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.',
     }),
     Object.freeze({
       id: 'ocr-ppocrv5',
@@ -772,7 +772,21 @@
 
   // Deterministic OCR pixel-box -> WGS84 coordinate & verified overlay link pinpointing (Section 7.3).
   // Never trusts any model-invented or bundle-imported lat/lon; always recomputes via GR.Georef.
-  function pinpointOcrHit(hit, sheet, GR, fullW, fullH) {
+  // 2.0.0-beta.2: the sheet's saved calibration (rim.ov.<id>: neatline/marked corners, Auto-align bounds, pins), if any.
+  function savedCalibration(sheetId) {
+    try {
+      const ST = G.RIM_STORE;
+      const v = ST && typeof ST.get === 'function' ? ST.get('rim.ov.' + sheetId, null) : null;
+      return v && typeof v === 'object' ? v : null;
+    } catch (_) { return null; }
+  }
+  function goodQuad(c) {
+    if (!Array.isArray(c) || c.length !== 4 || !c.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(+p[0]) && Number.isFinite(+p[1]))) return false;
+    const cr = c.map((a, i) => { const b = c[(i + 1) % 4], d = c[(i + 2) % 4]; return (b[0] - a[0]) * (d[1] - b[1]) - (b[1] - a[1]) * (d[0] - b[0]); });
+    return cr.every(v => v > 0) || cr.every(v => v < 0);
+  }
+  // opts.calibration: saved overlay state to use instead of reading the store (tests); opts.calibrated receives true/false.
+  function pinpointOcrHit(hit, sheet, GR, fullW, fullH, opts) {
     if (!hit || !sheet || !GR || typeof GR.Georef !== 'function') return null;
     const box = hit.bbox_px || hit.bboxPx;
     if (!Array.isArray(box) || box.length !== 4) return null;
@@ -782,10 +796,26 @@
     const cy = (Number(box[1]) + Number(box[3])) / 2;
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
     try {
-      const bounds = (typeof GR.sheetBounds === 'function' && GR.sheetBounds(sheet)) || sheet.b;
+      let bounds = (typeof GR.sheetBounds === 'function' && GR.sheetBounds(sheet)) || sheet.b;
       if (!Array.isArray(bounds) || bounds.length !== 4) return null;
-      const corners = [[0, 0], [w, 0], [w, h], [0, h]];
-      const geo = GR.Georef(bounds, corners, []);
+      let corners = [[0, 0], [w, 0], [w, h], [0, h]], pins = [];
+      // use the alignment the user (or Auto-align / the neatline finder) settled on for this sheet, as the overlay does
+      const cal = opts && 'calibration' in opts ? opts.calibration : savedCalibration(sheet.id);
+      let calibrated = false;
+      if (cal && typeof cal === 'object') {
+        if (Array.isArray(cal.ab) && cal.ab.length === 4 && cal.ab.every(v => Number.isFinite(+v)) && (!GR.saneBounds || GR.saneBounds(cal.ab.map(Number), bounds))) { bounds = cal.ab.map(Number); calibrated = true; }
+        if (goodQuad(cal.c) && +cal.w > 0 && (cal.m || +cal.w === w || !(+cal.w > 0))) {
+          const f = w / +cal.w;   // corners are stored in the pixels of the copy that was placed (width cal.w)
+          corners = cal.c.map(p => [+p[0] * f, +p[1] * f]); calibrated = true;
+        }
+        if (Array.isArray(cal.pins)) {
+          pins = cal.pins.filter(p => p && Array.isArray(p.p) && Array.isArray(p.ll)).map(p => ({px: [+p.p[0] * w, +p.p[1] * w], ll: [+p.ll[0], +p.ll[1]]}));
+          if (pins.length) calibrated = true;
+        }
+      }
+      if (opts) opts.calibrated = calibrated;
+      const datum = typeof GR.sheetDatum === 'function' ? GR.sheetDatum(sheet) : undefined;
+      const geo = GR.Georef(bounds, corners, pins, datum ? {datum} : undefined);
       const ll = geo.toLatLng(cx, cy);
       if (!Array.isArray(ll) || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) return null;
       const lat = Number(ll[0].toFixed(5));

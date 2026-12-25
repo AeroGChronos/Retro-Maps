@@ -35,23 +35,26 @@
 </nav>
 <section id="viewer" class="hidden">
   <div class="vHead"><button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button><h2 id="vTitle"></h2><button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button><button id="vSave" class="chip">⬇ Save</button></div>
-  <div id="ovBar" class="ovbar hidden" role="toolbar" aria-label="Overlay">
-    <button id="ovOn" class="chip on" title="Show or hide the old sheet (O)">Sheet</button>
-    <label class="op" title="Opacity of the old sheet ([ and ])"><span>Opacity</span><input id="ovOp" type="range" min="10" max="100" step="5" value="75" aria-label="Opacity of the old sheet"></label>
-    <button id="ovSw" class="chip" title="Compare with a sliding divider">Swipe</button>
-    <button id="ovPin" class="chip" title="Fine-tune: pin a spot on the old map to where it is on the satellite picture">📍 Pin a spot</button>
-    <button id="ovUndo" class="chip" title="Remove the last pin" disabled>Undo</button>
-    <button id="ovReset" class="chip" title="Remove all pins (and corners you marked)" disabled>Reset</button>
-    <button id="ovCorners" class="chip" title="Mark the four corners of the map's border by hand">⌗ Corners</button>
-    <button id="ovMargin" class="chip" title="Also show the margin outside the border (detail printed past it)">Margin</button>
+  <div id="ovBar" class="ovbar compact hidden" role="toolbar" aria-label="Overlay">
+    <select id="ovEra" class="ov-era" aria-label="Switch map era" title="Switch to another edition or sheet covering this spot, keeping the same centre and zoom"></select>
+    <button id="ovOn" class="chip on" title="Show or hide the old sheet (O)" aria-label="Show or hide the old sheet">Sheet</button>
+    <label class="op" title="Opacity of the old sheet ([ and ])"><span class="opTxt">Opacity</span><input id="ovOp" type="range" min="10" max="100" step="5" value="75" aria-label="Opacity of the old sheet"></label>
+    <button id="ovSw" class="chip" title="Compare with a sliding divider" aria-label="Swipe compare">Swipe</button>
+    <button id="ovPin" class="chip" title="Fine-tune: pin a spot on the old map to where it is on the satellite picture" aria-label="Pin a spot">&#128205; Pin</button>
+    <button id="ovUndo" class="chip" title="Remove the last pin" aria-label="Undo last pin" disabled>Undo</button>
+    <button id="ovReset" class="chip" title="Remove all pins (and corners you marked)" aria-label="Reset pins and corners" disabled>Reset</button>
+    <button id="ovCorners" class="chip" title="Mark the four corners of the map's border by hand" aria-label="Mark corners">⌗ Corners</button>
+    <button id="ovAuto" class="chip" title="Auto-align: find the printed border and read the corner degree/minute figures with on-device OCR" aria-label="Auto-align">Auto-align</button>
+    <button id="ovMargin" class="chip" title="Also show the margin outside the border (detail printed past it)" aria-label="Show margin">Margin</button>
+    <select id="ovPinsEx" class="ov-era ov-exp" aria-label="Export pins" title="Export the alignment pins (GPX, KML, GeoJSON)"><option value="">&#10515; Pins</option><option value="gpx">Pins &middot; GPX</option><option value="kml">Pins &middot; KML</option><option value="geojson">Pins &middot; GeoJSON</option><option value="align">Pins + alignment &middot; GeoJSON</option><option value="all-gpx">All sheets' pins &middot; GPX</option><option value="all-geojson">All sheets' pins + alignments &middot; GeoJSON</option></select>
   </div>
-  <div id="toolBar" class="ovbar tools hidden" role="toolbar" aria-label="Search, coordinates and finds">
+  <div id="toolBar" class="ovbar tools compact hidden" role="toolbar" aria-label="Search, coordinates and finds">
     <span class="seg" role="group" aria-label="Modern base map"><button id="bmStreet" class="chip on" title="OpenStreetMap street map (OpenFreeMap)">Street</button><button id="bmSat" class="chip" title="Satellite imagery (EOxCloudless)">Satellite</button></span>
     <button id="ovFlick" class="chip" title="Flicker between the old sheet and the modern map (F)">Flicker</button>
-    <button id="ovGoto" class="chip" title="Go to coordinates">Go to…</button>
-    <button id="ovFinds" class="chip" title="Saved finds on this device">📌 Finds</button>
-    <button id="ovEarth" class="chip" title="Open this placed sheet in Google Earth (KMZ)">Google Earth</button>
-    <button id="ovGps" class="chip" title="Show where I am (stays on this device)">◎ My location</button>
+    <button id="ovGoto" class="chip" title="Go to coordinates">Go to&hellip;</button>
+    <button id="ovFinds" class="chip" title="Saved finds on this device">&#128204; Finds</button>
+    <button id="ovEarth" class="chip" title="Open this placed sheet in Google Earth (KMZ)">&#127757; Earth</button>
+    <button id="ovGps" class="chip" title="Show where I am (stays on this device)">&#9678; Me</button>
   </div>
   <div id="vMap"><div id="ovSwipe" class="hidden" role="slider" aria-label="Swipe divider" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div id="xhair" class="xhair hidden" aria-hidden="true"><i></i><b></b></div>

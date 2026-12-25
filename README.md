@@ -71,6 +71,13 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 
 ## Changelog
 
+### 2.0.0-beta.2: Qwen3-4B, auto-align, era switcher, compact viewer bars, pin export (beta)
+* Upper LLM tier switched to Qwen3-4B-Instruct-2507 (Q4_K_M, Apache-2.0).
+* Combined/coastal sheets: relaxed printed-frame detection; Auto-align reads corner degree/minute figures; OCR search pinpoints use each sheet's saved alignment.
+* Era switcher dropdown in the overlay viewer (keeps centre and zoom); compact viewer buttons; Export pins (GPX, KML, GeoJSON, with alignments).
+* Overlay and sheet viewers redraw after layout so the map appears without a touch or drag.
+* Android versionCode 13.
+
 ### 2.0.0-beta.1: themes, smart search groundwork, and crash-safe OCR foundation (beta)
 * **Work in progress on `beta/2.0.0`** (1.3.3 remains the stable release for all users and the last feature release for 32-bit Android).
 * Themes: Frutiger Aero Bright (default), Frutiger Aero Dark, High Contrast (Bright/Dark), and Android 12+ Material You dynamic colors (Frutiger Aero fallback on older Android and desktop).

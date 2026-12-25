@@ -344,5 +344,5 @@
     };
   }
 
-  G.RIM_MAPTOOLS = {attach, finds, saveExport, openInMaps};
+  G.RIM_MAPTOOLS = {attach, finds, saveExport, shareExport, openInMaps};
 })(typeof window !== 'undefined' ? window : globalThis);

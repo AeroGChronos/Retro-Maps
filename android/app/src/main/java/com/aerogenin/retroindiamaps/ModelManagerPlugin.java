@@ -130,7 +130,8 @@ public class ModelManagerPlugin extends Plugin {
      * /api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main).
      */
     static final String LLM_15B_SHA256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e";
-    static final String LLM_3B_SHA256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d";
+    // Qwen3-4B-Instruct-2507 Q4_K_M (2.0.0-beta.2): lfs.oid from /api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF (Apache-2.0).
+    static final String LLM_3B_SHA256 = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597";
 
     /** Directory holding the installed PP-OCRv5 pack files. */
     public static File ocrPackDir(Context ctx) {
@@ -162,10 +163,10 @@ public class ModelManagerPlugin extends Plugin {
                     "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1117320736L, LLM_15B_SHA256,
                     "Mid-range default (~1.1 GB). Fits Snapdragon 7 Gen 1-4 / Dimensity 7400 / 8 GB RAM."),
             new Pack("llm-3b", "llm", "3b",
-                    "Qwen2.5-3B-Instruct (Q4_K_M, Flagship / Desktop)", "Apache-2.0",
-                    "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-                    "qwen2.5-3b-instruct-q4_k_m.gguf", 2104932768L, LLM_3B_SHA256,
-                    "Upper-mid / flagship option (~2.0 GB). Warmer and slower on base 8 GB mid-range phones."),
+                    "Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)", "Apache-2.0",
+                    "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+                    "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2497281120L, LLM_3B_SHA256,
+                    "Upper-mid / flagship option (~2.5 GB). Warmer and slower on base 8 GB mid-range phones."),
             new Pack("ocr-ppocrv5", "ocr", null,
                     "PaddleOCR PP-OCRv5 Latin ONNX Pack", "Apache-2.0",
                     // Exact RapidOCR PP-OCRv5 mobile models benchmarked in Phase 1 (SHA-256 identical).

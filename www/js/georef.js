@@ -245,7 +245,16 @@
   function detectSoiNeatline(img, opts) {
     opts = opts || {}; if (opts.keep) return detectSoiNeatline1(img, opts);
     const a = detectSoiNeatline1(img, Object.assign({}, opts, {keep: 20}));
-    return a.ok && a.framed ? a : detectSoiNeatline1(img, Object.assign({}, opts, {keep: 12}));
+    const r = a.ok && a.framed ? a : detectSoiNeatline1(img, Object.assign({}, opts, {keep: 12}));
+    // 2.0.0-beta.2: combined / coastal sheets ("58 O/7 + O/8") are often printed with the empty sea cropped, so the printed
+    // frame is not the shape of the catalogue's union block and both strict passes refuse it ("unexpected shape"). For a
+    // combined sheet only, look again and accept a consistent printed double-border frame whatever its aspect ratio; the
+    // result is flagged partialFrame (with ratioDev) because the frame may cover only part of the nominal union bounds.
+    if (r.ok || !opts.combined || opts.relaxed === false) return r;
+    const f = detectSoiNeatline1(img, Object.assign({}, opts, {keep: 20, relaxedFrame: true}));
+    if (f.ok && f.partialFrame) return f;
+    const f2 = detectSoiNeatline1(img, Object.assign({}, opts, {keep: 12, relaxedFrame: true}));
+    return f2.ok && f2.partialFrame ? f2 : r;
   }
   function detectSoiNeatline1(img, opts) {
     // (peak 20: the neatline is sometimes overprinted by a coloured grid line, which counts as fainter ink)
@@ -270,7 +279,7 @@
       const [t, b, l, r] = pick, q = quad({top: t.l, bottom: b.l, left: l.l, right: r.l}, w, h);
       if (!(q.ratio > 0)) return;
       const area = Math.abs(q.corners.reduce((s, p, i) => { const n = q.corners[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2 / (w * h);
-      if (area < 0.4) return;   // an inner block of the 15′ graticule has the right shape too, but it is a small part of the scan
+      if (area < (opts.relaxedFrame ? 0.35 : 0.4)) return;   // an inner block of the 15′ graticule has the right shape too, but it is a small part of the scan
       if (!first) first = q;
       const dev = ratio ? Math.abs(q.ratio / ratio - 1) : 0;
       let fdev = Infinity, framed = false;
@@ -279,10 +288,13 @@
       }
       if (pick.filter(o => o.g).length < 3) return;   // the frame must be found outside at least 3 sides: a quad of lines inside the map has none
       const okShape = !ratio || dev < tol || (framed && fdev < 0.03 && dev < 0.2 && area > 0.5);
-      if (!okShape) return;
+      // relaxed pass (combined sheets): all four sides carry the printed frame at a consistent distance, and the frame is a
+      // large part of the scan; the aspect ratio is not compared with the catalogue block
+      const relaxedOk = !!opts.relaxedFrame && framed && area > 0.35;
+      if (!okShape && !relaxedOk) return;
       // prefer: the printed frame just outside (graticule lines inside the map have none), map inside and bare collar outside, the innermost
       const c = pick.reduce((s, o) => s + 0.5 * o.i + (o.l.con > CONTRAST ? 0 : 2) - (o.g ? 3 : 0), 0) + 300 * Math.min(dev, framed && fdev < 0.03 ? fdev : Infinity) + (framed && fdev < 0.03 ? 0 : 1000);   // four sides with the frame at a consistent distance beat everything else
-      if (c < best) { best = c; res = q; q.ok = true; q.dev = dev; q.framed = framed; q.aniso = framed ? (l.g + r.g) / (t.g + b.g) : null; q.gaps = pick.map(o => o.g); }
+      if (c < best) { best = c; res = q; q.ok = true; q.dev = dev; q.framed = framed; q.aniso = framed ? (l.g + r.g) / (t.g + b.g) : null; q.gaps = pick.map(o => o.g); if (!okShape && relaxedOk) { q.partialFrame = true; q.ratioDev = dev; } }
     };
     visit(0);
     if (opts.debug) opts.debug.soi = res ? {dev: res.dev, framed: res.framed, aniso: res.aniso, gaps: res.gaps} : null;
@@ -362,6 +374,89 @@
     };
   }
 
+  /* ---------- 2.0.0-beta.2: corner-tick coordinates (Auto-align) ---------- */
+  // Reads printed degree/minute figures such as 79° 15', 9° 10', 79°15', 9° 05', 79° 15' 30", 79 15' from OCR text.
+  // Returns [{deg, min, sec, value, kind: 'lat'|'lon'|null, hemi}] in reading order.
+  function parseDmsTokens(text) {
+    const t = String(text || '').replace(/[º˚∘]/g, '°').replace(/[′’‘`´]/g, "'").replace(/[″“”]/g, '"');
+    const out = [];
+    // degrees with a degree mark (or an OCR "o" between digits), optional minutes, optional seconds; or minutes-only "15'"
+    const re = /(\d{1,3})\s*(?:°|(?<=\d)\s*o\s*(?=\d))\s*(?:(\d{1,2})\s*'?)?\s*(?:(\d{1,2}(?:\.\d+)?)\s*")?\s*([NSEW](?![a-z]))?|(\d{1,2})\s*'\s*([NSEW](?![a-z]))?/g;
+    let m;
+    while ((m = re.exec(t))) {
+      let deg, mi, se, hemi;
+      if (m[5] != null) { deg = +m[5]; mi = 0; se = 0; hemi = m[6] || null; }
+      else { deg = +m[1]; mi = m[2] != null ? +m[2] : 0; se = m[3] != null ? +m[3] : 0; hemi = m[4] || null; }
+      if (mi >= 60 || se >= 60) continue;
+      const value = m[5] != null ? deg / 60 : deg + mi / 60 + se / 3600;
+      let kind = hemi ? (hemi === 'N' || hemi === 'S' ? 'lat' : 'lon') : null;
+      if (!kind && m[5] == null) kind = deg >= 58 && deg <= 102 ? 'lon' : deg >= 4 && deg <= 40 ? 'lat' : null;
+      if (!kind) continue;   // a lone "15'" without a hemisphere cannot be placed
+      out.push({deg: m[5] != null ? 0 : deg, min: m[5] != null ? deg : mi, sec: se, value, kind, hemi, raw: m[0].trim(), index: m.index});
+    }
+    return out;
+  }
+  const REGION = {minLat: 4, maxLat: 40, minLon: 58, maxLon: 102};
+  // Checks a candidate [s, w, n, e] against India/South Asia and, when given, the sheet's nominal block: it must overlap the
+  // nominal block grown by 0.3°, and its spans must be between 0.3× and 1.6× the nominal spans. Garbage OCR never passes.
+  function saneBounds(b, nominal) {
+    if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) return false;
+    const [s, w, n, e] = b;
+    if (!(n > s && e > w)) return false;
+    if (s < REGION.minLat || n > REGION.maxLat || w < REGION.minLon || e > REGION.maxLon) return false;
+    if (n - s > 4.5 || e - w > 6.5) return false;
+    if (nominal && nominal.length === 4 && nominal.every(Number.isFinite)) {
+      const m = 0.3, ds = nominal[2] - nominal[0], dw = nominal[3] - nominal[1];
+      if (n < nominal[0] - m || s > nominal[2] + m || e < nominal[1] - m || w > nominal[3] + m) return false;
+      const rs = (n - s) / ds, rw = (e - w) / dw;
+      if (!(rs >= 0.3 && rs <= 1.6 && rw >= 0.3 && rw <= 1.6)) return false;
+    }
+    return true;
+  }
+  // Corner-tick text → the sheet's true [s, w, n, e].
+  // input: {tl, tr, br, bl} OCR text of the collar outside each neatline corner, or one string with all the text.
+  // Corner roles: TL = north & west, TR = north & east, BR = south & east, BL = south & west.
+  function parseCornerBoundsFromText(input, nominal) {
+    const pick = (vals, prefer) => {
+      if (!vals.length) return null;
+      // most frequent value (to 1'), else the one nearest the nominal edge
+      const cnt = new Map(); vals.forEach(v => { const k = Math.round(v * 60); cnt.set(k, (cnt.get(k) || 0) + 1); });
+      let best = null;
+      for (const [k, c] of cnt) { const v = k / 60; if (!best || c > best.c || (c === best.c && prefer != null && Math.abs(v - prefer) < Math.abs(best.v - prefer))) best = {v, c}; }
+      return best.v;
+    };
+    const got = {n: [], s: [], w: [], e: []}, seen = [];
+    if (input && typeof input === 'object') {
+      const roles = {tl: ['n', 'w'], tr: ['n', 'e'], br: ['s', 'e'], bl: ['s', 'w']};
+      for (const k of Object.keys(roles)) for (const tk of parseDmsTokens(input[k])) {
+        seen.push(tk);
+        const [latRole, lonRole] = roles[k];
+        got[tk.kind === 'lat' ? latRole : lonRole].push(tk.value);
+      }
+    } else {
+      for (const tk of parseDmsTokens(input)) { seen.push(tk); (tk.kind === 'lat' ? got.n : got.w).push(tk.value); if (tk.kind === 'lat') got.s.push(tk.value); else got.e.push(tk.value); }
+    }
+    const lats = seen.filter(t => t.kind === 'lat').map(t => t.value), lons = seen.filter(t => t.kind === 'lon').map(t => t.value);
+    let n, s, w, e;
+    if (input && typeof input === 'object') {
+      n = pick(got.n, nominal && nominal[2]); s = pick(got.s, nominal && nominal[0]);
+      w = pick(got.w, nominal && nominal[1]); e = pick(got.e, nominal && nominal[3]);
+    } else {
+      if (lats.length < 2 || lons.length < 2) return {ok: false, why: 'fewer than two latitudes or longitudes read', tokens: seen};
+      n = Math.max(...lats); s = Math.min(...lats); e = Math.max(...lons); w = Math.min(...lons);
+    }
+    // a corner strip can miss one edge: fill it from the nominal block only if the other three edges were read
+    const missing = [n, s, w, e].filter(v => v == null).length;
+    if (missing) return {ok: false, why: 'not every edge (' + ['north', 'south', 'west', 'east'].filter((x, i) => [n, s, w, e][i] == null).join(', ') + ') was read', tokens: seen};
+    if (!(n > s)) [n, s] = [s, n];
+    if (!(e > w)) [e, w] = [w, e];
+    const b = [s, w, n, e].map(v => Math.round(v * 1e6) / 1e6);
+    if (!saneBounds(b, nominal)) return {ok: false, why: 'the read coordinates do not fit this sheet', bounds: b, tokens: seen};
+    return {ok: true, bounds: b, tokens: seen};
+  }
+  // True for joined sheets such as "58 O/7 + O/8" (catalogue) or file names with "and".
+  const isCombinedNo = no => /\+/.test(String(no || '')) || /\band\b/i.test(String(no || ''));
+
   // CSS matrix3d that maps a w×h element onto the quadrilateral q (TL, TR, BR, BL), in the parent's pixels.
   function cssQuad(w, h, q) {
     const H = homography([[0, 0], [w, 0], [w, h], [0, h]], q); if (!H) return null;
@@ -369,5 +464,5 @@
     return 'matrix3d(' + [H[0], H[3], 0, H[6], H[1], H[4], 0, H[7], 0, 0, 1, 0, H[2], H[5], 0, H[8]].map(v => +v.toFixed(10)).join(',') + ')';
   }
 
-  G.RIM_GEOREF = {amsBounds, soiBounds, soiIndex, isSoi, sheetBounds, sheetDatum, molodensky, polyconic, homography, hApply, hInvert, fitPins, aApply, merc, unmerc, detectNeatline, detectSoiNeatline, lineCandidates, blockRatio, Georef, cssQuad, ELL, INDIAN};
+  G.RIM_GEOREF = {amsBounds, soiBounds, soiIndex, isSoi, sheetBounds, sheetDatum, molodensky, polyconic, homography, hApply, hInvert, fitPins, aApply, merc, unmerc, detectNeatline, detectSoiNeatline, lineCandidates, blockRatio, parseDmsTokens, parseCornerBoundsFromText, saneBounds, isCombinedNo, Georef, cssQuad, ELL, INDIAN};
 })(typeof window !== 'undefined' ? window : globalThis);
