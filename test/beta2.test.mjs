@@ -104,8 +104,9 @@ ok('era candidate lookup is exposed and sorts oldest → newest', /eraCandidates
 
 // 7. first paint without touch/drag
 ok('overlay layer exposes redraw()', /redraw\(\) \{ this\._update\(\); \}/.test(fs.readFileSync('www/js/overlay.js', 'utf8')));
+ok('viewers wake the WebView compositor with a 1 px pan round-trip (wakeMap)', /panBy\(\[1, 0\]/.test(app) && /panBy\(\[-1, 0\]/.test(app));
 ok('viewers re-measure and redraw after layout (wakeMap)', (app.match(/wakeMap\(vmap/g) || []).length >= 3 && /invalidateSize\(\{animate: false, pan: false\}\)/.test(app));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 13)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 13/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+ok('version is 2.0.0-beta.2 (versionCode 14)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 14/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
 done();

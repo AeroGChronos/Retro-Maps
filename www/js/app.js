@@ -207,8 +207,12 @@
     vUrl = url;
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
     const img = new Image();
-    img.onload = () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
-      L.imageOverlay(url, b).addTo(vmap); vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5)); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, null);
+    img.onload = async () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
+      // Android WebView: have the bitmap decoded before it is put on the map, and give the map its view before the layer is added
+      if (img.decode) { try { await img.decode(); } catch (e) { /* fall back to the loaded image */ } }
+      if (mine.dead || !vmap) return;
+      vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
+      const ov = L.imageOverlay(url, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -224,8 +228,9 @@
     const Z = t.maxZoom, w = t.width, h = t.height;
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
     const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
-    L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
-    vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5)); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, null);
+    vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
+    const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
+    document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, tl);
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
 
@@ -245,19 +250,49 @@
   // drawn until a touch/drag causes a move. Re-measure after layout and redraw the overlay without needing a gesture.
   function wakeMap(map, layer) {
     if (!map) return;
+    const el = map.getContainer();
+    let touched = false, done = false, ro = null;
+    const timers = [];
+    const mark = () => { touched = true; };
+    const evs = ['pointerdown', 'touchstart', 'mousedown', 'wheel', 'keydown'];
+    evs.forEach(t => el.addEventListener(t, mark, {passive: true, capture: true}));
+    const alive = () => !!vmap && vmap === map && !!el.isConnected;
+    const stop = () => { if (done) return; done = true; timers.forEach(clearTimeout); evs.forEach(t => el.removeEventListener(t, mark, {capture: true})); try { if (ro) ro.disconnect(); } catch (e) {} };
+    // re-measure (invalidateSize does nothing when the cached size is already right) and redraw the sheet layer
     const kick = () => {
-      if (!vmap || vmap !== map) return;
+      if (!alive()) { stop(); return; }
       try {
-        const el = map.getContainer();
-        if (!el || !el.clientWidth || !el.clientHeight) return;
+        if (!el.clientWidth || !el.clientHeight) return;
         map.invalidateSize({animate: false, pan: false});
         if (layer && typeof layer.redraw === 'function') layer.redraw();
       } catch (e) { /* map removed */ }
     };
-    requestAnimationFrame(() => { kick(); requestAnimationFrame(kick); });
-    setTimeout(kick, 120); setTimeout(kick, 450);
-    const el = map.getContainer();
-    if (window.ResizeObserver && el) { const ro = new ResizeObserver(() => kick()); ro.observe(el); setTimeout(() => ro.disconnect(), 2500); }
+    // Android WebView can leave freshly added image tiles unpainted until the map pane's transform changes (which a swipe
+    // does). Move the pane by one pixel and back, which forces a real compositor frame without changing the view.
+    const nudge = () => {
+      if (!alive()) { stop(); return; }
+      if (touched || map._animatingZoom || !map._loaded) return;
+      try {
+        if (!el.clientWidth || !el.clientHeight) return;
+        const mp = map.getPanes().mapPane;
+        map.panBy([1, 0], {animate: false, noMoveStart: true});
+        requestAnimationFrame(() => {
+          if (!alive()) return;
+          try {
+            if (!touched && !map._animatingZoom) map.panBy([-1, 0], {animate: false, noMoveStart: true});
+            if (mp) { mp.style.willChange = 'transform'; void mp.offsetHeight; requestAnimationFrame(() => { try { mp.style.willChange = ''; } catch (e) {} }); }
+            const sp = map.getPane && map.getPane('sheet');
+            if (sp) { const o = sp.style.opacity; sp.style.opacity = o === '' ? '0.999' : o; void sp.offsetHeight; sp.style.opacity = o; }
+            if (layer && typeof layer.redraw === 'function') layer.redraw();
+          } catch (e) { /* map removed */ }
+        });
+      } catch (e) { /* map removed */ }
+    };
+    requestAnimationFrame(() => { kick(); requestAnimationFrame(() => { kick(); nudge(); }); });
+    timers.push(setTimeout(() => { kick(); nudge(); }, 150));
+    timers.push(setTimeout(() => { kick(); nudge(); }, 450));
+    timers.push(setTimeout(stop, 2600));
+    if (window.ResizeObserver) { ro = new ResizeObserver(() => kick()); ro.observe(el); }
   }
 
   const scaleShort = sc => { const m = /1\s*:\s*([\d,]+)/.exec(String(sc || '')); if (!m) return String(sc || ''); const n = +m[1].replace(/,/g, ''); return n >= 1000 ? '1:' + Math.round(n / 1000) + 'k' : '1:' + n; };
@@ -423,6 +458,9 @@
       vUrl = url;
       const im = await new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
       if (mine.dead) return; if (!im) { $('#vMsg').textContent = 'Could not load the image.'; return; }
+      // Android WebView: decode the bitmap fully before the warped tiles use it
+      if (im.decode) { try { await im.decode(); } catch (e) { /* fall back to the loaded image */ } }
+      if (mine.dead) return;
       src = {kind: 'image', url, width: im.naturalWidth, height: im.naturalHeight, dispW: im.naturalWidth, dispH: im.naturalHeight};
     }
     // 2. where it goes: from the sheet number, with the collar trimmed at the neatline
@@ -436,9 +474,14 @@
     vmap.attributionControl.setPrefix(false);
     // 1.3.2: the modern base map (OpenStreetMap street map by default, satellite as a toggle) is added by RIM_MAPTOOLS.
     const pane = vmap.createPane('sheet'); pane.style.zIndex = 350; pane.style.pointerEvents = 'none';
-    const Warp = OV.makeLayer(L), layer = new Warp(src, geo, {pane: 'sheet'}).addTo(vmap);
     const nl = pl.corners.map(c => geo.toLatLng(c[0], c[1]));
-    vmap.fitBounds(L.latLngBounds(nl), {padding: [12, 12]});
+    // Give the map its view first, so the warped sheet is added to a loaded map and its tiles are laid out for the real view.
+    // An era switch keeps the previous centre and zoom: apply that view here instead of fitting the sheet.
+    const jump0 = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
+    const ez0 = parseFloat(q.get('z'));
+    if (jump0 && Number.isFinite(ez0)) vmap.setView(jump0, Math.max(4, Math.min(18, ez0)), {animate: false});
+    else vmap.fitBounds(L.latLngBounds(nl), {padding: [12, 12]});
+    const Warp = OV.makeLayer(L), layer = new Warp(src, geo, {pane: 'sheet'}).addTo(vmap);
     const pinLayer = L.layerGroup().addTo(vmap);
     const drawPins = () => { pinLayer.clearLayers(); (store().pins || []).forEach(p => L.circleMarker(p.ll, {radius: 7, color: '#fff', weight: 2, fillColor: '#9c2a1b', fillOpacity: 1, interactive: false}).addTo(pinLayer));
       if (ovs.pend) L.circleMarker(geo.toLatLng(ovs.pend[0], ovs.pend[1]), {radius: 9, color: '#9c2a1b', weight: 3, fill: false, dashArray: '3 3', interactive: false}).addTo(pinLayer);

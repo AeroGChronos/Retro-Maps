@@ -31,7 +31,12 @@
     return {
       pick() { return 0; },
       level() { return {f, ts, w: src.dispW, h: src.dispH}; },
-      el(z, x, y, tw, th) { const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.backgroundImage = `url("${src.url}")`; d.style.backgroundSize = `${src.dispW}px ${src.dispH}px`; d.style.backgroundPosition = `${-x * ts}px ${-y * ts}px`; return d; },
+      // A real <img> (cropped by the tile box) instead of a CSS background-image: Android WebView often leaves
+      // background images on matrix3d-transformed, clip-path'ed divs unpainted until a gesture repaints the layer.
+      el(z, x, y, tw, th) { const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.overflow = 'hidden';
+        const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'sync'; i.src = src.url;
+        i.style.position = 'absolute'; i.style.left = `${-x * ts}px`; i.style.top = `${-y * ts}px`; i.style.width = `${src.dispW}px`; i.style.height = `${src.dispH}px`; i.style.maxWidth = 'none'; i.style.maxHeight = 'none';
+        d.appendChild(i); return d; },
     };
   }
 
@@ -67,7 +72,7 @@
         this.getPane().appendChild(this._el); this._update();
       },
       onRemove() { this._tiles.forEach(t => this._drop(t)); this._tiles.clear(); L.DomUtil.remove(this._el); this._el = null; },
-      _drop(t) { if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else t.el.style.backgroundImage = ''; t.el.remove(); },
+      _drop(t) { if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else { t.el.style.backgroundImage = ''; t.el.querySelectorAll('img').forEach(i => i.removeAttribute('src')); } t.el.remove(); },
       _anim(e) { if (!this._anchor) return; L.DomUtil.setTransform(this._el, this._map._latLngToNewLayerPoint(this._anchor, e.zoom, e.center), this._map.getZoomScale(e.zoom)); },
       _update() {
         const map = this._map, g = this._geo; if (!map || !this._el) return;
