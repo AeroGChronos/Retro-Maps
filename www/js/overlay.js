@@ -17,7 +17,7 @@
 
   // Source description → uniform "levels" of tiles.
   //  tiles: {kind:'tiles', url:'…/{z}/{x}_{y}.jpg', tileSize, maxZoom, width, height}
-  //  image: {kind:'image', url, width, height (full scan size), dispW, dispH (the downscaled picture)}
+  //  image: {kind:'image', url, width, height (full scan size), dispW, dispH (the downscaled picture), img (the decoded picture, Android)}
   function levels(src) {
     if (src.kind === 'tiles') {
       const Z = src.maxZoom;
@@ -31,9 +31,20 @@
     return {
       pick() { return 0; },
       level() { return {f, ts, w: src.dispW, h: src.dispH}; },
-      // A real <img> (cropped by the tile box) instead of a CSS background-image: Android WebView often leaves
-      // background images on matrix3d-transformed, clip-path'ed divs unpainted until a gesture repaints the layer.
-      el(z, x, y, tw, th) { const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.overflow = 'hidden';
+      // Android: a small <canvas> per tile with the cropped piece of the already decoded picture drawn into it. Android
+      // WebView leaves huge (up to 4096 px) <img> elements inside matrix3d-transformed, clip-path'ed tiles unpainted until
+      // a touch-drag repaints the layer; small canvases are rasterized like the basemap tiles, which show at once.
+      el(z, x, y, tw, th) {
+        if (src.img && src.img.naturalWidth) {
+          const c = document.createElement('canvas'); c.width = tw; c.height = th; c.style.width = tw + 'px'; c.style.height = th + 'px';
+          const ctx = c.getContext('2d');
+          // crop in the picture's own pixels (normally the picture is exactly dispW x dispH)
+          const kx = src.img.naturalWidth / src.dispW, ky = src.img.naturalHeight / src.dispH;
+          if (ctx) { try { ctx.drawImage(src.img, x * ts * kx, y * ts * ky, tw * kx, th * ky, 0, 0, tw, th); } catch (e) { /* not decoded: blank tile */ } }
+          return c;
+        }
+        // no decoded picture supplied: a real <img> (cropped by the tile box)
+        const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.overflow = 'hidden';
         const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'sync'; i.src = src.url;
         i.style.position = 'absolute'; i.style.left = `${-x * ts}px`; i.style.top = `${-y * ts}px`; i.style.width = `${src.dispW}px`; i.style.height = `${src.dispH}px`; i.style.maxWidth = 'none'; i.style.maxHeight = 'none';
         d.appendChild(i); return d; },
@@ -72,7 +83,7 @@
         this.getPane().appendChild(this._el); this._update();
       },
       onRemove() { this._tiles.forEach(t => this._drop(t)); this._tiles.clear(); L.DomUtil.remove(this._el); this._el = null; },
-      _drop(t) { if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else { t.el.style.backgroundImage = ''; t.el.querySelectorAll('img').forEach(i => i.removeAttribute('src')); } t.el.remove(); },
+      _drop(t) { if (t.el.tagName === 'CANVAS') { t.el.width = 0; t.el.height = 0; } else if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else { t.el.style.backgroundImage = ''; t.el.querySelectorAll('img').forEach(i => i.removeAttribute('src')); } t.el.remove(); },
       _anim(e) { if (!this._anchor) return; L.DomUtil.setTransform(this._el, this._map._latLngToNewLayerPoint(this._anchor, e.zoom, e.center), this._map.getZoomScale(e.zoom)); },
       _update() {
         const map = this._map, g = this._geo; if (!map || !this._el) return;

@@ -87,9 +87,10 @@ await page.waitForFunction(() => document.body.dataset.viewer, null, { timeout: 
 { const [w, h] = (await page.evaluate(() => document.body.dataset.viewer)).split('x').map(Number);
   ok('viewer opens full screen over the directory', await page.isVisible('#viewer') && (await page.$eval('#viewer', e => e.getBoundingClientRect().width)) >= 412);
   ok('viewer downsamples a 7000×5200 scan to ≤4096 on the long edge', Math.max(w, h) <= 4096 && Math.max(w, h) >= 3000, w + '×' + h);
-  const vb = await page.$eval('#vMap .leaflet-image-layer', e => e.getBoundingClientRect().width); ok('viewer fits the sheet to the screen width', vb > 100 && vb <= 420, Math.round(vb) + 'px');
+  const sheetW = () => page.evaluate(() => { const [w] = document.body.dataset.viewer.split('x').map(Number); return w * Math.pow(2, RIM.map().getZoom()); });
+  const vb = await sheetW(); ok('viewer fits the sheet to the screen width', vb > 100 && vb <= 420, Math.round(vb) + 'px');
   const z0 = await page.evaluate(() => 1); await page.dblclick('#vMap', { position: { x: 200, y: 300 } }); await settle(page, 700);
-  const vb2 = await page.$eval('#vMap .leaflet-image-layer', e => e.getBoundingClientRect().width); ok('double-tap zooms the sheet', vb2 > vb * 1.4, Math.round(vb) + ' → ' + Math.round(vb2) + 'px');
+  const vb2 = await sheetW(); ok('double-tap zooms the sheet', vb2 > vb * 1.4, Math.round(vb) + ' → ' + Math.round(vb2) + 'px');
   await shot(page, '05-viewer'); }
 await page.goBack(); await hashIs(page, /#\/sheet\//);
 await page.click('#saveBtn'); await page.waitForFunction(() => /Saved offline/.test(document.querySelector('#saveBtn').textContent), null, { timeout: 20000 });
@@ -122,7 +123,7 @@ await page.waitForSelector('#wiki[data-status]');
   await shot(page, '07-place-siliguri'); }
 /* tapping a covering sheet opens the viewer */
 await page.click('#cover .shr:has-text("78 B/6") >> nth=0'); await hashIs(page, /#\/view\//);
-await page.waitForFunction(() => document.body.dataset.viewer && document.querySelector('#vMap .leaflet-image-layer'), null, { timeout: 20000 });
+await page.waitForFunction(() => document.body.dataset.viewer && document.querySelector('#vMap canvas.rim-sheet-tile'), null, { timeout: 20000 });
 ok('tapping a sheet on the place page opens the zoomable viewer', await page.isVisible('#viewer'));
 await page.click('#vBack'); await hashIs(page, /#\/place\//);
 ok('back from the viewer returns to the place page', /Siliguri/.test(await text(page, 'h1')) && !(await page.isVisible('#viewer')));
@@ -447,6 +448,80 @@ await ctx.close();
   const xr = await w.evaluate(() => { const m = RIM.map(), mr = m.getContainer().getBoundingClientRect(), x = document.querySelector('#xhair').getBoundingClientRect(); return [x.left + x.width / 2 - mr.left, x.top + x.height / 2 - mr.top]; });
   ok('crosshair: Go to puts the spot under the crosshair, and the readout shows it', Math.hypot(gp[0] - xr[0], gp[1] - xr[1]) < 1 && same(parse(g.txt), g.under), `spot px ${gp.map(v => v.toFixed(1))}, crosshair px ${xr.map(v => v.toFixed(1))}, readout ${g.txt}`);
   await shot(w, '22-crosshair-readout');
+  await cctx.close();
+}
+
+/* ---------- 12b. 2.0.0-beta.2 (versionCode 15): Android sheet drawn as <canvas> tiles, painted on first load without a swipe ---------- */
+{
+  const cctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true, userAgent: UA });
+  await cctx.route(/tile\.openstreetmap\.org/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png' }));
+  await cctx.route(/tiles\.maps\.eox\.at/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png', headers: CORS }));
+  await cctx.route(/tiles\.openfreemap\.org/, r => r.continue());
+  await cctx.route(/upload\.wikimedia\.org|thumb\.wikimedia\.org/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png', headers: CORS }));
+  await cctx.route(/(zenodo\.org|maps\.lib\.utexas\.edu)\/.*\.jpg|zenodo\.org\/records\/.*\/files\//, r => r.fulfill({ status: 200, body: BIG, contentType: 'image/jpeg', headers: CORS }));
+  await cctx.route(/\.wikipedia\.org\//, r => r.fulfill({ status: 404, headers: CORS, contentType: 'application/json', body: '{}' }));
+  const c = await openApp(cctx);
+  const sid = await c.evaluate(() => { const s = RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s) && RIM.ST.isDownloaded(s.id)) || RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s)); return s.id; });
+  // save the sheet first so the viewer shows the downloaded copy, as on the phone
+  await c.evaluate(id => location.hash = '#/sheet/' + encodeURIComponent(id), sid); await settle(c, 800);
+  const saveBtn = c.locator('button:has-text("Save offline")').first();
+  if (await saveBtn.count()) { await saveBtn.click(); await c.waitForFunction(id => RIM.ST.isDownloaded(id), sid, { timeout: 30000 }).catch(() => {}); }
+  const downloaded = await c.evaluate(id => RIM.ST.isDownloaded(id), sid);
+
+  // plain viewer
+  await c.evaluate(id => location.hash = '#/view/' + encodeURIComponent(id), sid);
+  await c.waitForFunction(() => document.body.dataset.viewer && document.querySelectorAll('#vMap canvas.rim-sheet-tile').length > 0, null, { timeout: 30000 }).catch(() => {});
+  await settle(c, 1200);   // no pointer, touch or wheel input at all
+  const v = await c.evaluate(() => {
+    const cs = [...document.querySelectorAll('#vMap canvas.rim-sheet-tile')];
+    let painted = 0, opaque = 0, total = 0;
+    for (const cv of cs) { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) { total++; if (d[i] > 0) { opaque++; n++; } } if (n > 0) painted++; }
+    return { n: cs.length, painted, opaque, total, loaded: cs.filter(x => x.classList.contains('leaflet-tile-loaded')).length, imgs: document.querySelectorAll('#vMap .leaflet-image-layer').length,
+      sizes: [...new Set(cs.map(x => x.width + 'x' + x.height + '/' + x.style.width))] };
+  });
+  ok('plain viewer (downloaded sheet): drawn as small <canvas> tiles, no giant <img> overlay', downloaded && v.n > 0 && v.imgs === 0, JSON.stringify({ downloaded, n: v.n, imgs: v.imgs, sizes: v.sizes }));
+  ok('plain viewer: canvas tiles are marked loaded and hold sheet pixels on first load (no swipe)', v.painted > 0 && v.opaque > v.total * 0.3 && v.loaded === v.n, JSON.stringify({ painted: v.painted, n: v.n, loaded: v.loaded, opaque: v.opaque, total: v.total }));
+  // alignment: each screen point inside the sheet must show the colour of the same spot in the sheet picture
+  const al = await c.evaluate(async id => {
+    const m = RIM.map(), [w, h] = document.body.dataset.viewer.split('x').map(Number);
+    const u = await RIM.ST.localUrl(id); const im = new Image(); im.src = u; await im.decode();
+    const ref = document.createElement('canvas'); ref.width = w; ref.height = h; const rc = ref.getContext('2d'); rc.drawImage(im, 0, 0, w, h);
+    const cs = [...document.querySelectorAll('#vMap canvas.rim-sheet-tile')], mr = m.getContainer().getBoundingClientRect();
+    const pix = (cx, cy) => { for (const cv of cs) { const r = cv.getBoundingClientRect(); const x = cx + mr.left, y = cy + mr.top;
+        if (x >= r.left && x < r.right - 1 && y >= r.top && y < r.bottom - 1) { const px = Math.floor((x - r.left) / r.width * cv.width), py = Math.floor((y - r.top) / r.height * cv.height); return [...cv.getContext('2d').getImageData(px, py, 1, 1).data]; } } return null; };
+    let n = 0, bad = 0, worst = 0, varied = new Set();
+    for (let fy = 0.04; fy < 1; fy += 0.071) for (let fx = 0.04; fx < 1; fx += 0.067) {
+      const sx = fx * w, sy = fy * h, p = m.latLngToContainerPoint([-sy, sx]);
+      // average a small area of the reference to be tolerant of resampling
+      const e = [...rc.getImageData(Math.max(0, Math.round(sx) - 2), Math.max(0, Math.round(sy) - 2), 5, 5).data];
+      const avg = [0, 1, 2].map(k => { let t = 0, q = 0; for (let i = k; i < e.length; i += 4) { t += e[i]; q++; } return t / q; });
+      const g = pix(p.x, p.y); n++;
+      if (!g) { bad++; continue; }
+      const d = Math.max(...[0, 1, 2].map(k => Math.abs(g[k] - avg[k]))); worst = Math.max(worst, d); if (d > 40) bad++;
+      varied.add(avg.map(Math.round).join());
+    }
+    ref.width = ref.height = 0;
+    return { n, bad, worst: Math.round(worst), colours: varied.size, src: im.naturalWidth + 'x' + im.naturalHeight };
+  }, sid);
+  ok('plain viewer: canvas tiles show the sheet picture at the right place (sampled colours match the source)', al.n > 100 && al.bad <= al.n * 0.03 && al.colours >= 2, JSON.stringify(al));
+  await shot(c, '30-canvas-viewer');
+
+  // zoom in: tiles are re-created with sheet pixels
+  await c.evaluate(() => RIM.map().zoomIn(1, { animate: false })); await settle(c, 800);
+  const vz = await c.evaluate(() => { const cs = [...document.querySelectorAll('#vMap canvas.rim-sheet-tile')]; let painted = 0; for (const cv of cs) { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; for (let i = 3; i < d.length; i += 16) if (d[i] > 0) { painted++; break; } } return { n: cs.length, painted }; });
+  ok('plain viewer: after zooming the canvas tiles are redrawn with sheet pixels', vz.n > 0 && vz.painted > 0, JSON.stringify(vz));
+
+  // satellite overlay
+  await c.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await c.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
+  await settle(c, 1500);
+  const o = await c.evaluate(() => { const ts = [...document.querySelectorAll('.rim-warp .rim-wt')]; let painted = 0, canv = 0;
+    for (const t of ts) { if (t.tagName !== 'CANVAS') continue; canv++; const d = t.getContext('2d').getImageData(0, 0, t.width, t.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) { painted++; break; } }
+    return { n: ts.length, canv, painted, imgs: document.querySelectorAll('.rim-warp img').length, how: document.body.dataset.overlay }; });
+  ok('satellite overlay (downloaded sheet): warped tiles are <canvas> elements with sheet pixels on first load (no swipe)', o.n > 0 && o.canv === o.n && o.painted === o.n && o.imgs === 0, JSON.stringify(o));
+  await shot(c, '31-canvas-overlay');
+  await c.keyboard.press('Escape'); await settle(c, 400);
+  ok('canvas viewers: no page errors', c.errs.length === 0, c.errs.slice(0, 3).join(' | '));
   await cctx.close();
 }
 

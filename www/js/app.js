@@ -190,7 +190,32 @@
   const VIEW_MAX = 4096;
   function updVSave(s) { if (vCur && s.id === vCur.id) { const dl = ST.isDownloaded(s.id); $('#vSave').textContent = dl ? '✓ Saved' : '⬇ Save'; $('#vSave').classList.toggle('ok', dl); } }
   // Leaflet keeps finished tiles as <img> elements; blank them before removing the map so the web view can drop the decoded pixels.
-  function dropViewer() { if (!vmap) return; vmap.getContainer().querySelectorAll('img').forEach(i => { i.removeAttribute('src'); }); vmap.remove(); vmap = null; }
+  function dropViewer() { if (!vmap) return; vmap.getContainer().querySelectorAll('img').forEach(i => { i.removeAttribute('src'); });
+    vmap.getContainer().querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt').forEach(c => { c.width = 0; c.height = 0; }); vmap.remove(); vmap = null; }
+  // Android (2.0.0-beta.2): the plain viewer draws the decoded sheet into small 256 px <canvas> tiles instead of one giant
+  // (up to 4096 px) <img>. Android WebView leaves such a huge <img> inside Leaflet's transformed pane unpainted until a
+  // touch-drag; small canvases paint at once, like the basemap tiles.
+  // L.CRS.Simple at zoom 0: pixel (x, y) is latLng(-y, x), so the sheet (bounds [[-h, 0], [0, w]]) covers pixels [0, w] x [0, h].
+  // At zoom z the scale is 2^z, so tile (tx, ty) covers sheet pixels [tx*256/s, (tx+1)*256/s] x [ty*256/s, (ty+1)*256/s].
+  function sheetCanvasLayer(img, w, h, b) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), TS = 256;
+    const Layer = L.GridLayer.extend({
+      createTile(coords) {
+        const c = L.DomUtil.create('canvas', 'rim-sheet-tile');
+        c.width = Math.round(TS * dpr); c.height = Math.round(TS * dpr); c.style.width = TS + 'px'; c.style.height = TS + 'px';
+        const ctx = c.getContext('2d'); if (!ctx) return c;
+        ctx.scale(c.width / TS, c.height / TS);
+        const s = Math.pow(2, coords.z), x0 = coords.x * TS / s, y0 = coords.y * TS / s, x1 = (coords.x + 1) * TS / s, y1 = (coords.y + 1) * TS / s;
+        const ix0 = Math.max(0, x0), iy0 = Math.max(0, y0), ix1 = Math.min(w, x1), iy1 = Math.min(h, y1);
+        if (ix1 > ix0 && iy1 > iy0) {
+          try { ctx.drawImage(img, ix0, iy0, ix1 - ix0, iy1 - iy0, (ix0 - x0) * s, (iy0 - y0) * s, (ix1 - ix0) * s, (iy1 - iy0) * s); } catch (e) { /* not decoded */ }
+        }
+        L.DomUtil.addClass(c, 'leaflet-tile-loaded');
+        return c;
+      },
+    });
+    return new Layer({tileSize: TS, bounds: b, noWrap: true, updateWhenIdle: false, updateWhenZooming: false, minZoom: -6, maxZoom: 3});
+  }
   async function vView(parts) {
     const s = D.byId[parts[1]]; if (!s) return go('#/maps');
     page('<div class="empty">Opening…</div>');
@@ -212,7 +237,7 @@
       if (img.decode) { try { await img.decode(); } catch (e) { /* fall back to the loaded image */ } }
       if (mine.dead || !vmap) return;
       vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
-      const ov = L.imageOverlay(url, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
+      const ov = sheetCanvasLayer(img, w, h, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -275,11 +300,11 @@
       try {
         if (!el.clientWidth || !el.clientHeight) return;
         const mp = map.getPanes().mapPane;
-        map.panBy([1, 0], {animate: false, noMoveStart: true});
+        map.panBy([1, 0], {animate: false});
         requestAnimationFrame(() => {
           if (!alive()) return;
           try {
-            if (!touched && !map._animatingZoom) map.panBy([-1, 0], {animate: false, noMoveStart: true});
+            if (!touched && !map._animatingZoom) map.panBy([-1, 0], {animate: false});
             if (mp) { mp.style.willChange = 'transform'; void mp.offsetHeight; requestAnimationFrame(() => { try { mp.style.willChange = ''; } catch (e) {} }); }
             const sp = map.getPane && map.getPane('sheet');
             if (sp) { const o = sp.style.opacity; sp.style.opacity = o === '' ? '0.999' : o; void sp.offsetHeight; sp.style.opacity = o; }
@@ -442,10 +467,10 @@
     $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — over the modern map`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null; ovs.cn = null; ovs.margin = false;
     const mine = {dead: false};
-    cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
+    cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (src) src.img = null; if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
       $('#ovSwipe').classList.add('hidden'); $('#ovBar').classList.add('hidden'); V.classList.add('hidden'); V.classList.remove('ov'); };
     // 1. the scan: the Rust tile pyramid on the desktop, a downscaled copy elsewhere
-    let src;
+    let src = null;
     if (ST.tilesAvailable) {
       if (!ST.isDownloaded(s.id) && !state.online) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
       let t; try { t = await ST.tiles(s, (got, tot) => { if (!mine.dead) $('#vMsg').textContent = `Fetching ${s.no}: ${tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB'}`; }); }
@@ -461,7 +486,7 @@
       // Android WebView: decode the bitmap fully before the warped tiles use it
       if (im.decode) { try { await im.decode(); } catch (e) { /* fall back to the loaded image */ } }
       if (mine.dead) return;
-      src = {kind: 'image', url, width: im.naturalWidth, height: im.naturalHeight, dispW: im.naturalWidth, dispH: im.naturalHeight};
+      src = {kind: 'image', url, width: im.naturalWidth, height: im.naturalHeight, dispW: im.naturalWidth, dispH: im.naturalHeight, img: im};
     }
     // 2. where it goes: from the sheet number, with the collar trimmed at the neatline
     $('#vMsg').textContent = 'Finding the sheet border…';
