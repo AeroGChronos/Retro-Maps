@@ -71,7 +71,8 @@
       try {
         const l = await BM.streetLayer(ready); if (my !== baseSeq) return; baseLayer = l.addTo(map);
         ready();
-        setTimeout(ready, 250);   // fallback if the street map never reports a frame
+        setTimeout(ready, 250);   // fallbacks if the street map never reports a frame (ready ignores a replaced base map)
+        setTimeout(ready, 700);
       }
       catch (e) { if (my === baseSeq) { toast('Street map unavailable (' + (e && e.message || e) + '). Showing satellite.'); setBase('sat'); } }
     }

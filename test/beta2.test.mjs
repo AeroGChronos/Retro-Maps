@@ -120,10 +120,21 @@ ok('compositor kick moves the pane by 0.1 px in z and back on the next frame', /
 ok('compositor kick never shows a hidden sheet and stops when the viewer is closed', /hidden/.test(kick) && /!ovs\.on && !ovs\.cn/.test(kick) && /kickGuard\(\)/.test(kick));
 ok('the broken same-tick opacity nudge is gone', !/sp\.style\.opacity = o === '' \? '0\.999' : o/.test(app));
 ok('wakeMap runs the two-frame compositor kick', /kickSheetCompositor\(map, layer\);/.test(app));
-ok('overlay passes onBaseReady to the map tools', /onBaseReady: \(\) => \{ if \(!mine\.dead && vmap\) kickSheetCompositor\(vmap, layer\); \}/.test(app));
+ok('overlay passes onBaseReady to the map tools', /onBaseReady: \(\) => \{/.test(app) && /if \(mine\.dead \|\| !vmap\) return;\n\s+kickSheetCompositor\(vmap, layer\);/.test(app));
 ok('street layer reports MapLibre render, load and idle', /g\.once\('render', ready\)/.test(bm) && /g\.once\('load', ready\)/.test(bm) && /g\.once\('idle', ready\)/.test(bm));
 ok('map tools call onBaseReady after adding the street map, after 250 ms, and for satellite', /BM\.streetLayer\(ready\)/.test(mt) && /setTimeout\(ready, 250\)/.test(mt) && /satLayer\.addTo\(map\); ready\(\);/.test(mt));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 16)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 16/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+ok('version is 2.0.0-beta.2 (versionCode 17)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 17/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+// 10. versionCode 17: no dropped compositor kicks, earlier street-map readiness, wake-ups through 500–2000 ms
+const wake = app.slice(app.indexOf('function wakeMap'), app.indexOf('let kickRestore'));
+ok('a compositor kick during an in-flight kick is queued, not dropped', /if \(pending\) \{ kickQueued\.set\(pane, \{map, layer\}\); return; \}/.test(kick) && !/if \(pending\) return;/.test(kick));
+ok('the queued compositor kick runs once on the next animation frame after the restore', /const again = kickQueued\.get\(pane\);/.test(kick) && /kickQueued\.delete\(pane\); requestAnimationFrame\(\(\) => kickSheetCompositor\(again\.map, again\.layer\)\)/.test(kick));
+ok('wakeMap kicks when the sheet layer finishes loading, and unhooks it on stop', /layer\.on\('load', onLayerLoad\)/.test(wake) && /if \(alive\(\)\) \{ kick\(\); kickSheetCompositor\(map, layer\); \}/.test(wake) && /layer\.off\('load', onLayerLoad\)/.test(wake));
+ok('wakeMap keeps nudging at 900 ms and 1500 ms and stops at 3200 ms', /\}, 900\)\);/.test(wake) && /\}, 1500\)\);/.test(wake) && /setTimeout\(stop, 3200\)/.test(wake) && /\}, 150\)\);/.test(wake) && /\}, 450\)\);/.test(wake));
+ok('wakeMap still stops nudging on user touch, pointer, wheel or key', /const mark = \(\) => \{ touched = true; viewerTouched = true; \}/.test(wake) && /if \(touched \|\| map\._animatingZoom \|\| !map\._loaded\) return;/.test(wake));
+ok('street layer reports the first loaded source data and style data', /g\.on\('sourcedata', onSource\)/.test(bm) && /if \(e && e\.isSourceLoaded\) \{ g\.off\('sourcedata', onSource\); ready\(\); \}/.test(bm) && /g\.once\('styledata', ready\)/.test(bm));
+ok('street layer still reports MapLibre render, load and idle', /g\.once\('render', ready\)/.test(bm) && /g\.once\('load', ready\)/.test(bm) && /g\.once\('idle', ready\)/.test(bm));
+ok('map tools add a 700 ms fallback that ignores a replaced base map', /setTimeout\(ready, 700\)/.test(mt) && /const ready = \(\) => \{ if \(my === baseSeq/.test(mt));
+ok('onBaseReady pans 1 px and back only before the user interacts', /if \(viewerTouched \|\| map\._animatingZoom \|\| !map\._loaded\) return;/.test(app) && /map\.panBy\(\[1, 0\], \{animate: false\}\);/.test(app) && /if \(vmap === map && !viewerTouched && !map\._animatingZoom\) map\.panBy\(\[-1, 0\], \{animate: false\}\);/.test(app));
 done();

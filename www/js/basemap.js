@@ -97,7 +97,8 @@
     return streetReady;
   }
   const L_hasPlugin = () => !!(G.L && G.L.maplibreGL);
-  // onReady (optional): called when the street map is added and at its first rendered frame, its load and its idle,
+  // onReady (optional): called when the street map is added, at its first rendered frame, its style data, its first loaded
+  // source data (first vector tile batch, well before idle), its load and its idle,
   // so the overlay can re-layer the old sheet above the WebGL canvas that appears asynchronously.
   async function streetLayer(onReady) {
     const style = await prepareMaplibre();
@@ -109,7 +110,12 @@
       const g = l.getMaplibreMap && l.getMaplibreMap();
       if (g) {
         g.on('error', e => { if (G.RIM_DEBUG) console.warn('street map:', e && e.error); });
-        if (typeof onReady === 'function') { g.once('render', ready); g.once('load', ready); g.once('idle', ready); }
+        if (typeof onReady === 'function') {
+          g.once('render', ready); g.once('load', ready); g.once('idle', ready); g.once('styledata', ready);
+          // first source data that is fully loaded: the first vector tile batch is ready (typically 300–700 ms), long before idle
+          const onSource = e => { if (e && e.isSourceLoaded) { g.off('sourcedata', onSource); ready(); } };
+          g.on('sourcedata', onSource);
+        }
       }
       ready();
     });

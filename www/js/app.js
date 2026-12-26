@@ -273,16 +273,21 @@
   // Leaflet caches the container size when the map is made. If the viewer (or its bars) is laid out a frame later, or the
   // WebView has not painted yet, the cached size is stale/zero and neither the base map nor the warped sheet tiles are
   // drawn until a touch/drag causes a move. Re-measure after layout and redraw the overlay without needing a gesture.
+  let viewerTouched = false;   // set by wakeMap once the user touches, clicks, scrolls or presses a key in the open viewer
   function wakeMap(map, layer) {
     if (!map) return;
     const el = map.getContainer();
     let touched = false, done = false, ro = null;
+    viewerTouched = false;
     const timers = [];
-    const mark = () => { touched = true; };
+    const mark = () => { touched = true; viewerTouched = true; };
     const evs = ['pointerdown', 'touchstart', 'mousedown', 'wheel', 'keydown'];
     evs.forEach(t => el.addEventListener(t, mark, {passive: true, capture: true}));
     const alive = () => !!vmap && vmap === map && !!el.isConnected;
-    const stop = () => { if (done) return; done = true; timers.forEach(clearTimeout); evs.forEach(t => el.removeEventListener(t, mark, {capture: true})); try { if (ro) ro.disconnect(); } catch (e) {} };
+    // the sheet layer finishing its own load (image tiles) is another moment the compositor may need a kick
+    const onLayerLoad = () => { if (alive()) { kick(); kickSheetCompositor(map, layer); } };
+    if (layer && typeof layer.on === 'function') layer.on('load', onLayerLoad);
+    const stop = () => { if (done) return; done = true; timers.forEach(clearTimeout); evs.forEach(t => el.removeEventListener(t, mark, {capture: true})); try { if (ro) ro.disconnect(); } catch (e) {} try { if (layer && typeof layer.off === 'function') layer.off('load', onLayerLoad); } catch (e) {} };
     // re-measure (invalidateSize does nothing when the cached size is already right) and redraw the sheet layer
     const kick = () => {
       if (!alive()) { stop(); return; }
@@ -314,7 +319,10 @@
     requestAnimationFrame(() => { kick(); requestAnimationFrame(() => { kick(); nudge(); }); });
     timers.push(setTimeout(() => { kick(); nudge(); }, 150));
     timers.push(setTimeout(() => { kick(); nudge(); }, 450));
-    timers.push(setTimeout(stop, 2600));
+    // keep nudging through 500–2000 ms, when MapLibre GL / image tiles finish rendering on a phone (idle can take 2–4 s)
+    timers.push(setTimeout(() => { kick(); nudge(); }, 900));
+    timers.push(setTimeout(() => { kick(); nudge(); }, 1500));
+    timers.push(setTimeout(stop, 3200));
     if (window.ResizeObserver) { ro = new ResizeObserver(() => kick()); ro.observe(el); }
   }
 
@@ -326,6 +334,7 @@
   let kickRestore = null;   // overlay: () => paint(), so the opacity always returns to what the user chose
   let kickGuard = null;     // overlay: () => true when the kick must not touch the sheet (viewer closed)
   const kickPending = new WeakMap();
+  const kickQueued = new WeakMap();   // a kick asked for while one is in flight: run once more after it restores
   function kickSheetCompositor(map, layer) {
     if (!map || !vmap || vmap !== map) return;
     if (kickGuard && kickGuard()) return;
@@ -336,7 +345,7 @@
     pane.style.isolation = 'isolate';
     pane.style.willChange = 'transform, opacity';
     const pending = kickPending.get(pane);
-    if (pending) return;   // a kick is already in flight; it restores on the next frame
+    if (pending) { kickQueued.set(pane, {map, layer}); return; }   // in flight: queue one follow-up instead of dropping it
     const hidden = !!sheet && (pane.style.opacity === '0' || (!ovs.on && !ovs.cn));
     const before = pane.style.opacity;
     if (!hidden) {
@@ -355,6 +364,8 @@
         else if (!hidden) pane.style.opacity = before;
         if (layer && typeof layer.redraw === 'function') layer.redraw();
       } catch (e) { /* map removed */ }
+      const again = kickQueued.get(pane);
+      if (again) { kickQueued.delete(pane); requestAnimationFrame(() => kickSheetCompositor(again.map, again.layer)); }
     });
   }
 
@@ -664,10 +675,26 @@
     // 1.3.2 tools
     const MT = window.RIM_MAPTOOLS;
     const jump = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
+    viewerTouched = false;   // a new overlay: satellite reports ready synchronously, before wakeMap runs
     const tools = MT ? MT.attach({
       map: vmap, sheet: s, src, pane, toast, jump,
       // the street map (MapLibre GL) is mounted asynchronously after the sheet: re-layer the sheet when it is ready
-      onBaseReady: () => { if (!mine.dead && vmap) kickSheetCompositor(vmap, layer); },
+      onBaseReady: () => {
+        if (mine.dead || !vmap) return;
+        kickSheetCompositor(vmap, layer);
+        // a swipe pops the sheet up instantly: mimic it with a 1 px pan and back, only while the user has not interacted
+        const map = vmap;
+        if (viewerTouched || map._animatingZoom || !map._loaded) return;
+        try {
+          map.panBy([1, 0], {animate: false});
+          requestAnimationFrame(() => {
+            try {
+              if (vmap === map && !viewerTouched && !map._animatingZoom) map.panBy([-1, 0], {animate: false});
+              if (vmap === map && !mine.dead) kickSheetCompositor(map, layer);
+            } catch (e) { /* map removed */ }
+          });
+        } catch (e) { /* map removed */ }
+      },
       // typical placement error before pins: one-inch SoI sheets are drawn 4× larger than AMS ones
       baseErr: !pl.found ? 1000 : s.src === 'soi-1' ? 100 : s.src === 'soi-h' ? 150 : s.src === 'soi-m' ? 800 : 300,
       geo: () => geo,
