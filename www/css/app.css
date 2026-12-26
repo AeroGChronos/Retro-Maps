@@ -91,6 +91,11 @@ table.kv td:first-child{color:var(--mute);width:34%}
 .ovbar input[type=range]{width:140px;accent-color:var(--brass)}
 #vMap{position:relative}
 .rim-warp{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}
+/* 2.0.0-beta.2 (versionCode 16): give the base-map pane and the sheet pane their own isolated GPU layers, so the
+   MapLibre GL canvas mounted later inside the tile pane cannot cover the sheet pane until a touch rebuilds the layers. */
+#vMap .leaflet-tile-pane{isolation:isolate;transform:translate3d(0,0,0)}
+#vMap .leaflet-sheet-pane{isolation:isolate;transform:translate3d(0,0,0);will-change:transform,opacity}
+#vMap .leaflet-gl-layer{z-index:0}
 .rim-warp .rim-wt{position:absolute;left:var(--m,0);top:var(--m,0);will-change:transform;transform-origin:0 0;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none;backface-visibility:hidden;outline:1px solid transparent}
 #ovSwipe{position:absolute;z-index:800;top:0;bottom:0;left:50%;width:44px;margin-left:-22px;cursor:ew-resize;touch-action:none}
 #ovSwipe i{position:absolute;left:21px;top:0;bottom:0;width:3px;background:#fff;box-shadow:0 0 4px #000}

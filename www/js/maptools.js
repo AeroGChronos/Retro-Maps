@@ -66,8 +66,13 @@
       $('#bmStreet').classList.toggle('on', kind === 'street'); $('#bmSat').classList.toggle('on', kind === 'sat');
       const my = ++baseSeq;
       if (baseLayer) { map.removeLayer(baseLayer); baseLayer = null; }
-      if (kind === 'sat') { baseLayer = satLayer.addTo(map); return; }
-      try { const l = await BM.streetLayer(); if (my !== baseSeq) return; baseLayer = l.addTo(map); }
+      const ready = () => { if (my === baseSeq && typeof ctx.onBaseReady === 'function') { try { ctx.onBaseReady(kind); } catch (e) { /* viewer closed */ } } };
+      if (kind === 'sat') { baseLayer = satLayer.addTo(map); ready(); return; }
+      try {
+        const l = await BM.streetLayer(ready); if (my !== baseSeq) return; baseLayer = l.addTo(map);
+        ready();
+        setTimeout(ready, 250);   // fallback if the street map never reports a frame
+      }
       catch (e) { if (my === baseSeq) { toast('Street map unavailable (' + (e && e.message || e) + '). Showing satellite.'); setBase('sat'); } }
     }
     $('#bmStreet').onclick = () => setBase('street'); $('#bmSat').onclick = () => setBase('sat');

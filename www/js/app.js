@@ -306,9 +306,7 @@
           try {
             if (!touched && !map._animatingZoom) map.panBy([-1, 0], {animate: false});
             if (mp) { mp.style.willChange = 'transform'; void mp.offsetHeight; requestAnimationFrame(() => { try { mp.style.willChange = ''; } catch (e) {} }); }
-            const sp = map.getPane && map.getPane('sheet');
-            if (sp) { const o = sp.style.opacity; sp.style.opacity = o === '' ? '0.999' : o; void sp.offsetHeight; sp.style.opacity = o; }
-            if (layer && typeof layer.redraw === 'function') layer.redraw();
+            kickSheetCompositor(map, layer);
           } catch (e) { /* map removed */ }
         });
       } catch (e) { /* map removed */ }
@@ -318,6 +316,46 @@
     timers.push(setTimeout(() => { kick(); nudge(); }, 450));
     timers.push(setTimeout(stop, 2600));
     if (window.ResizeObserver) { ro = new ResizeObserver(() => kick()); ro.observe(el); }
+  }
+
+  // 2.0.0-beta.2 (versionCode 16): real two-frame compositor kick for the sheet.
+  // The old nudge wrote the pane opacity and put it back in the same JS tick, which Blink optimises away, and when the
+  // opacity was already 0.75 it wrote 0.75 -> 0.75 (a no-op). Here the sheet pane gets its own GPU layer, its opacity is
+  // changed by 0.002 and its transform by 0.1 px, and both are restored on the NEXT animation frame, so the compositor
+  // really sees a change and re-layers the sheet above the MapLibre GL canvas that was mounted after it.
+  let kickRestore = null;   // overlay: () => paint(), so the opacity always returns to what the user chose
+  let kickGuard = null;     // overlay: () => true when the kick must not touch the sheet (viewer closed)
+  const kickPending = new WeakMap();
+  function kickSheetCompositor(map, layer) {
+    if (!map || !vmap || vmap !== map) return;
+    if (kickGuard && kickGuard()) return;
+    const panes = map.getPanes();
+    const sheet = map.getPane && map.getPane('sheet');
+    const pane = sheet || panes.tilePane;
+    if (!pane) return;
+    pane.style.isolation = 'isolate';
+    pane.style.willChange = 'transform, opacity';
+    const pending = kickPending.get(pane);
+    if (pending) return;   // a kick is already in flight; it restores on the next frame
+    const hidden = !!sheet && (pane.style.opacity === '0' || (!ovs.on && !ovs.cn));
+    const before = pane.style.opacity;
+    if (!hidden) {
+      const cur = before === '' ? 1 : parseFloat(before);
+      if (cur >= 0.01) pane.style.opacity = String(Math.max(0.001, Math.round((cur - 0.002) * 1000) / 1000));
+    }
+    pane.style.transform = 'translate3d(0, 0, 0.1px)';
+    kickPending.set(pane, true);
+    requestAnimationFrame(() => {
+      kickPending.delete(pane);
+      try {
+        if (!pane.isConnected || !vmap || vmap !== map || (kickGuard && kickGuard())) { if (!sheet) pane.style.opacity = before; return; }
+        pane.style.transform = 'translate3d(0, 0, 0)';
+        if (sheet && kickRestore) kickRestore();
+        else if (!sheet) pane.style.opacity = before;
+        else if (!hidden) pane.style.opacity = before;
+        if (layer && typeof layer.redraw === 'function') layer.redraw();
+      } catch (e) { /* map removed */ }
+    });
   }
 
   const scaleShort = sc => { const m = /1\s*:\s*([\d,]+)/.exec(String(sc || '')); if (!m) return String(sc || ''); const n = +m[1].replace(/,/g, ''); return n >= 1000 ? '1:' + Math.round(n / 1000) + 'k' : '1:' + n; };
@@ -467,7 +505,8 @@
     $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — over the modern map`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null; ovs.cn = null; ovs.margin = false;
     const mine = {dead: false};
-    cleanup = () => { mine.dead = true; ovApi = null; dropViewer(); if (src) src.img = null; if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
+    kickRestore = null; kickGuard = () => mine.dead;
+    cleanup = () => { mine.dead = true; kickRestore = null; kickGuard = null; ovApi = null; dropViewer(); if (src) src.img = null; if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; delete document.body.dataset.overlay;
       $('#ovSwipe').classList.add('hidden'); $('#ovBar').classList.add('hidden'); V.classList.add('hidden'); V.classList.remove('ov'); };
     // 1. the scan: the Rust tile pyramid on the desktop, a downscaled copy elsewhere
     let src = null;
@@ -498,10 +537,12 @@
     vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false});
     vmap.attributionControl.setPrefix(false);
     // 1.3.2: the modern base map (OpenStreetMap street map by default, satellite as a toggle) is added by RIM_MAPTOOLS.
-    const pane = vmap.createPane('sheet'); pane.style.zIndex = 350; pane.style.pointerEvents = 'none';
+    const pane = vmap.createPane('sheet'); pane.style.zIndex = '350'; pane.style.pointerEvents = 'none'; pane.style.transform = 'translate3d(0, 0, 0)'; pane.style.willChange = 'transform, opacity'; pane.style.isolation = 'isolate';
     const nl = pl.corners.map(c => geo.toLatLng(c[0], c[1]));
     // Give the map its view first, so the warped sheet is added to a loaded map and its tiles are laid out for the real view.
     // An era switch keeps the previous centre and zoom: apply that view here instead of fitting the sheet.
+    // Lay the tool and coordinate bars out before fitting, so the map is fitted to its final size.
+    $('#toolBar').classList.remove('hidden'); $('#coordBox').classList.remove('hidden');
     const jump0 = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
     const ez0 = parseFloat(q.get('z'));
     if (jump0 && Number.isFinite(ez0)) vmap.setView(jump0, Math.max(4, Math.min(18, ez0)), {animate: false});
@@ -618,12 +659,15 @@
       dragSwipe(fx) { ovs.sx = Math.min(0.98, Math.max(0.02, fx)); clip(); },
     };
     paint(); hint(); drawPins();
+    kickRestore = () => { if (!mine.dead) paint(); };
     document.body.dataset.viewer = W + 'x' + src.height; document.body.dataset.overlay = pl.manual ? 'manual' : pl.found ? 'neatline' : 'approx';
     // 1.3.2 tools
     const MT = window.RIM_MAPTOOLS;
     const jump = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
     const tools = MT ? MT.attach({
       map: vmap, sheet: s, src, pane, toast, jump,
+      // the street map (MapLibre GL) is mounted asynchronously after the sheet: re-layer the sheet when it is ready
+      onBaseReady: () => { if (!mine.dead && vmap) kickSheetCompositor(vmap, layer); },
       // typical placement error before pins: one-inch SoI sheets are drawn 4× larger than AMS ones
       baseErr: !pl.found ? 1000 : s.src === 'soi-1' ? 100 : s.src === 'soi-h' ? 150 : s.src === 'soi-m' ? 800 : 300,
       geo: () => geo,
@@ -648,6 +692,9 @@
     if (jump && Number.isFinite(ez)) vmap.setView(jump, Math.max(4, Math.min(18, ez)), {animate: false});
     fillEraSelect(s);
     vmap.on('moveend', () => fillEraSelect(s));
+    // the bars and tools are laid out now: re-measure once, then wake the compositor
+    try { vmap.invalidateSize({animate: false, pan: false}); } catch (e) { /* ignore */ }
+    kickSheetCompositor(vmap, layer);
     wakeMap(vmap, layer);
   }
   $('#ovOn').onclick = () => ovApi && ovApi.toggle();

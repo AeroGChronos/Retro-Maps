@@ -97,12 +97,22 @@
     return streetReady;
   }
   const L_hasPlugin = () => !!(G.L && G.L.maplibreGL);
-  async function streetLayer() {
+  // onReady (optional): called when the street map is added and at its first rendered frame, its load and its idle,
+  // so the overlay can re-layer the old sheet above the WebGL canvas that appears asynchronously.
+  async function streetLayer(onReady) {
     const style = await prepareMaplibre();
     const l = G.L.maplibreGL({style, interactive: false, attributionControl: {customAttribution: STREET_ATTR}, pane: 'tilePane'});
+    const ready = () => { if (typeof onReady === 'function') { try { onReady(); } catch (e) { /* viewer closed */ } } };
     // A tile that fails or is cancelled (offline, or the page changed while it loaded) is not an app error:
     // MapLibre would otherwise print it with console.error. The map simply stays blank there.
-    l.on('add', () => { const g = l.getMaplibreMap && l.getMaplibreMap(); if (g) g.on('error', e => { if (G.RIM_DEBUG) console.warn('street map:', e && e.error); }); });
+    l.on('add', () => {
+      const g = l.getMaplibreMap && l.getMaplibreMap();
+      if (g) {
+        g.on('error', e => { if (G.RIM_DEBUG) console.warn('street map:', e && e.error); });
+        if (typeof onReady === 'function') { g.once('render', ready); g.once('load', ready); g.once('idle', ready); }
+      }
+      ready();
+    });
     return l;
   }
 

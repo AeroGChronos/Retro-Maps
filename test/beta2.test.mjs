@@ -108,5 +108,22 @@ ok('viewers wake the WebView compositor with a 1 px pan round-trip (wakeMap)', /
 ok('viewers re-measure and redraw after layout (wakeMap)', (app.match(/wakeMap\(vmap/g) || []).length >= 3 && /invalidateSize\(\{animate: false, pan: false\}\)/.test(app));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 15)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 15/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+// 9. versionCode 16: isolated GPU layers for the base-map pane and the sheet pane, two-frame compositor kick
+const bm = fs.readFileSync('www/js/basemap.js', 'utf8'), mt = fs.readFileSync('www/js/maptools.js', 'utf8');
+ok('CSS isolates the tile pane and the sheet pane on their own GPU layers', /#vMap \.leaflet-tile-pane\{isolation:isolate;transform:translate3d\(0,0,0\)\}/.test(css) && /#vMap \.leaflet-sheet-pane\{isolation:isolate;transform:translate3d\(0,0,0\);will-change:transform,opacity\}/.test(css));
+ok('CSS keeps the MapLibre GL layer inside the tile pane stacking context', /#vMap \.leaflet-gl-layer\{z-index:0\}/.test(css));
+ok('overlay sheet pane gets z-index 350 and its own GPU layer', /pane\.style\.zIndex = '350'/.test(app) && /pane\.style\.transform = 'translate3d\(0, 0, 0\)'/.test(app) && /pane\.style\.willChange = 'transform, opacity'/.test(app));
+ok('overlay lays out the tool and coordinate bars before fitting the sheet', app.indexOf("$('#toolBar').classList.remove('hidden'); $('#coordBox').classList.remove('hidden');\n    const jump0") > 0);
+const kick = app.slice(app.indexOf('function kickSheetCompositor'), app.indexOf('const scaleShort'));
+ok('compositor kick changes opacity by 0.002 and restores it on the next animation frame', /cur - 0\.002/.test(kick) && /requestAnimationFrame\(\(\) => \{/.test(kick) && /kickRestore\(\)/.test(kick));
+ok('compositor kick moves the pane by 0.1 px in z and back on the next frame', /translate3d\(0, 0, 0\.1px\)/.test(kick) && /pane\.style\.transform = 'translate3d\(0, 0, 0\)'/.test(kick));
+ok('compositor kick never shows a hidden sheet and stops when the viewer is closed', /hidden/.test(kick) && /!ovs\.on && !ovs\.cn/.test(kick) && /kickGuard\(\)/.test(kick));
+ok('the broken same-tick opacity nudge is gone', !/sp\.style\.opacity = o === '' \? '0\.999' : o/.test(app));
+ok('wakeMap runs the two-frame compositor kick', /kickSheetCompositor\(map, layer\);/.test(app));
+ok('overlay passes onBaseReady to the map tools', /onBaseReady: \(\) => \{ if \(!mine\.dead && vmap\) kickSheetCompositor\(vmap, layer\); \}/.test(app));
+ok('street layer reports MapLibre render, load and idle', /g\.once\('render', ready\)/.test(bm) && /g\.once\('load', ready\)/.test(bm) && /g\.once\('idle', ready\)/.test(bm));
+ok('map tools call onBaseReady after adding the street map, after 250 ms, and for satellite', /BM\.streetLayer\(ready\)/.test(mt) && /setTimeout\(ready, 250\)/.test(mt) && /satLayer\.addTo\(map\); ready\(\);/.test(mt));
+
+// 8. version
+ok('version is 2.0.0-beta.2 (versionCode 16)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 16/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
 done();

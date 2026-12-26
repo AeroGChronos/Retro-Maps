@@ -525,6 +525,81 @@ await ctx.close();
   await cctx.close();
 }
 
+/* ---------- 12c. 2.0.0-beta.2 (versionCode 16): isolated pane layers, MapLibre-ready compositor kick, sheet painted with zero input ---------- */
+{
+  const cctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true, userAgent: UA });
+  await cctx.route(/tile\.openstreetmap\.org/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png' }));
+  await cctx.route(/tiles\.maps\.eox\.at/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png', headers: CORS }));
+  await cctx.route(/tiles\.openfreemap\.org/, r => r.continue());
+  await cctx.route(/upload\.wikimedia\.org|thumb\.wikimedia\.org/, r => r.fulfill({ status: 200, body: PNG, contentType: 'image/png', headers: CORS }));
+  await cctx.route(/(zenodo\.org|maps\.lib\.utexas\.edu)\/.*\.jpg|zenodo\.org\/records\/.*\/files\//, r => r.fulfill({ status: 200, body: BIG, contentType: 'image/jpeg', headers: CORS }));
+  await cctx.route(/\.wikipedia\.org\//, r => r.fulfill({ status: 404, headers: CORS, contentType: 'application/json', body: '{}' }));
+  const c = await openApp(cctx);
+  const sid = await c.evaluate(() => { const s = RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s) && RIM.ST.isDownloaded(s.id)) || RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s)); return s.id; });
+  await c.evaluate(id => location.hash = '#/sheet/' + encodeURIComponent(id), sid); await settle(c, 800);
+  const saveBtn = c.locator('button:has-text("Save offline")').first();
+  if (await saveBtn.count()) { await saveBtn.click(); await c.waitForFunction(id => RIM.ST.isDownloaded(id), sid, { timeout: 30000 }).catch(() => {}); }
+
+  // composited pixels of the map area (what is actually on screen), decoded from a screenshot
+  const { execFileSync } = await import('node:child_process');
+  const screenStats = async () => {
+    const box = await c.evaluate(() => { const r = document.querySelector('#vMap').getBoundingClientRect(); return { x: r.left + r.width * 0.2, y: r.top + r.height * 0.25, width: r.width * 0.6, height: r.height * 0.5 }; });
+    const buf = await c.screenshot({ clip: box });
+    const out = execFileSync('python3', ['-c', 'import sys,io,collections\nfrom PIL import Image\nim=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB")\npx=list(im.getdata())\ncnt=collections.Counter(px)\nsepia=sum(1 for r,g,b in px if r>g>b and r-b>18)\nprint(len(cnt), round(sepia/len(px),3))'], { input: buf }).toString().trim().split(' ');
+    return { colours: +out[0], sepia: +out[1] };
+  };
+
+  // plain viewer, zero input
+  await c.evaluate(id => location.hash = '#/view/' + encodeURIComponent(id), sid);
+  await c.waitForFunction(() => document.body.dataset.viewer && document.querySelectorAll('#vMap canvas.rim-sheet-tile').length > 0, null, { timeout: 30000 }).catch(() => {});
+  await settle(c, 1500);
+  const vs = await screenStats();
+  ok('plain viewer: the downloaded sheet is on screen with zero user input', vs.colours > 50 && vs.sepia > 0.3, JSON.stringify(vs));
+
+  // overlay, zero input
+  await c.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await c.waitForFunction(() => !!document.body.dataset.overlay && !!document.querySelector('#vMap .leaflet-gl-layer canvas'), null, { timeout: 30000 }).catch(() => {});
+  await settle(c, 2500);
+  const panes = await c.evaluate(() => {
+    const tp = document.querySelector('#vMap .leaflet-tile-pane'), sp = document.querySelector('#vMap .leaflet-sheet-pane'), gl = document.querySelector('#vMap .leaflet-gl-layer');
+    const cs = e => { const s = getComputedStyle(e); return { iso: s.isolation, tf: s.transform, z: s.zIndex, op: e.style.opacity }; };
+    return { tp: tp && cs(tp), sp: sp && cs(sp), gl: gl && cs(gl), glInTile: !!(gl && tp && tp.contains(gl)) };
+  });
+  const layered = p => p && p.iso === 'isolate' && /^matrix/.test(p.tf);
+  ok('overlay: tile pane and sheet pane are isolated GPU layers', layered(panes.tp) && layered(panes.sp), JSON.stringify(panes));
+  ok('overlay: MapLibre GL layer sits inside the tile pane at z-index 0', panes.glInTile && panes.gl && panes.gl.z === '0', JSON.stringify(panes.gl));
+  ok('overlay: sheet pane stays at z-index 350 above the base map', panes.sp && panes.sp.z === '350', JSON.stringify(panes.sp));
+  const os = await screenStats();
+  ok('overlay: the downloaded sheet is on screen over the street map with zero user input', os.colours > 50 && os.sepia > 0.2, JSON.stringify(os));
+  const opBefore = panes.sp && panes.sp.op;
+
+  // switching base maps fires the ready hook; opacity returns to the chosen value and the pane transform is back to identity
+  await c.click('#bmSat'); await settle(c, 1200);
+  await c.click('#bmStreet'); await settle(c, 2500);
+  const after = await c.evaluate(() => { const sp = document.querySelector('#vMap .leaflet-sheet-pane'); return { op: sp.style.opacity, tf: sp.style.transform, slider: document.querySelector('#ovOp').value }; });
+  ok('overlay: after base-map switches the sheet opacity is back to the slider value', after.op === opBefore && Math.abs(parseFloat(after.op) - after.slider / 100) < 0.001, JSON.stringify({ opBefore, after }));
+  ok('overlay: sheet pane transform is restored after the compositor kick', /^(translate3d\(0px, 0px, 0px\)|matrix\(1, 0, 0, 1, 0, 0\)|matrix3d\(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1\)|none)$/.test(after.tf), after.tf);
+
+  // hidden sheet stays hidden through the kick
+  await c.keyboard.press('o'); await settle(c, 300);
+  await c.click('#bmSat'); await settle(c, 1000);
+  await c.click('#bmStreet'); await settle(c, 2500);
+  const hid = await c.evaluate(() => document.querySelector('#vMap .leaflet-sheet-pane').style.opacity);
+  ok('overlay: a hidden sheet (Sheet off) stays hidden through base-map switches and compositor kicks', hid === '0', hid);
+  await c.keyboard.press('o'); await settle(c, 400);
+  const shown = await c.evaluate(() => document.querySelector('#vMap .leaflet-sheet-pane').style.opacity);
+  ok('overlay: turning the sheet back on restores its opacity', parseFloat(shown) > 0.05, shown);
+
+  // user opacity change is respected
+  await c.evaluate(() => { const r = document.querySelector('#ovOp'); r.value = 40; r.dispatchEvent(new Event('input', { bubbles: true })); });
+  await c.click('#bmSat'); await settle(c, 1500);
+  const uo = await c.evaluate(() => document.querySelector('#vMap .leaflet-sheet-pane').style.opacity);
+  ok('overlay: a user opacity change is kept after the compositor kick', Math.abs(parseFloat(uo) - 0.4) < 0.001, uo);
+  await c.keyboard.press('Escape'); await settle(c, 400);
+  ok('pane layering: no page errors', c.errs.length === 0, c.errs.slice(0, 3).join(' | '));
+  await cctx.close();
+}
+
 /* ---------- 13. LIVE Wikipedia from the browser (real CORS, real REST summary; no mocks) ---------- */
 if (!process.env.NO_LIVE) {
   const live = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: UA });
