@@ -125,13 +125,6 @@ public class ModelManagerPlugin extends Plugin {
     private static final String OCR_HF_BASE =
             "https://huggingface.co/ml-resources/RapidOCR/resolve/9e3e86b140e395f7cc8fd546e809def4c7a45ff4/";
 
-    /**
-     * Pinned upstream Git LFS SHA-256 (lfs.oid from the Hugging Face API
-     * /api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main).
-     */
-    static final String LLM_15B_SHA256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e";
-    // Qwen3-4B-Instruct-2507 Q4_K_M (2.0.0-beta.2): lfs.oid from /api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF (Apache-2.0).
-    static final String LLM_3B_SHA256 = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597";
 
     /** Directory holding the installed PP-OCRv5 pack files. */
     public static File ocrPackDir(Context ctx) {
@@ -157,22 +150,12 @@ public class ModelManagerPlugin extends Plugin {
     }
 
     private static final List<Pack> MANIFEST = Arrays.asList(
-            new Pack("llm-1.5b", "llm", "1.5b",
-                    "Qwen2.5-1.5B-Instruct (Q4_K_M, Mid-range Default)", "Apache-2.0",
-                    "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-                    "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1117320736L, LLM_15B_SHA256,
-                    "Mid-range default (~1.1 GB). Fits Snapdragon 7 Gen 1-4 / Dimensity 7400 / 8 GB RAM."),
-            new Pack("llm-3b", "llm", "3b",
-                    "Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)", "Apache-2.0",
-                    "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
-                    "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2497281120L, LLM_3B_SHA256,
-                    "Upper-mid / flagship option (~2.5 GB). Warmer and slower on base 8 GB mid-range phones."),
             new Pack("ocr-ppocrv5", "ocr", null,
                     "PaddleOCR PP-OCRv5 Latin ONNX Pack", "Apache-2.0",
                     // Exact RapidOCR PP-OCRv5 mobile models benchmarked in Phase 1 (SHA-256 identical).
                     OCR_HF_BASE + "onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
                     "ocr-ppocrv5", 12693343L, "",
-                    "Native ONNX Runtime pack (~12.7 MB: detector, English recogniser, dictionary) for crash-safe full-resolution tiled OCR.",
+                    "Native ONNX Runtime pack (~12.7 MB: detector, English recogniser, dictionary) for localized spot/area text reading and auto-align.",
                     new PackFile[] {
                             new PackFile(OCR_HF_BASE + "onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
                                     "ch_PP-OCRv5_det_mobile.onnx", 4819576L,

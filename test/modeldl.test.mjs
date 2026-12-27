@@ -131,8 +131,9 @@ const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
   ok('ui: rows are refreshed from modelList()', /api\.modelList\(\)/.test(app));
   const dl = css.slice(css.indexOf('Model Manager download status'));
   ok('css: download styles use theme variables only (no hardcoded colours)', dl.length > 100 && !/#[0-9a-f]{3,8}\b/i.test(dl) && /var\(--green\)/.test(dl) && /\.dl-fill\.indeterminate/.test(dl));
-  for (const h of ['6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e', '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597'])
-    ok('native: pinned LLM SHA-256 ' + h.slice(0, 8) + ' in Android and desktop', java.includes(h) && rs.includes(h));
+  for (const h of ['4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae', 'c3461add59bb4323ecba96a492ab75e06dda42467c9e3d0c18db5d1d21924be8'])
+    ok('native: pinned OCR pack SHA-256 ' + h.slice(0, 8) + ' in Android and desktop', java.includes(h) && rs.includes(h));
+  ok('native: no LLM packs remain in Android or desktop', !java.includes('llm-1.5b') && !rs.includes('llm-1.5b') && !java.includes('Qwen') && !rs.includes('Qwen'));
   ok('android: verify plugin method and persisted metadata', /public void verify\(PluginCall call\)/.test(java) && /\.meta\.json/.test(java) && /code == 416/.test(java));
 }
 

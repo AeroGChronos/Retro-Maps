@@ -152,6 +152,7 @@
         ['Copy ' + C.decimal(ll.lat, ll.lng), () => copyText(C.decimal(ll.lat, ll.lng))],
         ['Copy ' + C.dms(ll.lat, ll.lng), () => copyText(C.dms(ll.lat, ll.lng))],
         [ST.native && !ST.desktop ? 'Open in a map app…' : 'Open in Google Maps', () => openInMaps(ll.lat, ll.lng, toast)],
+        ['🔍 Inspect this spot', () => { if (typeof ctx.onInspectSpot === 'function') ctx.onInspectSpot(ll); }],
         ['📌 Save as a find…', () => saveFindDialog(ll.lat, ll.lng)],
       ];
       void f;
@@ -162,7 +163,50 @@
     }
 
     /* ----- panels ----- */
-    const panels = ['gotoPanel', 'findsPanel', 'earthPanel'];
+    const panels = ['gotoPanel', 'findsPanel', 'earthPanel', 'inspectPanel'];
+    const menus = ['compareMenu', 'alignMenu', 'exportMenu'];
+    function closeMenus(except) {
+      menus.forEach(id => {
+        const el = $('#' + id);
+        if (el && id !== except) el.classList.add('hidden');
+      });
+      [['ovCompare', 'compareMenu'], ['ovAlign', 'alignMenu'], ['ovExport', 'exportMenu']].forEach(([b, m]) => {
+        const btn = $('#' + b), mel = $('#' + m);
+        if (btn && mel) btn.setAttribute('aria-expanded', mel.classList.contains('hidden') ? 'false' : 'true');
+      });
+    }
+    function toggleMenu(btnId, menuId) {
+      const m = $('#' + menuId), b = $('#' + btnId);
+      if (!m || !b) return;
+      const opening = m.classList.contains('hidden');
+      closeMenus();
+      if (!opening) return;
+      closePanels();
+      m.classList.remove('hidden');
+      const vr = $('#vMap').getBoundingClientRect(), br = b.getBoundingClientRect();
+      m.style.left = Math.max(8, Math.min(br.left - vr.left, Math.max(8, vr.width - m.offsetWidth - 8))) + 'px';
+      b.setAttribute('aria-expanded', 'true');
+    }
+    if ($('#ovCompare')) $('#ovCompare').onclick = () => toggleMenu('ovCompare', 'compareMenu');
+    if ($('#ovAlign')) $('#ovAlign').onclick = () => toggleMenu('ovAlign', 'alignMenu');
+    if ($('#ovExport')) $('#ovExport').onclick = () => toggleMenu('ovExport', 'exportMenu');
+    const onDocMenu = e => {
+      if (!e.target.closest('.ovmenu') && !e.target.closest('#ovCompare') && !e.target.closest('#ovAlign') && !e.target.closest('#ovExport')) closeMenus();
+    };
+    on(document, 'click', onDocMenu);
+    menus.forEach(id => {
+      const el = $('#' + id);
+      if (el) {
+        L.DomEvent.disableClickPropagation(el);
+        L.DomEvent.disableScrollPropagation(el);
+        on(el, 'click', e => { e.stopPropagation(); if (e.target.closest('button')) setTimeout(() => closeMenus(), 0); });
+      }
+    });
+    if ($('#coordBox')) { L.DomEvent.disableClickPropagation($('#coordBox')); L.DomEvent.disableScrollPropagation($('#coordBox')); on($('#coordBox'), 'touchstart', e => e.stopPropagation(), {passive: true}); }
+    if ($('#inspectPanel')) {
+      L.DomEvent.disableClickPropagation($('#inspectPanel'));
+      L.DomEvent.disableScrollPropagation($('#inspectPanel'));
+    }
     function closePanels(except) { panels.forEach(p => { if (p !== except) $('#' + p).classList.add('hidden'); }); }
     function panel(id, title, html) {
       closePanels(id); const p = $('#' + id);
@@ -184,7 +228,7 @@
     function gotoLL(lat, lon, zoom) {
       if (gotoMark) map.removeLayer(gotoMark);
       gotoMark = L.marker([lat, lon], {icon: L.divIcon({className: '', html: '<div class="gotoMark"></div>'}), interactive: false, keyboard: false}).addTo(map);
-      map.setView([lat, lon], Math.max(map.getZoom(), zoom || 14));
+      map.setView([lat, lon], Math.max(map.getZoom(), zoom || 14), {animate: false});
       // touch: put the spot under the drawn crosshair (the same pixel the readout reports), then read it back from there
       if (touch()) { const mr = map.getContainer().getBoundingClientRect(), xr = $('#xhair').getBoundingClientRect(), sz = map.getSize();
         if (xr.width) { const d = [xr.left + xr.width / 2 - mr.left - sz.x / 2, xr.top + xr.height / 2 - mr.top - sz.y / 2]; if (Math.hypot(d[0], d[1]) > 0.5) map.panBy(d, {animate: false}); }
@@ -198,7 +242,7 @@
       const run = () => { const ll = C.parse(inp.value); if (!ll) { p.querySelector('#gotoErr').textContent = 'Could not read those coordinates. Try e.g. 24.869, 92.578'; return; } gotoLL(ll[0], ll[1]); p.classList.add('hidden'); };
       p.querySelector('#gotoBtn').onclick = run; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } if (e.key === 'Escape') p.classList.add('hidden'); };
     }
-    $('#ovGoto').onclick = gotoPanel;
+    if ($('#coordGoto')) $('#coordGoto').onclick = gotoPanel;
 
     /* ----- saved finds ----- */
     const findLayer = L.layerGroup().addTo(map);
@@ -339,7 +383,7 @@
     return {
       destroy() {
         cleanups.forEach(f => f()); setFlicker(false); stopGps();
-        $('#toolBar').classList.add('hidden'); $('#coordBox').classList.add('hidden'); $('#xhair').classList.add('hidden'); closePanels();
+        $('#toolBar').classList.add('hidden'); $('#coordBox').classList.add('hidden'); $('#xhair').classList.add('hidden'); closePanels(); closeMenus();
         $('#ctx').classList.add('hidden');
         map.off('contextmenu');
       },
@@ -353,325 +397,325 @@
     };
   }
 
-  /* ----- 2.0.0-beta.2: Auto-OCR Find bar for both plain sheet viewer (vView) and overlay viewer (vOverlay) ----- */
-  function attachFind(ctx) {
-    const {map, sheet, mode, toast} = ctx;
-    const panelEl = $('#ocrPanel');
-    const btnEl = $('#vFind');
-    if (!panelEl || !map || !sheet) return null;
+  /* ----- Localized Spot / Area Inspect (Text & Image Cue Recognition) -----
+     Reads ONLY the user's tapped spot or dragged selection box. Never scans the whole sheet
+     and never downloads extra tiles. Runs OCR only after the user confirms the selected crop. */
+  function attachInspect(ctx) {
+    const { map, sheet, mode, toast, D, getGeo, onSearchTerm, onSaveFind, onOpenExternal } = ctx;
+    const panelEl = $('#inspectPanel');
+    const btnEl = $('#vInspect');
+    if (!panelEl || !btnEl) return { open: () => {}, close: () => {}, inspectAt: () => {}, destroy: () => {} };
 
-    const hlLayer = L.layerGroup().addTo(map);
-    const pinLayer = L.layerGroup().addTo(map);
-    let matches = [], idx = -1, lastQuery = '', busy = false, dead = false, pollTimer = null;
+    let active = false;
+    let pickMode = 'spot'; // 'spot' | 'area'
+    let marker = null;
+    let dragEl = null;
+    let dragStart = null;
+    let lastCrop = null; // { dataUrl, imageData, lat, lon, rect }
+    const cleanups = [];
 
-    const scannedMap = () => ST.get('rim.ocr.scanned', {});
-    const isScanned = id => !!(scannedMap()[id] && scannedMap()[id].done);
-    const markScanned = (id, tilesDone, tilesTotal) => {
-      const m = scannedMap();
-      m[id] = {done: true, tilesDone: Number(tilesDone) || 0, tilesTotal: Number(tilesTotal) || 0, at: Date.now()};
-      ST.set('rim.ocr.scanned', m);
-    };
+    const on = (el, ev, fn, opts) => { el.addEventListener(ev, fn, opts); cleanups.push(() => el.removeEventListener(ev, fn, opts)); };
+    const clearMarker = () => { if (marker) { try { map.removeLayer(marker); } catch (_) {} marker = null; } };
+    const clearDrag = () => { if (dragEl && dragEl.parentNode) dragEl.parentNode.removeChild(dragEl); dragEl = null; dragStart = null; };
 
-    const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+    /** Capture ONLY the specified viewport rectangle (x, y, w, h in container px) from already-rendered sheet layers. */
+    function captureViewportCrop(x, y, w, h) {
+      const container = map.getContainer();
+      const cr = container.getBoundingClientRect();
+      const cw = Math.max(40, Math.min(480, Math.round(w)));
+      const ch = Math.max(40, Math.min(360, Math.round(h)));
+      const cv = document.createElement('canvas');
+      cv.width = cw; cv.height = ch;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#f8f5ec';
+      g.fillRect(0, 0, cw, ch);
 
-    function renderShell() {
-      panelEl.innerHTML = `
-        <div class="ocr-row">
-          <input id="ocrQ" type="search" placeholder="Find place name on this sheet…" aria-label="Find place name on this sheet" autocomplete="off">
-          <button id="ocrGo" class="chip pri" type="button">Find</button>
-          <button id="ocrClose" class="x" type="button" aria-label="Close">×</button>
+      // Draw already-rendered sheet images/canvases that intersect the chosen rectangle (never fetches new tiles)
+      const nodes = container.querySelectorAll('.leaflet-pane canvas, .leaflet-pane img.leaflet-image-layer, .leaflet-pane img.leaflet-tile');
+      let drew = false;
+      nodes.forEach(node => {
+        if (node.closest && node.closest('.maplibregl-map')) return; // focus on the historical sheet pane
+        const nr = node.getBoundingClientRect();
+        if (!nr.width || !nr.height) return;
+        const ix0 = Math.max(cr.left + x, nr.left);
+        const iy0 = Math.max(cr.top + y, nr.top);
+        const ix1 = Math.min(cr.left + x + w, nr.right);
+        const iy1 = Math.min(cr.top + y + h, nr.bottom);
+        if (ix1 <= ix0 || iy1 <= iy0) return;
+        const nw = node.naturalWidth || node.width || nr.width;
+        const nh = node.naturalHeight || node.height || nr.height;
+        if (!nw || !nh) return;
+        const sx = ((ix0 - nr.left) / nr.width) * nw;
+        const sy = ((iy0 - nr.top) / nr.height) * nh;
+        const sw = ((ix1 - ix0) / nr.width) * nw;
+        const sh = ((iy1 - iy0) / nr.height) * nh;
+        const dx = ((ix0 - (cr.left + x)) / w) * cw;
+        const dy = ((iy0 - (cr.top + y)) / h) * ch;
+        const dw = ((ix1 - ix0) / w) * cw;
+        const dh = ((iy1 - iy0) / h) * ch;
+        try { g.drawImage(node, sx, sy, sw, sh, dx, dy, dw, dh); drew = true; } catch (_) { /* tainted cross-origin tile skipped */ }
+      });
+
+      let imageData = null;
+      let dataUrl = '';
+      try {
+        imageData = g.getImageData(0, 0, cw, ch);
+        dataUrl = cv.toDataURL('image/jpeg', 0.92);
+      } catch (_) {
+        dataUrl = '';
+      }
+      return { dataUrl, imageData, drew, width: cw, height: ch };
+    }
+
+    function latLonForPoint(pt) {
+      if (mode === 'overlay') {
+        const ll = map.containerPointToLatLng(pt);
+        return ll && isFinite(ll.lat) && isFinite(ll.lng) ? { lat: ll.lat, lon: ll.lng } : null;
+      }
+      if (typeof getGeo === 'function') {
+        const geo = getGeo();
+        if (geo && typeof geo.pxToLatLon === 'function') {
+          const lp = map.containerPointToLatLng(pt);
+          // In plain CRS.Simple viewer, lat = -y, lng = x
+          const res = geo.pxToLatLon(lp.lng, -lp.lat);
+          if (res && isFinite(res[0]) && isFinite(res[1])) return { lat: res[0], lon: res[1] };
+        }
+      }
+      return null;
+    }
+
+    function renderPanel(stateHtml) {
+      panelEl.innerHTML = `<h3><span>Inspect spot or area</span><button class="x" id="insClose" aria-label="Close">×</button></h3>
+        <p class="hint" style="margin:0 0 6px">Reads only the spot or area you pick — never scans the whole sheet.</p>
+        <div class="inspect-modes">
+          <button type="button" class="chip${pickMode === 'spot' ? ' on' : ''}" id="insModeSpot">📍 Drop marker</button>
+          <button type="button" class="chip${pickMode === 'area' ? ' on' : ''}" id="insModeArea">▭ Select area</button>
         </div>
-        <div id="ocrNav" class="ocr-nav hidden">
-          <button id="ocrPrev" class="mini ocr-arrow" type="button" aria-label="Previous result" title="Previous result (Shift+Enter)">◀</button>
-          <span id="ocrCount" class="ocr-count"></span>
-          <button id="ocrNext" class="mini ocr-arrow" type="button" aria-label="Next result" title="Next result (Enter)">▶</button>
-          <span id="ocrLabel" class="ocr-label"></span>
-          <button id="ocrMark" class="mini pri" type="button" title="Mark and save this location">📌 Mark</button>
-          <button id="ocrSat" class="mini hidden" type="button" title="Open this spot on the satellite overlay">🛰</button>
-        </div>
-        <div id="ocrStatus" class="ocr-status hidden"></div>`;
-      const qIn = panelEl.querySelector('#ocrQ');
-      panelEl.querySelector('#ocrGo').onclick = () => runSearch(qIn.value, false);
-      panelEl.querySelector('#ocrClose').onclick = () => close();
-      panelEl.querySelector('#ocrPrev').onclick = () => step(-1);
-      panelEl.querySelector('#ocrNext').onclick = () => step(1);
-      panelEl.querySelector('#ocrMark').onclick = () => markCurrent();
-      panelEl.querySelector('#ocrSat').onclick = () => openSatCurrent();
-      qIn.onkeydown = e => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          const curQ = qIn.value.trim();
-          if (curQ && curQ === lastQuery && matches.length > 1 && !busy) step(e.shiftKey ? -1 : 1);
-          else runSearch(curQ, false);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          close();
-        }
-      };
-    }
-
-    function setStatus(html) {
-      const el = panelEl.querySelector('#ocrStatus');
-      if (!el) return;
-      if (!html) { el.innerHTML = ''; el.classList.add('hidden'); return; }
-      el.innerHTML = html;
-      el.classList.remove('hidden');
-      const cancelBtn = el.querySelector('#ocrCancel');
-      if (cancelBtn) cancelBtn.onclick = async () => {
-        const SM = G.RIM_SMART, api = SM && SM.nativeApi();
-        if (api && api.ocrCancel) { try { await api.ocrCancel(); } catch (_) {} }
-        stopPoll(); busy = false;
-        setStatus('<span>OCR scan cancelled.</span>');
-      };
-      const rescanBtn = el.querySelector('#ocrRescan');
-      if (rescanBtn) rescanBtn.onclick = () => runSearch(panelEl.querySelector('#ocrQ').value, true);
-      const setBtn = el.querySelector('#ocrSettings');
-      if (setBtn) setBtn.onclick = () => { close(); location.hash = '#/about'; };
-    }
-
-    function normFold(s) {
-      return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-    }
-
-    function dedupeAndSort(items, query) {
-      const fq = normFold(query);
-      const kept = [];
-      for (const it of items) {
-        if (!it || !it.center) continue;
-        const nt = normFold(it.text);
-        const dup = kept.some(k => {
-          if (normFold(k.text) !== nt) return false;
-          if (k.pxCenter && it.pxCenter) return Math.hypot(k.pxCenter[0] - it.pxCenter[0], k.pxCenter[1] - it.pxCenter[1]) < 90;
-          if (Number.isFinite(k.lat) && Number.isFinite(it.lat)) return Math.hypot(k.lat - it.lat, k.lon - it.lon) < 0.004;
-          return false;
-        });
-        if (!dup) kept.push(it);
-      }
-      const rank = it => {
-        const nt = normFold(it.text);
-        const exact = nt === fq ? 0 : nt.startsWith(fq) ? 1 : nt.includes(fq) ? 2 : 3;
-        const srcRank = it.source === 'OCR' ? 0 : 1;
-        return exact * 10 + srcRank;
-      };
-      kept.sort((a, b) => rank(a) - rank(b) || (b.confidence || 0) - (a.confidence || 0));
-      return kept;
-    }
-
-    async function queryIndex(api, query) {
-      if (!api || typeof api.ocrSearch !== 'function') return [];
-      const SM = G.RIM_SMART;
-      const terms = [query];
-      if (SM && typeof SM.expandVariants === 'function') {
-        for (const v of SM.expandVariants(query).slice(0, 4)) {
-          if (v && !terms.some(t => t.toLowerCase() === v.toLowerCase())) terms.push(v);
-        }
-      }
-      const all = [];
-      for (const t of terms) {
-        try {
-          const hs = await api.ocrSearch(t, sheet.id, 50);
-          if (Array.isArray(hs)) all.push(...hs);
-        } catch (_) {}
-      }
-      return all;
-    }
-
-    function buildMatches(ocrHits, query) {
-      const out = [];
-      for (const h of ocrHits) {
-        if (!h || !h.text) continue;
-        const mapped = ctx.hitToMap ? ctx.hitToMap(h) : null;
-        if (!mapped || !mapped.center) continue;
-        const box = h.bbox_px || h.bboxPx;
-        const pxCenter = Array.isArray(box) && box.length === 4 ? [(+box[0] + +box[2]) / 2, (+box[1] + +box[3]) / 2] : null;
-        out.push(Object.assign({text: h.text, source: 'OCR', confidence: Number(h.confidence) || 0, hit: h, pxCenter}, mapped));
-      }
-      if (typeof ctx.placesOnSheet === 'function' && typeof ctx.placeToMap === 'function') {
-        for (const p of ctx.placesOnSheet(query).slice(0, 20)) {
-          const mapped = ctx.placeToMap(p);
-          if (!mapped || !mapped.center) continue;
-          out.push(Object.assign({text: p.name, sub: p.sub || '', source: 'Catalogue', confidence: 0.5, place: p}, mapped));
-        }
-      }
-      return dedupeAndSort(out, query);
-    }
-
-    function paintNav() {
-      const nav = panelEl.querySelector('#ocrNav');
-      if (!nav) return;
-      if (!matches.length || idx < 0) { nav.classList.add('hidden'); return; }
-      nav.classList.remove('hidden');
-      const m = matches[idx];
-      const prevBtn = panelEl.querySelector('#ocrPrev');
-      const nextBtn = panelEl.querySelector('#ocrNext');
-      prevBtn.disabled = matches.length <= 1;
-      nextBtn.disabled = matches.length <= 1;
-      panelEl.querySelector('#ocrCount').textContent = `${idx + 1} / ${matches.length}`;
-      panelEl.querySelector('#ocrLabel').innerHTML = `<b>${esc(m.text)}</b><span class="ocr-badge">${esc(m.source)}</span>`;
-      const satBtn = panelEl.querySelector('#ocrSat');
-      if (satBtn) satBtn.classList.toggle('hidden', !(mode === 'sheet' && ctx.canOverlay && Number.isFinite(m.lat) && Number.isFinite(m.lon)));
-    }
-
-    function focusMatch(i) {
-      if (!matches.length) return;
-      idx = ((i % matches.length) + matches.length) % matches.length;
-      const m = matches[idx];
-      hlLayer.clearLayers();
-      if (m.poly && m.poly.length >= 3) {
-        L.polygon(m.poly, {color: '#d92d20', weight: 2.5, fillColor: '#ffd700', fillOpacity: 0.25, interactive: false}).addTo(hlLayer);
-      } else if (m.bounds) {
-        L.rectangle(m.bounds, {color: '#d92d20', weight: 2.5, fillColor: '#ffd700', fillOpacity: 0.25, interactive: false}).addTo(hlLayer);
-      }
-      L.marker(m.center, {icon: L.divIcon({className: '', html: '<div class="ocrMark"></div>'}), interactive: false, keyboard: false})
-        .bindTooltip(esc(m.text), {direction: 'top', offset: [0, -12]})
-        .addTo(hlLayer);
-      const targetZoom = Number.isFinite(m.zoom) ? Math.max(map.getZoom(), m.zoom) : map.getZoom();
-      map.setView(m.center, targetZoom, {animate: false});
-      if (typeof ctx.onJump === 'function') ctx.onJump(m);
-      paintNav();
-    }
-
-    function step(delta) {
-      if (matches.length <= 1) return;
-      focusMatch(idx + delta);
-    }
-
-    function markCurrent() {
-      if (idx < 0 || !matches[idx]) return;
-      const m = matches[idx];
-      // Always place a visible pin marker on the viewer map
-      L.marker(m.center, {icon: L.divIcon({className: '', html: '<div class="ocrPin"></div>'}), title: m.text})
-        .bindTooltip(esc(m.text), {direction: 'top', offset: [0, -10]})
-        .addTo(pinLayer);
-      if (typeof ctx.onMark === 'function') ctx.onMark(m);
-      else if (toast) toast(`Marked “${m.text}” on ${sheet.no}`);
-    }
-
-    function openSatCurrent() {
-      if (idx < 0 || !matches[idx]) return;
-      const m = matches[idx];
-      if (!Number.isFinite(m.lat) || !Number.isFinite(m.lon)) return;
-      location.hash = `#/overlay/${encodeURIComponent(sheet.id)}?lat=${m.lat.toFixed(5)}&lon=${m.lon.toFixed(5)}`;
-    }
-
-    async function runSearch(rawQ, forceRescan) {
-      const q = String(rawQ || '').trim();
-      if (!q) { matches = []; idx = -1; hlLayer.clearLayers(); paintNav(); setStatus(''); return; }
-      if (busy) return;
-      lastQuery = q;
-      const SM = G.RIM_SMART;
-      const api = SM && typeof SM.nativeApi === 'function' ? SM.nativeApi() : null;
-
-      let ocrHits = !forceRescan ? await queryIndex(api, q) : [];
-      if (dead) return;
-
-      let scanErr = '';
-      // Auto-run OCR on this selected sheet whenever the user searches and it hasn't been scanned yet
-      if (api && typeof api.ocrScanSheet === 'function' && (forceRescan || (ocrHits.length === 0 && !isScanned(sheet.id)))) {
-        busy = true;
-        try {
-          if (!ST.isDownloaded(sheet.id)) {
-            setStatus(`<span>Saving ${esc(sheet.no)} for OCR…</span>`);
-            await ST.download(sheet, (got, tot) => {
-              if (dead) return;
-              const pct = tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB';
-              setStatus(`<span>Saving ${esc(sheet.no)} for OCR… ${esc(pct)}</span>`);
-            });
-            if (typeof ctx.onSaved === 'function') ctx.onSaved();
-          }
-          if (dead) return;
-          setStatus(`<span>Reading sheet text (OCR)…</span><button id="ocrCancel" class="mini" type="button">Cancel</button>`);
-          if (typeof api.ocrStatus === 'function') {
-            pollTimer = setInterval(async () => {
-              if (dead || !busy) return stopPoll();
-              try {
-                const st = await api.ocrStatus();
-                if (st && st.tiles_total > 0) {
-                  setStatus(`<span>Reading sheet text (OCR)… ${st.tiles_done || 0} / ${st.tiles_total} tiles</span><button id="ocrCancel" class="mini" type="button">Cancel</button>`);
-                }
-              } catch (_) {}
-            }, 500);
-          }
-          const st = await api.ocrScanSheet(sheet.id, 'DATA', 'sheets/' + ST.fname(sheet.id), ctx.fullW || sheet.w || 4000, ctx.fullH || sheet.h || 4000);
-          stopPoll();
-          if (dead) return;
-          if (st && (!st.last_error || st.tiles_done > 0)) {
-            markScanned(sheet.id, st.tiles_done, st.tiles_total);
-          }
-          ocrHits = await queryIndex(api, q);
-        } catch (e) {
-          stopPoll();
-          scanErr = ST.errText(e);
-        } finally {
-          busy = false;
-        }
-      }
-      if (dead) return;
-
-      matches = buildMatches(ocrHits, q);
-      if (matches.length) {
-        focusMatch(0);
-        const note = scanErr ? `<span>${esc(scanErr)}</span>` : '<span>Printed names sit near, not directly on, the actual location.</span>';
-        setStatus(note);
-      } else {
-        idx = -1; hlLayer.clearLayers(); paintNav();
-        if (scanErr) {
-          const needsPack = /pack|runtime|download|model|missing|not found/i.test(scanErr);
-          setStatus(`<span>${esc(scanErr)}</span>${needsPack ? '<button id="ocrSettings" class="mini pri" type="button">Settings</button>' : ''}`);
-        } else if (!api) {
-          setStatus(`<span>No match for “${esc(q)}”. Full OCR scanning runs in the Android ARM64 and Desktop apps.</span>`);
-        } else {
-          setStatus(`<span>No match for “${esc(q)}” on this sheet.</span><button id="ocrRescan" class="mini" type="button">Re-scan OCR</button>`);
-        }
-      }
-    }
-
-    function open(initialQuery) {
-      if (!panelEl.querySelector('#ocrQ')) renderShell();
+        <div id="insBody">${stateHtml}</div>`;
       panelEl.classList.remove('hidden');
-      if (btnEl) btnEl.classList.add('on');
-      const qIn = panelEl.querySelector('#ocrQ');
-      if (typeof initialQuery === 'string' && initialQuery.trim()) {
-        qIn.value = initialQuery.trim();
-        runSearch(qIn.value, false);
-      } else {
-        qIn.focus();
-        qIn.select();
+      panelEl.querySelector('#insClose').onclick = close;
+      panelEl.querySelector('#insModeSpot').onclick = () => { pickMode = 'spot'; setMapCursor(); renderIdle(); };
+      panelEl.querySelector('#insModeArea').onclick = () => { pickMode = 'area'; setMapCursor(); renderIdle(); };
+    }
+
+    function renderIdle() {
+      const msg = pickMode === 'spot'
+        ? 'Tap or click any place, abbreviation, or symbol on the map to crop just that spot.'
+        : 'Drag a small box over a label or symbol on the map to crop just that area.';
+      renderPanel(`<div class="hint">${esc(msg)}</div>`);
+    }
+
+    function renderConfirmation(crop) {
+      lastCrop = crop;
+      const coordLine = crop.lat != null ? `<div class="hint">${esc(C.decimal(crop.lat, crop.lon))}</div>` : '';
+      const previewHtml = crop.dataUrl
+        ? `<div class="inspect-crop-wrap"><img src="${crop.dataUrl}" alt="Selected map spot"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Confirm below to run localized text &amp; symbol recognition on this crop only.</div></div></div>`
+        : `<div class="inspect-crop-wrap"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Could not snapshot pixels from this tile (try zooming or saving the sheet offline), or type the label below to explain it.</div></div></div>`;
+      renderPanel(`${previewHtml}
+        <div class="row2">
+          <button type="button" class="chip pri" id="insRun">🔍 Read &amp; explain this spot</button>
+          <button type="button" class="chip" id="insRepick">Pick another</button>
+        </div>
+        <div id="insResult"></div>`);
+      const runBtn = panelEl.querySelector('#insRun');
+      if (runBtn) runBtn.onclick = () => runRecognition(crop);
+      const repick = panelEl.querySelector('#insRepick');
+      if (repick) repick.onclick = () => { clearMarker(); lastCrop = null; renderIdle(); };
+    }
+
+    function renderExplanation(crop, text, ocrNote) {
+      const box = panelEl.querySelector('#insResult');
+      if (!box) return;
+      const IDX = G.RIM_INDEX;
+      const RES = G.RIM_RESOURCES;
+      const exp = IDX ? IDX.explainText(text) : { abbrs: [], names: [], cleanTerms: [] };
+      const cues = IDX && crop.imageData ? IDX.analyzeCropVisuals(crop.imageData) : [];
+
+      // Nearby catalog places if georeferenced, plus name search if we have text
+      const near = (D && crop.lat != null) ? D.nearby(crop.lat, crop.lon, 4, -1, 15) : [];
+      const nameHits = (D && text.trim().length >= 3) ? (() => {
+        const r = D.search(text.trim());
+        return (r.stations || []).concat(r.places || []).slice(0, 4);
+      })() : [];
+
+      const bestTerm = (exp.cleanTerms && exp.cleanTerms.join(' ')) || text.trim() || (near[0] && near[0].p.name) || '';
+      const pseUrl = RES && bestTerm ? RES.buildHistorySearchUrl(bestTerm) : null;
+
+      let h = `<div style="margin-top:8px">
+        <label class="hint" for="insText" style="display:block;margin-bottom:4px">Recognized text (editable):</label>
+        <div class="row2">
+          <input type="text" id="insText" value="${esc(text)}" placeholder="Type or refine printed label (e.g. R.S., D.B., Gauhati)…" style="flex:1;padding:6px 10px;border-radius:10px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--ink)">
+          <button type="button" class="chip" id="insExplainBtn">Explain</button>
+        </div>
+        ${ocrNote ? `<div class="hint" style="margin-top:4px">${esc(ocrNote)}</div>` : ''}
+      </div>`;
+
+      if (exp.abbrs.length) {
+        h += `<h4 style="margin:10px 0 4px;font-size:13px">Map abbreviations</h4><div class="inspect-cues">${exp.abbrs.map(a => `<div class="inspect-cue"><div><b>${esc(a.code)}</b> — ${esc(a.meaning)}<br><small>${esc(a.note)}</small></div></div>`).join('')}</div>`;
       }
+      if (exp.names.length) {
+        h += `<h4 style="margin:10px 0 4px;font-size:13px">Historical → Current place names</h4><div class="inspect-cues">${exp.names.map(n => `<div class="inspect-cue"><div><b>${esc(n.oldName)}</b> → <b>${esc(n.currentName)}</b> (${esc(n.region)})<br><small>${esc(n.note)}</small></div></div>`).join('')}</div>`;
+      }
+      if (cues.length) {
+        h += `<h4 style="margin:10px 0 4px;font-size:13px">Visual map cues in this crop</h4><div class="inspect-cues">${cues.map(c => `<div class="inspect-cue">${c.symbol ? c.symbol.svg : ''}<div><b>${esc(c.symbol ? c.symbol.name : c.label)}</b><br><small>${esc(c.label)}</small></div></div>`).join('')}</div>`;
+      }
+      if (nameHits.length || near.length) {
+        const list = nameHits.length ? nameHits.map(p => ({ p, d: null })) : near;
+        h += `<h4 style="margin:10px 0 4px;font-size:13px">${nameHits.length ? 'Matching catalogued places' : 'Nearest catalogued places'}</h4><div class="inspect-cues">${list.map(x => `<a class="inspect-cue" href="#/place/${x.p.i}" style="text-decoration:none;color:inherit"><div><b>${esc(x.p.name)}</b> <small>(${esc([x.p.kind, x.p.state].filter(Boolean).join(' · '))}${x.d != null ? ' · ' + (x.d < 1 ? '<1 km' : Math.round(x.d) + ' km') : ''})</small></div></a>`).join('')}</div>`;
+      }
+
+      h += `<div class="row2" style="margin-top:8px;flex-wrap:wrap">
+        ${bestTerm ? `<button type="button" class="chip" id="insSearchApp">Search “${esc(bestTerm)}”</button>` : ''}
+        ${pseUrl ? `<button type="button" class="chip" id="insHistoryExt">Google History Search ↗</button>` : (bestTerm ? `<span class="hint">Configure Google Search ID in About to search 42 history sites.</span>` : '')}
+        ${crop.lat != null && typeof onSaveFind === 'function' ? `<button type="button" class="chip" id="insSaveSpot">📌 Save find</button>` : ''}
+      </div>`;
+
+      box.innerHTML = h;
+      const inp = box.querySelector('#insText');
+      const reBtn = box.querySelector('#insExplainBtn');
+      const reExplain = () => renderExplanation(crop, inp ? inp.value : '', '');
+      if (reBtn) reBtn.onclick = reExplain;
+      if (inp) inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); reExplain(); } };
+      const sBtn = box.querySelector('#insSearchApp');
+      if (sBtn && typeof onSearchTerm === 'function') sBtn.onclick = () => { close(); onSearchTerm(bestTerm); };
+      const hBtn = box.querySelector('#insHistoryExt');
+      if (hBtn && pseUrl) hBtn.onclick = () => { if (typeof onOpenExternal === 'function') onOpenExternal(pseUrl); else window.open(pseUrl, '_blank', 'noopener'); };
+      const svBtn = box.querySelector('#insSaveSpot');
+      if (svBtn && typeof onSaveFind === 'function') svBtn.onclick = () => { close(); onSaveFind(crop.lat, crop.lon, bestTerm, 'Inspected on ' + sheet.no); };
     }
 
+    async function runRecognition(crop) {
+      const box = panelEl.querySelector('#insResult');
+      if (box) box.innerHTML = '<div class="hint" style="margin-top:8px">Reading selected crop…</div>';
+      let text = '';
+      let note = '';
+      const SM = G.RIM_SMART;
+      const api = SM && SM.nativeApi ? SM.nativeApi() : null;
+      if (crop.dataUrl && api && typeof api.ocrRecognizeImage === 'function') {
+        try {
+          const b64 = crop.dataUrl.split(',')[1] || '';
+          const r = await api.ocrRecognizeImage(b64);
+          const lines = (r && Array.isArray(r.lines)) ? r.lines : [];
+          text = lines.map(l => typeof l === 'string' ? l : (l && l.text) || '').filter(Boolean).join(' ').trim();
+          note = text
+            ? `Read ${lines.length} text line${lines.length === 1 ? '' : 's'} on-device (${r.engine || 'PP-OCRv5'}).${lines.length ? '' : ''}`
+            : 'No clear printed text detected in this crop. Try selecting a tighter area or type the label above.';
+        } catch (e) {
+          note = 'On-device OCR unavailable (' + (e && e.message || e) + '). Showing visual map cues & nearby places — or type a label above.';
+        }
+      } else {
+        note = 'Showing visual map cues & nearby catalogued places. Download the optional OCR pack in About > Settings for on-device text reading, or type a label above.';
+      }
+      renderExplanation(crop, text, note);
+    }
+
+    function selectSpotAtContainerPoint(pt) {
+      const W = 240, H = 160;
+      const x = Math.max(0, Math.round(pt.x - W / 2));
+      const y = Math.max(0, Math.round(pt.y - H / 2));
+      const snap = captureViewportCrop(x, y, W, H);
+      const ll = latLonForPoint(pt);
+      clearMarker();
+      const mapLL = map.containerPointToLatLng(pt);
+      marker = L.marker(mapLL, { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
+      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, W, H] }));
+    }
+
+    function setMapCursor() {
+      const el = map.getContainer();
+      el.style.cursor = active ? 'crosshair' : '';
+      if (active && pickMode === 'area') map.dragging.disable();
+      else map.dragging.enable();
+    }
+
+    const onMapClick = e => {
+      if (!active || pickMode !== 'spot') return;
+      if (e.originalEvent && e.originalEvent.target && e.originalEvent.target.closest && e.originalEvent.target.closest('#inspectPanel,.ovmenu,.panel,.coordbox')) return;
+      const pt = map.latLngToContainerPoint(e.latlng);
+      selectSpotAtContainerPoint(pt);
+    };
+    map.on('click', onMapClick);
+
+    const mc = map.getContainer();
+    on(mc, 'pointerdown', e => {
+      if (!active || pickMode !== 'area') return;
+      if (e.target.closest && e.target.closest('#inspectPanel,.ovmenu,.panel,.coordbox')) return;
+      const r = mc.getBoundingClientRect();
+      dragStart = { x: e.clientX - r.left, y: e.clientY - r.top };
+      clearDrag();
+      dragEl = document.createElement('div');
+      dragEl.className = 'inspect-box';
+      dragEl.style.left = dragStart.x + 'px';
+      dragEl.style.top = dragStart.y + 'px';
+      dragEl.style.width = '0px';
+      dragEl.style.height = '0px';
+      mc.appendChild(dragEl);
+    });
+    on(mc, 'pointermove', e => {
+      if (!active || pickMode !== 'area' || !dragStart || !dragEl) return;
+      const r = mc.getBoundingClientRect();
+      const cx = e.clientX - r.left, cy = e.clientY - r.top;
+      dragEl.style.left = Math.min(dragStart.x, cx) + 'px';
+      dragEl.style.top = Math.min(dragStart.y, cy) + 'px';
+      dragEl.style.width = Math.abs(cx - dragStart.x) + 'px';
+      dragEl.style.height = Math.abs(cy - dragStart.y) + 'px';
+    });
+    on(mc, 'pointerup', e => {
+      if (!active || pickMode !== 'area' || !dragStart) return;
+      const r = mc.getBoundingClientRect();
+      const cx = e.clientX - r.left, cy = e.clientY - r.top;
+      const x = Math.min(dragStart.x, cx), y = Math.min(dragStart.y, cy);
+      const w = Math.abs(cx - dragStart.x), h = Math.abs(cy - dragStart.y);
+      clearDrag();
+      if (w < 16 || h < 16) {
+        selectSpotAtContainerPoint(L.point(cx, cy));
+        return;
+      }
+      const snap = captureViewportCrop(x, y, w, h);
+      const centerPt = L.point(x + w / 2, y + h / 2);
+      const ll = latLonForPoint(centerPt);
+      clearMarker();
+      marker = L.marker(map.containerPointToLatLng(centerPt), { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
+      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h] }));
+    });
+
+    function open() {
+      active = true;
+      btnEl.classList.add('on');
+      setMapCursor();
+      renderIdle();
+    }
     function close() {
-      stopPoll();
+      active = false;
+      btnEl.classList.remove('on');
       panelEl.classList.add('hidden');
-      if (btnEl) btnEl.classList.remove('on');
-      hlLayer.clearLayers();
+      clearMarker();
+      clearDrag();
+      setMapCursor();
+    }
+    function inspectAt(ll) {
+      active = true;
+      pickMode = 'spot';
+      btnEl.classList.add('on');
+      setMapCursor();
+      const pt = map.latLngToContainerPoint(ll);
+      selectSpotAtContainerPoint(pt);
     }
 
-    function toggle() {
-      if (panelEl.classList.contains('hidden')) open();
-      else close();
-    }
-
-    if (btnEl) btnEl.onclick = toggle;
+    btnEl.classList.remove('hidden');
+    btnEl.onclick = () => (active ? close() : open());
 
     return {
-      open,
-      close,
-      toggle,
-      search: (q, force) => { if (!panelEl.querySelector('#ocrQ')) renderShell(); panelEl.classList.remove('hidden'); panelEl.querySelector('#ocrQ').value = q || ''; return runSearch(q, !!force); },
-      next: () => step(1),
-      prev: () => step(-1),
-      matches: () => matches.slice(),
+      open,      close,
+      inspectAt,
       destroy() {
-        dead = true;
-        stopPoll();
-        panelEl.classList.add('hidden');
-        panelEl.innerHTML = '';
-        if (btnEl) { btnEl.classList.remove('on'); btnEl.onclick = null; }
-        try { map.removeLayer(hlLayer); map.removeLayer(pinLayer); } catch (_) {}
+        close();
+        map.off('click', onMapClick);
+        cleanups.forEach(f => f());
+        btnEl.onclick = null;
       },
     };
   }
 
-  G.RIM_MAPTOOLS = {attach, attachFind, finds, saveExport, shareExport, openInMaps};
-})(typeof window !== 'undefined' ? window : globalThis);
+  G.RIM_MAPTOOLS = { attach, attachInspect, saveExport, openInMaps };
+})(window);

@@ -34,8 +34,8 @@
 
   /* ---------------- router ---------------- */
   const DETAIL = new Set(['sheet', 'view', 'overlay', 'place', 'at']);
-  const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', saved: 'saved', about: 'about'};
-  const ROOTS = new Set(['maps', 'places', 'stations', 'saved', 'about', 'search', 'smart']);
+  const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', index: 'index', saved: 'saved', about: 'about'};
+  const ROOTS = new Set(['maps', 'places', 'stations', 'index', 'saved', 'about', 'search']);
   let lastHash = null;
   function route() {
     if (!D) return;
@@ -56,7 +56,7 @@
     $('#btnBack').classList.toggle('hidden', root); $('#logo').classList.toggle('hidden', !root);
     const V = {maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, overlay: vOverlay, place: vPlace, at: vAt,
       places: () => vPlaces(parts, q, ['town'], 'places', 'Places'), stations: () => vPlaces(parts, q, ['station', 'historic'], 'stations', 'Stations'),
-      search: vSearch, smart: vSmart, saved: vSaved, about: vAbout}[r] || vMaps;
+      index: vIndex, search: vSearch, smart: vAbout, saved: vSaved, about: vAbout}[r] || vMaps;
     try { V(parts, q); } catch (e) { console.error(e); page(`<div class="empty">Something went wrong: ${esc(e.message)}</div>`); }
     if (scrollMem[h] != null) scr().scrollTop = scrollMem[h];
     if (isList) { listCleanup = cleanup; cleanup = null; }
@@ -216,7 +216,7 @@
     });
     return new Layer({tileSize: TS, bounds: b, noWrap: true, updateWhenIdle: false, updateWhenZooming: false, minZoom: -6, maxZoom: 3});
   }
-  let findApi = null;
+  let inspectApi = null;
   function sheetGeoForView(s, w, h) {
     if (!canOverlay(s)) return null;
     try {
@@ -238,61 +238,30 @@
       return {geo: GR.Georef(bounds, corners, pins, datum ? {datum} : undefined), bounds};
     } catch (_) { return null; }
   }
-  function attachSheetFind(s, map, w, h, ptToLL, targetZoom) {
+  function attachSheetInspect(s, map, w, h) {
     const MT = window.RIM_MAPTOOLS;
-    if (!MT || typeof MT.attachFind !== 'function' || !map) return null;
+    if (!MT || typeof MT.attachInspect !== 'function' || !map) return null;
     const sg = sheetGeoForView(s, w, h);
-    const SM = window.RIM_SMART;
-    return MT.attachFind({
-      mode: 'sheet', map, sheet: s, fullW: s.w || w, fullH: s.h || h,
-      canOverlay: canOverlay(s), toast,
-      onSaved: () => updVSave(s),
-      hitToMap(hit) {
-        const box = hit.bbox_px || hit.bboxPx;
-        if (!Array.isArray(box) || box.length !== 4) return null;
-        const fw = Number(hit.full_w || hit.fullW || s.w || w) || w;
-        const fh = Number(hit.full_h || hit.fullH || s.h || h) || h;
-        const sx = w / fw, sy = h / fh;
-        const x0 = +box[0] * sx, y0 = +box[1] * sy, x1 = +box[2] * sx, y1 = +box[3] * sy;
-        if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
-        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        const p1 = ptToLL(x0, y1), p2 = ptToLL(x1, y0), c = ptToLL(cx, cy);
-        const pin = SM && canOverlay(s) ? SM.pinpointOcrHit(hit, s, GR, fw, fh) : null;
-        return {bounds: L.latLngBounds(p1, p2), center: c, zoom: targetZoom, lat: pin ? pin.lat : undefined, lon: pin ? pin.lon : undefined};
-      },
-      placesOnSheet: sg ? query => {
-        const b = sg.bounds, fq = GEO.fold(query);
-        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
-          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
-      } : null,
-      placeToMap: sg ? p => {
-        try {
-          const px = sg.geo.toPx(p.lat, p.lon);
-          if (!Array.isArray(px) || !Number.isFinite(px[0]) || !Number.isFinite(px[1])) return null;
-          if (px[0] < 0 || px[0] > w || px[1] < 0 || px[1] > h) return null;
-          return {center: ptToLL(px[0], px[1]), zoom: targetZoom, lat: p.lat, lon: p.lon};
-        } catch (_) { return null; }
-      } : null,
-      onMark(m) {
-        if (Number.isFinite(m.lat) && Number.isFinite(m.lon) && MT && MT.finds) {
-          MT.finds.add({
-            name: m.text || 'Find',
-            note: 'Found on ' + s.no + ' (' + m.source + '). Printed labels sit near the actual feature.',
-            lat: +m.lat.toFixed(6), lon: +m.lon.toFixed(6), acc: 0, sheet: `${s.no} · ${s.name}`,
-          });
-          toast(`Marked and saved “${m.text}” (${m.lat.toFixed(4)}, ${m.lon.toFixed(4)})`, 5000);
-        } else {
-          toast(`Marked “${m.text}” on ${s.no}`);
-        }
-      },
+    return MT.attachInspect({
+      mode: 'sheet', map, sheet: s, D, toast,
+      getGeo: () => sg && sg.geo,
+      onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
+      onOpenExternal: url => openExternalUrl(url),
     });
+  }
+  function openExternalUrl(url) {
+    if (!url) return;
+    const u = safeUrl(url);
+    if (!u || u === '#') return;
+    if (ST.desktop) { window.open(u, '_blank', 'noopener'); return; }
+    window.open(u, '_blank', 'noopener');
   }
   async function vView(parts) {
     const s = D.byId[parts[1]]; if (!s) return go('#/maps');
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.toggle('hidden', !canOverlay(s)); $('#ovBar').classList.add('hidden');
-    const mine = {dead: false}; cleanup = () => { mine.dead = true; if (findApi) { try { findApi.destroy(); } catch (_) {} findApi = null; } dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
+    const mine = {dead: false}; cleanup = () => { mine.dead = true; if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} inspectApi = null; } dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
     if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
     try { url = await sheetUrl(s, VIEW_MAX); }
@@ -309,8 +278,8 @@
       if (mine.dead || !vmap) return;
       vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
       const ov = sheetCanvasLayer(img, w, h, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
-      if (findApi) { try { findApi.destroy(); } catch (_) {} }
-      findApi = attachSheetFind(s, vmap, w, h, (x, y) => L.latLng(-y, x), 0);
+      if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
+      inspectApi = attachSheetInspect(s, vmap, w, h);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -329,8 +298,8 @@
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
     const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
     document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, tl);
-    if (findApi) { try { findApi.destroy(); } catch (_) {} }
-    findApi = attachSheetFind(s, vmap, w, h, (x, y) => vmap.unproject([x, y], Z), Math.max(0, Z - 1));
+    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
+    inspectApi = attachSheetInspect(s, vmap, w, h);
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
 
@@ -535,54 +504,23 @@
     const t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
     t.getContext('2d').putImageData(new ImageData(c.data, c.width, c.height), 0, 0);
     const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(t, 0, 0, cv.width, cv.height);
-    const u = cv.toDataURL('image/png'); cv.width = cv.height = t.width = t.height = 0; return u;
+    const u = cv.toDataURL('image/jpeg', 0.92); cv.width = cv.height = t.width = t.height = 0; return u;
   }
 
-  async function ocrCropTexts(crops, s, src, pl) {
-    // 1. a native crop reader, if a future build exposes one
-    const SM = window.RIM_SMART, api = SM && SM.nativeApi ? SM.nativeApi() : null;
+  async function ocrCropTexts(crops) {
     const cap = window.Capacitor && window.Capacitor.Plugins, DK = window.RIM_DESKTOP;
     const texts = {};
     let reader = null;
-    if (cap && cap.OcrWorker && typeof cap.OcrWorker.recognizeImage === 'function') reader = async u => { const r = await cap.OcrWorker.recognizeImage({image: u.split(',')[1]}); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
-    else if (DK && typeof DK.ocrRecognizeImage === 'function') reader = async u => { const r = await DK.ocrRecognizeImage(u.split(',')[1]); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
-    if (reader) {
-      for (const k of Object.keys(crops)) { try { texts[k] = await reader(cropToDataUrl(crops[k], 2)); } catch (e) { texts[k] = ''; } }
-      return {texts, source: 'crop-ocr'};
+    if (cap && cap.OcrWorker && typeof cap.OcrWorker.recognizeImage === 'function') {
+      reader = async u => { const r = await cap.OcrWorker.recognizeImage({image: u.split(',')[1]}); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
+    } else if (DK && typeof DK.ocrRecognizeImage === 'function') {
+      reader = async u => { const r = await DK.ocrRecognizeImage(u.split(',')[1]); return ((r && r.lines) || []).map(l => typeof l === 'string' ? l : l.text).join(' '); };
     }
-    // 2. otherwise use the text this device already read from this sheet (OCR index), keeping lines that sit in a corner collar
-    if (!api || typeof api.ocrSearch !== 'function') return {texts, source: 'none'};
-    const nominal = pl.nominal || pl.bounds || [];
-    const queries = new Set();
-    for (const v of nominal) if (Number.isFinite(v)) { queries.add(String(Math.floor(v))); queries.add(String(Math.ceil(v))); }
-    const hits = [], seen = new Set();
-    for (const q of queries) {
-      let hs = []; try { hs = await api.ocrSearch(q, s.id, 200); } catch (e) { hs = []; }
-      for (const h of hs || []) { if ((h.sheet_id || h.sheetId) !== s.id) continue; const key = (h.text || '') + '|' + JSON.stringify(h.bbox_px || h.bboxPx); if (!seen.has(key)) { seen.add(key); hits.push(h); } }
+    if (!reader) return {texts, source: 'none'};
+    for (const k of Object.keys(crops)) {
+      try { texts[k] = await reader(cropToDataUrl(crops[k], 2)); } catch (_) { texts[k] = ''; }
     }
-    if (!hits.length) return {texts, source: 'index-empty'};
-    const fw = +(hits[0].full_w) || src.width, fh = +(hits[0].full_h) || src.height;
-    const names = ['tl', 'tr', 'br', 'bl'];
-    pl.corners.forEach((c, i) => {
-      const cx = c[0] / src.width * fw, cy = c[1] / src.height * fh, rx = fw * 0.14, ry = fh * 0.10;
-      const near = hits.filter(h => { const b = h.bbox_px || h.bboxPx; if (!Array.isArray(b)) return false; const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; return Math.abs(x - cx) <= rx && Math.abs(y - cy) <= ry; });
-      texts[names[i]] = near.map(h => h.text || '').join(' ');
-    });
-    return {texts, source: 'index'};
-  }
-  async function llmCleanTicks(texts, nominal) {
-    const SM = window.RIM_SMART; if (!SM || !SM.nativeApi || !SM.askOnDeviceLlm) return null;
-    const api = SM.nativeApi(); if (!api) return null;
-    try {
-      const st = await api.llmStatus(); if (!st || !st.running) return null;   // only when a model is already loaded
-      const msg = [{role: 'system', content: 'You read noisy OCR of degree/minute figures printed at the corners of old Survey of India maps. Reply with JSON only: {"tl":"...","tr":"...","br":"...","bl":"..."} where each value lists the latitude and longitude figures of that corner, like "9° 30\' 79° 15\'". Keep only figures you can see; do not invent.'},
-        {role: 'user', content: 'Nominal block south,west,north,east: ' + JSON.stringify(nominal) + '\nOCR text per corner: ' + JSON.stringify(texts)}];
-      const out = await SM.askOnDeviceLlm(api, {}, msg, 200);
-      const a = String(out || '').indexOf('{'), b = String(out || '').lastIndexOf('}');
-      if (a < 0 || b <= a) return null;
-      const o = JSON.parse(String(out).slice(a, b + 1));
-      return o && typeof o === 'object' ? {tl: String(o.tl || ''), tr: String(o.tr || ''), br: String(o.br || ''), bl: String(o.bl || '')} : null;
-    } catch (e) { return null; }
+    return {texts, source: 'crop-ocr'};
   }
   async function vOverlay(parts, q) {
     const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
@@ -788,45 +726,19 @@
         return r.blob();
       },
     }) : null;
-    if (findApi) { try { findApi.destroy(); } catch (_) {} findApi = null; }
+    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} inspectApi = null; }
     const MT2 = window.RIM_MAPTOOLS;
-    findApi = MT2 && typeof MT2.attachFind === 'function' ? MT2.attachFind({
-      mode: 'overlay', map: vmap, sheet: s, fullW: s.w || src.width, fullH: s.h || src.height,
-      canOverlay: true, toast,
-      onSaved: () => updVSave(s),
-      hitToMap(hit) {
-        const box = hit.bbox_px || hit.bboxPx;
-        if (!Array.isArray(box) || box.length !== 4) return null;
-        const fw = Number(hit.full_w || hit.fullW || s.w || src.width) || src.width;
-        const fh = Number(hit.full_h || hit.fullH || s.h || src.height) || src.height;
-        const sx = src.width / fw, sy = src.height / fh;
-        const x0 = +box[0] * sx, y0 = +box[1] * sy, x1 = +box[2] * sx, y1 = +box[3] * sy;
-        if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
-        const g = geo;
-        const nw = g.toLatLng(x0, y0), ne = g.toLatLng(x1, y0), se = g.toLatLng(x1, y1), sw = g.toLatLng(x0, y1);
-        const c = g.toLatLng((x0 + x1) / 2, (y0 + y1) / 2);
-        if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null;
-        return {poly: [nw, ne, se, sw], center: c, lat: c[0], lon: c[1], zoom: 14};
-      },
-      placesOnSheet: query => {
-        const b = pl.bounds, fq = GEO.fold(query);
-        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
-          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
-      },
-      placeToMap: p => ({center: [p.lat, p.lon], lat: p.lat, lon: p.lon, zoom: 14}),
-      onJump(m) { if (tools && tools.setCoord && Number.isFinite(m.lat) && Number.isFinite(m.lon)) tools.setCoord(m.lat, m.lon); },
-      onMark(m) {
-        if (tools && tools.openSaveFind && Number.isFinite(m.lat) && Number.isFinite(m.lon)) {
-          tools.openSaveFind(m.lat, m.lon, m.text, 'Found on ' + s.no + ' (' + m.source + '). Adjust if the printed label sits beside the actual feature.');
-        } else {
-          toast(`Marked “${m.text}” on ${s.no}`);
-        }
-      },
+    inspectApi = MT2 && typeof MT2.attachInspect === 'function' ? MT2.attachInspect({
+      mode: 'overlay', map: vmap, sheet: s, D, toast,
+      getGeo: () => geo,
+      onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
+      onSaveFind: (lat, lon, name, note) => tools && tools.openSaveFind && tools.openSaveFind(lat, lon, name, note),
+      onOpenExternal: url => openExternalUrl(url),
     }) : null;
-    if (tools || findApi) {
+    if (tools || inspectApi) {
       const prev = cleanup;
       cleanup = () => {
-        if (findApi) { try { findApi.destroy(); } catch (e) {} findApi = null; }
+        if (inspectApi) { try { inspectApi.destroy(); } catch (e) {} inspectApi = null; }
         if (tools) { try { tools.destroy(); } catch (e) {} }
         prev();
       };
@@ -851,7 +763,7 @@
   $('#ovCorners').onclick = () => ovApi && ovApi.corners();
   $('#ovMargin').onclick = () => ovApi && ovApi.margin();
   if ($('#ovAuto')) $('#ovAuto').onclick = () => ovApi && ovApi.autoAlign && ovApi.autoAlign();
-  if ($('#ovPinsEx')) $('#ovPinsEx').onchange = e => { const k = e.target.value; e.target.value = ''; exportPins(k); };
+  if ($('#exportMenu')) $('#exportMenu').addEventListener('click', e => { const b = e.target.closest('[data-pin-exp]'); if (b) exportPins(b.dataset.pinExp); });
   $('#vOv').onclick = () => vCur && go('#/overlay/' + enc(vCur.id));
   $('#wikiPane').addEventListener('click', e => { const h = $('#screen').onclick; if (h) h(e); });   // the place page's Wikipedia controls, moved to the right pane
   $('#ovSwipe').addEventListener('pointerdown', e => {
@@ -922,6 +834,12 @@
       <div class="btns">${p ? '<button class="chip" id="savePlace"></button>' : ''}<button class="chip" id="copyLL">Copy coordinates</button>${(() => { const a = bestOverlay(covering); return a ? `<button class="chip" id="onOld" title="Jump to this spot on the old sheet ${esc(a.no)}, laid over the modern map">🗺 On old sheet ${esc(a.no)}</button>` : ''; })()}</div>
       <div id="loc" aria-label="Locator map"></div>
       ${p ? `<h2>Wikipedia</h2><div class="card" id="wiki"><div class="empty">Loading…</div></div>` : ''}
+      ${p && window.RIM_RESOURCES ? (() => {
+        const RES = window.RIM_RESOURCES;
+        const cc = RES.placeMediaLinks(p.name);
+        const pseUrl = RES.buildHistorySearchUrl(p.name);
+        return `<h2>Creative Commons media &amp; history</h2><div class="card"><p class="hint" style="margin:0 0 8px">Direct links for <b>${esc(p.name)}</b> (opens in your external browser):</p><div class="ext-links">${cc.map(m => `<a class="chip" href="${esc(safeUrl(m.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} <small>(${esc(m.licence)})</small> ↗</a>`).join('')}${pseUrl ? `<a class="chip pri" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="Search exact place across 42 historical &amp; railway sites">🔎 Google History Search ↗</a>` : `<a class="chip" href="#/about" title="Configure your Google Programmable Search Engine ID in About">🔎 Configure History Search</a>`}</div></div>`;
+      })() : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
       ${near.length ? `<h2>Nearby</h2>${near.map(n => placeRow(n.p, n.d < 1 ? '<1 km' : Math.round(n.d) + ' km')).join('')}` : ''}`);
     if (p && document.body.classList.contains('wide')) {   // wide window: Wikipedia gets its own pane on the right
@@ -983,7 +901,8 @@
   /* ---------------- search (places shown directly in the #/search body + confirmation card) ---------------- */
   // No floating dropdown: typing lists the matching places in the page body. Nothing is downloaded or
   // OCR-scanned until the user taps a place and confirms it on the Area Confirmation Card.
-  let qSuggestTimer = null, qLastSuggestions = [], qLastOcrHits = [], qSelectedCandidate = null, qLiveFor = null, qLivePending = false;
+  let qSuggestTimer = null, qLastSuggestions = [], qSelectedCandidate = null, qLiveFor = null, qLivePending = false;
+  let qLiveStatus = { q: '', pills: [] };
   function getLookupFn() {
     if (window.RIM_DESKTOP && typeof window.RIM_DESKTOP.lookup === 'function') {
       return (s, term) => window.RIM_DESKTOP.lookup(s, term);
@@ -1000,93 +919,47 @@
   }
   // Keyless public web place lookup works whenever the device is online (no Smart Search opt-in needed).
   // The hardware notice still gates Local LLM / OCR model downloads.
+  
   function webLookupAllowed() { return !!state.online && typeof getLookupFn() === 'function'; }
-  let qLiveStatus = null;      // { q, pills: [..] } shown on #/search while lookup / LLM is working or afterwards
-  let qSubmittedFor = null;    // query last submitted with Enter / Search
-  const qLlmTerms = {};        // query -> extra place terms from the on-device LLM
-  const qLlmTried = new Set();
   function setLiveStatus(q, pills) {
-    qLiveStatus = { q: String(q).trim(), pills: pills.filter(Boolean) };
-    if (document.body.dataset.route === 'search') runSearch();
+    qLiveStatus = { q: q.trim(), pills: pills || [] };
   }
   function statusPillsHtml(q) {
-    if (!qLiveStatus || qLiveStatus.q !== q || !qLiveStatus.pills.length) return '';
-    return `<div class="search-status" role="status" aria-live="polite" style="margin:4px 0 8px">` +
-      qLiveStatus.pills.map(p => `<span class="badge status-pill${p.busy ? ' busy' : ''}" style="margin:0 6px 4px 0;display:inline-block">${p.busy ? '<span class="spin" aria-hidden="true">◌</span> ' : ''}${esc(p.text)}${p.link ? ` <a href="#/smart">${esc(p.link)}</a>` : ''}</span>`).join('') + `</div>`;
+    if (!qLiveStatus || qLiveStatus.q !== q.trim() || !qLiveStatus.pills.length) return '';
+    return '<div class="btns" style="margin:4px 0 8px;gap:6px">' + qLiveStatus.pills.map(p => `<span class="badge"${p.title ? ` title="${esc(p.title)}"` : ''}>${esc(p.text)}</span>`).join('') + '</div>';
   }
   async function fetchLiveSuggestions(q) {
-    // Best-effort: any failure (native OCR index, web lookup, rendering) must never break typing in #q.
     qLivePending = true;
-    try {
-      await fetchLiveSuggestionsInner(q);
-    } catch (_) {
-      /* keep the search bar usable */
+    try { await fetchLiveSuggestionsInner(q); }
+    finally {
+      qLivePending = false;
+      if (document.body.dataset.route === 'search' && state.q.trim() === q.trim()) runSearch();
     }
-    qLivePending = false;
-    if (state.q.trim() === q.trim() && document.body.dataset.route === 'search') runSearch();
   }
   async function fetchLiveSuggestionsInner(q) {
     const SM = window.RIM_SMART;
-    if (!SM || !D || !q.trim()) { qLastSuggestions = []; qLastOcrHits = []; qLiveFor = null; return; }
-    let res;
+    if (!SM || !D) return;
+    const web = webLookupAllowed();
     const pills = [];
+    if (web) pills.push({ text: 'Web lookup: checking…' });
+    else pills.push({ text: state.online ? 'Offline / catalog search' : 'Offline' });
+    setLiveStatus(q, pills);
+    if (document.body.dataset.route === 'search' && state.q.trim() === q.trim()) runSearch();
+    let res = { suggestions: [] };
     try {
-      const cfg = SM.loadConfig();
-      const api = SM.nativeApi();
-      const web = webLookupAllowed();
-      const ocrSearch = api ? term => api.ocrSearch(term, null, 15) : null;
-      if (web) setLiveStatus(q, [{ text: 'Searching web places… (OpenStreetMap · Wikipedia)', busy: true }]);
-      const extra0 = qLlmTerms[q.trim()] || [];
-      res = await SM.searchSuggestions(q, D, { webEnabled: web, lookup: getLookupFn(), ocrSearch, extraTerms: extra0 });
-      if (web) {
-        const used = (res.sourcesUsed || []).filter(x => ['nominatim', 'wikipedia', 'wikidata', 'duckduckgo'].includes(x))
-          .map(x => ({ nominatim: 'OpenStreetMap', wikipedia: 'Wikipedia', wikidata: 'Wikidata', duckduckgo: 'DuckDuckGo' }[x]));
-        pills.push({ text: used.length ? 'Web lookup: ' + used.join(' · ') : 'Web lookup: no extra web places' });
-      } else if (typeof getLookupFn() === 'function' && !state.online) {
-        pills.push({ text: 'Offline: showing on-device places only' });
-      }
-      // On-device LLM: interpret descriptive / historical / misspelled queries (on submit, or when results are zero/ambiguous).
-      if (state.q.trim() === q.trim() && cfg.mode === 'local-llm') {
-        const n = (res.suggestions || []).length;
-        const want = qSubmittedFor === q.trim() || n === 0 || n > 3;
-        if (want && !qLlmTried.has(q.trim()) && q.trim().length >= 3) {
-          const av = await SM.llmAvailability(api, cfg);
-          if (!av.available) {
-            pills.push({ text: 'Local LLM: ' + (av.reason || 'no model downloaded yet') + '.', link: 'Open Model Manager' });
-          } else {
-            qLlmTried.add(q.trim());
-            const label = 'Local LLM (' + String(av.tier || '1.5b').toUpperCase() + ')';
-            setLiveStatus(q, pills.concat([{ text: label + ': interpreting query…', busy: true }]));
-            if (state.q.trim() === q.trim()) { qLastSuggestions = res.suggestions || []; qLastOcrHits = res.ocrHits || []; qLiveFor = q.trim(); if (document.body.dataset.route === 'search') runSearch(); }
-            let terms = [];
-            try { terms = await SM.llmExtractPlaces(api, Object.assign({}, cfg, { tier: av.tier }), q); } catch (e) { terms = []; pills.push({ text: label + ': unavailable (' + SM.sanitizeText(e && e.message || e, 80) + ')' }); }
-            if (terms.length) {
-              qLlmTerms[q.trim()] = terms;
-              pills.push({ text: label + ': also searched ' + terms.map(t => '“' + t + '”').join(', ') });
-              if (state.q.trim() === q.trim()) {
-                const res2 = await SM.searchSuggestions(q, D, { webEnabled: web, lookup: getLookupFn(), ocrSearch, extraTerms: terms });
-                if (res2 && Array.isArray(res2.suggestions)) res = res2;
-              }
-            } else if (!pills.some(p => p.text.startsWith(label))) {
-              pills.push({ text: label + ': no extra place names found' });
-            }
-          }
-        } else if (qLlmTerms[q.trim()]) {
-          pills.push({ text: 'Local LLM: also searched ' + qLlmTerms[q.trim()].map(t => '“' + t + '”').join(', ') });
-        }
-      }
+      res = await SM.searchSuggestions(q, D, { webEnabled: web, lookup: getLookupFn() });
+      const used = (res.sourcesUsed || []).filter(x => ['nominatim', 'wikipedia', 'wikidata', 'duckduckgo'].includes(x));
+      pills.length = 0;
+      if (web) pills.push({ text: used.length ? 'Web: ' + used.join(', ') : 'Web: checked' });
+      else pills.push({ text: state.online ? 'Catalog search' : 'Offline' });
     } catch (_) {
-      res = { suggestions: [], ocrHits: [] };
+      res = { suggestions: [] };
     }
-    if (state.q.trim() === q.trim()) qLiveStatus = { q: q.trim(), pills };
-    if (!res || typeof res !== 'object') res = { suggestions: [], ocrHits: [] };
     if (state.q.trim() !== q.trim()) return;
+    setLiveStatus(q, pills);
     qLastSuggestions = res.suggestions || [];
-    qLastOcrHits = res.ocrHits || [];
     qLiveFor = q.trim();
   }
-  // Places for the body: the latest live result (local + OCR index + web, already deduplicated) when it is for
-  // this query, otherwise the instant local-only list.
   async function placesForBody(q) {
     if (qLiveFor === q) return qLastSuggestions;
     const SM = window.RIM_SMART;
@@ -1103,11 +976,9 @@
     const box = $('#sConfirm');
     const SM = window.RIM_SMART;
     if (!box || !SM || !cand) return;
-    const sum = SM.buildConfirmationSummary(cand, D, GR, qLastOcrHits);
+    const sum = SM.buildConfirmationSummary(cand, D, GR, []);
     if (!sum) { box.innerHTML = ''; return; }
     const pSheet = sum.primarySheet;
-    const ocrHtml = sum.pinnedOcr.length ? `<div class="hint" style="margin-top:6px"><b>Pinned OCR labels:</b> ${sum.pinnedOcr.slice(0, 4).map(h => `<a class="yr" href="${esc(h.overlayHref || h.sheetHref)}">${esc(h.text)} (${esc(h.sheetNo)})</a>`).join('')}</div>` : '';
-    const warnHtml = sum.areaScanWarn ? `<p class="hint" style="margin:6px 0 0">Note: ${sum.totalSheets} sheets cover this area (above the ${sum.areaWarnThreshold}-sheet warning threshold). Wi-Fi only is on by default.</p>` : '';
     box.innerHTML = `<div class="card big confirm-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <b>Confirm area: ${esc(sum.name)}</b>
@@ -1115,76 +986,14 @@
       </div>
       <div class="hint">${esc(GEO.fmtLL(sum.lat, sum.lon))} · ${sum.totalSheets} covering sheet${sum.totalSheets === 1 ? '' : 's'}${pSheet ? ' · primary tile: ' + esc(pSheet.no + ' (' + pSheet.name + ')') : ''}</div>
       ${sum.description ? `<p class="hint" style="margin:6px 0">${esc(sum.description)}</p>` : ''}
-      ${ocrHtml}
-      ${warnHtml}
       <div class="btns" style="margin-top:8px">
         ${pSheet && pSheet.editions && pSheet.editions[0] ? `<a class="chip pri" href="${esc(pSheet.editions[0].links.overlay || pSheet.editions[0].links.sheet)}">✓ Yes — Open ${esc(pSheet.no)}</a>` : ''}
         <a class="chip" href="${esc(sum.atHref || ('#/at/' + sum.lat.toFixed(6) + ',' + sum.lon.toFixed(6)))}">All ${sum.totalSheets} sheets here</a>
-        ${pSheet && pSheet.editions && pSheet.editions[0] ? `<button type="button" class="chip" id="btnConfirmOcr" data-ocr-sheet="${esc(pSheet.editions[0].id)}">Scan this sheet (OCR)</button>` : ''}
-        ${sum.allSheetIds.length > 1 ? `<button type="button" class="chip" id="btnConfirmAreaOcr">Scan sheets in this area (${sum.totalSheets})</button>` : ''}
       </div>
     </div>`;
-    enhanceConfirmationWithLlm(cand, sum);
-    const btnOcr = $('#btnConfirmOcr');
-    if (btnOcr) btnOcr.onclick = () => triggerSheetOcr(btnOcr.dataset.ocrSheet);
-    const btnArea = $('#btnConfirmAreaOcr');
-    if (btnArea) btnArea.onclick = () => triggerAreaOcr(sum.allSheetIds);
-  }
-  let qConfirmSeq = 0;
-  async function enhanceConfirmationWithLlm(cand, sum) {
-    const SM = window.RIM_SMART, my = ++qConfirmSeq;
-    try {
-      if (!SM || typeof SM.llmSummarizePlace !== 'function') return;
-      const cfg = SM.loadConfig();
-      if (cfg.mode !== 'local-llm') return;
-      const api = SM.nativeApi();
-      const av = await SM.llmAvailability(api, cfg);
-      if (!av.available) return;
-      const sheets = (sum.sheets || []).flatMap(g => (g.editions || []).map(e => ({ no: g.no, y: e.year })));
-      const txt = await SM.llmSummarizePlace(api, Object.assign({}, cfg, { tier: av.tier }), { name: sum.name, lat: sum.lat, lon: sum.lon, description: sum.description, sheets });
-      if (!txt || my !== qConfirmSeq || qSelectedCandidate !== cand) return;
-      const card = $('#sConfirm .confirm-card');
-      if (!card) return;
-      const p = document.createElement('p');
-      p.className = 'hint llm-summary'; p.style.margin = '6px 0';
-      p.textContent = txt + ' (Local LLM summary of the verified facts above)';
-      const btns = card.querySelector('.btns');
-      card.insertBefore(p, btns || null);
-    } catch (_) { /* grounded card stays as is */ }
-  }
-  async function triggerSheetOcr(sheetId) {
-    const SM = window.RIM_SMART;
-    const api = SM && SM.nativeApi();
-    const s = D && D.byId[sheetId];
-    if (!s) return;
-    if (!api) { toast('Native OCR worker is available on Desktop and Android ARM64 builds.', 5000); return; }
-    const dl = ST.downloads()[sheetId];
-    if (!dl) { toast('Save this sheet offline first, then tap “Scan this sheet (OCR)”.', 5000); go('#/sheet/' + enc(sheetId)); return; }
-    try {
-      toast(`Starting crash-safe tiled OCR on ${s.no}…`, 4000);
-      const st = await api.ocrScanSheet(sheetId, 'DATA', 'sheets/' + ST.fname(sheetId), s.w || 4000, s.h || 4000);
-      toast(`OCR finished on ${s.no}: ${st.tiles_done || 0}/${st.tiles_total || 0} tiles indexed.`, 5000);
-    } catch (e) {
-      toast('OCR: ' + ST.errText(e), 6000);
-    }
-  }
-  async function triggerAreaOcr(sheetIds) {
-    const SM = window.RIM_SMART;
-    const api = SM && SM.nativeApi();
-    if (!sheetIds || !sheetIds.length) return;
-    if (sheetIds.length > (SM ? SM.AREA_SCAN_WARN_THRESHOLD : 20)) {
-      if (!confirm(`This area has ${sheetIds.length} sheets (above 20). Continue queuing area OCR (Wi-Fi only default)?`)) return;
-    }
-    if (!api) { toast('Native area OCR queue is available on Desktop and Android ARM64 builds.', 5000); return; }
-    try {
-      const plan = await api.ocrScanArea(sheetIds);
-      toast(`Area OCR plan ready: ${plan.count || sheetIds.length} sheets (Wi-Fi only: ${plan.wifi_only_default !== false ? 'on' : 'off'}).`, 5000);
-    } catch (e) {
-      toast('Area OCR: ' + ST.errText(e), 6000);
-    }
   }
   function vSearch() {
-    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), coordinates (<i>26.71, 88.43</i>), or vanished places via Smart Search &amp; OCR.</p><div id="sConfirm"></div><div id="sres"></div>`);
+    page(`<h1>Search</h1><p class="sub">Towns, railway stations, sheet numbers (<i>78 B/6</i>, <i>NG 45-7</i>), coordinates (<i>26.71, 88.43</i>), or map abbreviations &amp; old names.</p><div id="sConfirm"></div><div id="sres"></div>`);
     runSearch();
     if (qSelectedCandidate) renderConfirmationCard(qSelectedCandidate);
   }
@@ -1195,7 +1004,7 @@
     if (!q) {
       qSelectedCandidate = null; qBodyPlaces = [];
       const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
-      box.innerHTML = ['Siliguri Road', 'Kishanganj City', 'Sevoke', '78 B/6', 'NG 45-7', '26.71, 88.43', 'Lumding', 'Badarpur', 'Silchar'].map(x => `<a class="yr" data-q="${esc(x)}">${esc(x)}</a>`).join('');
+      box.innerHTML = ['Siliguri Road', 'Kishanganj City', 'Sevoke', '78 B/6', 'NG 45-7', '26.71, 88.43', 'Lumding', 'Badarpur', 'R.S.', 'Gauhati'].map(x => `<a class="yr" data-q="${esc(x)}">${esc(x)}</a>`).join('');
       return;
     }
     const r = D.search(q);
@@ -1205,20 +1014,42 @@
     let h = statusPillsHtml(q);
     if (r.coords) h += `<h2>Coordinates</h2>` + row({href: `#/at/${r.coords[0].toFixed(5)},${r.coords[1].toFixed(5)}`, title: 'Sheets covering ' + GEO.fmtLL(r.coords[0], r.coords[1]), ic: '◎'});
     if (places.length) {
-      h += `<h2>Places</h2><p class="hint" style="margin:0 0 6px">Tap a place to confirm its area. No map tiles are downloaded or OCR-scanned until you confirm.${qLivePending ? ' Looking up more places…' : ''}</p>`
+      h += `<h2>Places</h2><p class="hint" style="margin:0 0 6px">Tap a place to confirm its area. No map tiles are downloaded until you confirm.${qLivePending ? ' Looking up more places…' : ''}</p>`
         + places.map((c, i) => placeCandRow(c, i)).join('');
     }
     if (r.sheets.length) h += `<h2>Map sheets</h2>` + r.sheets.map(e => row({href: `#/sheetno/${e.s.src}/${enc(e.s.no)}`, title: e.s.no + ' · ' + e.s.name, sub: D.seriesLabel(e.s.src) + ' · ' + e.n + ' edition' + (e.n > 1 ? 's' : ''), ic: 'map'})).join('');
-    const ocrRows = (qLiveFor === q ? qLastOcrHits : []).map(hit => {
-      const SM = window.RIM_SMART;
-      const s = D.byId[hit.sheet_id || hit.sheetId];
-      if (!s || !SM) return '';
-      const pin = SM.pinpointOcrHit(hit, s, GR, hit.full_w, hit.full_h);
-      return row({href: pin ? pin.overlayHref : '#/sheet/' + enc(s.id), title: hit.text || '', sub: `${s.no} · ${s.name}${pin ? ' · ' + GEO.fmtLL(pin.lat, pin.lon) : ''}`, ic: '⌕'});
-    }).filter(Boolean);
-    if (ocrRows.length) h += `<h2>Indexed OCR labels</h2><p class="hint" style="margin:0 0 6px">From sheets already scanned on this device.</p>` + ocrRows.join('');
-    const empty = `<div class="empty">Nothing found for “${esc(q)}”. Try another spelling, a sheet number or coordinates${qLivePending ? ', or wait for the web lookup to finish' : ''}.</div>`;
-    box.innerHTML = h ? h + (places.length || r.sheets.length || r.coords || ocrRows.length ? '' : empty) : empty;
+
+    // Matching Reference Index entries (abbreviations, old/current names, symbols)
+    const idxHits = window.RIM_INDEX ? window.RIM_INDEX.search(q, 'all').slice(0, 6) : [];
+    if (idxHits.length) {
+      h += `<h2>Map reference index</h2>` + idxHits.map(hit => {
+        if (hit.kind === 'abbr') return row({href: '#/index', title: hit.item.code + ' — ' + hit.item.meaning, sub: hit.item.group + ' · ' + hit.item.note, ic: '§'});
+        if (hit.kind === 'names') return row({href: '#/index', title: hit.item.oldName + ' → ' + hit.item.currentName, sub: hit.item.region + ' · ' + hit.item.note, ic: '§'});
+        return row({href: '#/index', title: hit.item.name, sub: hit.item.group + ' · ' + hit.item.desc, ic: '§'});
+      }).join('');
+    }
+
+    const empty = `<div class="empty">Nothing found in the built-in catalogue for “${esc(q)}”. Try another spelling, a sheet number or coordinates${qLivePending ? ', or wait for the web lookup to finish' : ''}.</div>`;
+    let bodyHtml = (h || '') + (places.length || r.sheets.length || r.coords || idxHits.length ? '' : empty);
+
+    // Single Google Search button below built-in results -> Google Programmable Search Engine across the 42 history sites (no Instagram/Facebook)
+    if (window.RIM_RESOURCES) {
+      const RES = window.RIM_RESOURCES;
+      const pseUrl = RES.buildHistorySearchUrl(q);
+      bodyHtml += `<div class="card pse-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div>
+            <b>Google Search (History sites)</b>
+            <div class="hint">Searches exact “${esc(q)}” across ${RES.HISTORY_SEARCH_SITES.length} curated railway, archive, map &amp; history sites (excludes Instagram &amp; Facebook) in your external browser.</div>
+          </div>
+          ${pseUrl
+            ? `<a class="chip pri" id="btnGoogleHistorySearch" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>🔎 Google Search ↗</a>`
+            : `<a class="chip" id="btnGoogleHistorySearch" href="#/about">⚙ Set Google Search ID</a>`}
+        </div>
+        ${!pseUrl ? `<p class="hint" style="margin:6px 0 0">Google Programmable Search Engine ID (<code>cx</code>) is not configured yet. Create the engine with the 42 curated sites and paste its ID in <b>About → History Search</b>.</p>` : ''}
+      </div>`;
+    }
+    box.innerHTML = bodyHtml;
   }
   function selectPlace(idx) {
     const cand = qBodyPlaces[idx];
@@ -1238,7 +1069,7 @@
   }
   $('#q').addEventListener('input', e => {
     state.q = e.target.value;
-    qSelectedCandidate = null; qSubmittedFor = null;
+    qSelectedCandidate = null;
     const cf = $('#sConfirm'); if (cf) cf.innerHTML = '';
     if (document.body.dataset.route !== 'search') { location.hash = '#/search'; } else runSearch();
     clearTimeout(qSuggestTimer);
@@ -1247,7 +1078,6 @@
   $('#q').addEventListener('focus', () => { if (document.body.dataset.route !== 'search' && $('#q').value) location.hash = '#/search'; });
   $('#searchForm').addEventListener('submit', e => {
     e.preventDefault(); $('#q').blur();
-    qSubmittedFor = state.q.trim();
     if (document.body.dataset.route !== 'search') location.hash = '#/search'; else runSearch();
     clearTimeout(qSuggestTimer);
     fetchLiveSuggestions(state.q);
@@ -1258,11 +1088,6 @@
     const a = e.target.closest('[data-q]'); if (a) runExample(a.dataset.q);
   });
   document.addEventListener('keydown', e => {
-    if (vCur && findApi && ((e.key === 'f' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')))) {
-      e.preventDefault();
-      findApi.open();
-      return;
-    }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const pc = e.target.closest && e.target.closest('[data-place-idx]');
     if (pc) { e.preventDefault(); selectPlace(Number(pc.dataset.placeIdx)); }
@@ -1419,155 +1244,179 @@
     paintModelRows();
   }
 
+  /* ---------------- Reference Index (#/index) ---------------- */
+  let idxCat = 'all', idxQuery = '';
+  function vIndex() {
+    const IDX = window.RIM_INDEX;
+    if (!IDX) return page('<div class="empty">Reference index unavailable.</div>');
+    page(`<h1>Map Reference Index</h1>
+      <p class="sub">Authentic Survey of India &amp; US Army Map Service abbreviations (${IDX.ABBREVIATIONS.length}), old &amp; current place names (${IDX.PLACE_NAMES.length}), and conventional map symbols (${IDX.SYMBOLS.length}).</p>
+      <div class="idx-bar">
+        <input id="idxQ" type="search" value="${esc(idxQuery)}" placeholder="Filter abbreviations (R.S., D.B., T.E.), old names (Gauhati, Cawnpore), symbols…" aria-label="Filter reference index">
+        <button type="button" class="chip${idxCat === 'all' ? ' on' : ''}" data-icat="all">All</button>
+        <button type="button" class="chip${idxCat === 'abbr' ? ' on' : ''}" data-icat="abbr">Abbreviations</button>
+        <button type="button" class="chip${idxCat === 'names' ? ' on' : ''}" data-icat="names">Old &amp; current names</button>
+        <button type="button" class="chip${idxCat === 'symbols' ? ' on' : ''}" data-icat="symbols">Map symbols</button>
+      </div>
+      <div id="idxList"></div>`);
+
+    const renderList = () => {
+      const box = $('#idxList'); if (!box) return;
+      const hits = IDX.search(idxQuery, idxCat);
+      if (!hits.length) { box.innerHTML = '<div class="empty">No matching index entries.</div>'; return; }
+      const renderSection = (title, items, fn) => items.length ? `<h2>${title} (${items.length})</h2><div class="idx-grid">${items.map(fn).join('')}</div>` : '';
+      const abbrs = hits.filter(h => h.kind === 'abbr').map(h => h.item);
+      const names = hits.filter(h => h.kind === 'names').map(h => h.item);
+      const syms = hits.filter(h => h.kind === 'symbols').map(h => h.item);
+      box.innerHTML =
+        renderSection('Map Abbreviations', abbrs, a => `<div class="idx-card"><div class="idx-head"><span class="idx-code">${esc(a.code)}</span><span class="badge">${esc(a.group)}</span></div><b>${esc(a.meaning)}</b>${a.aliases && a.aliases.length ? `<small>Also: ${esc(a.aliases.join(', '))}</small>` : ''}<small>${esc(a.note)}</small></div>`) +
+        renderSection('Old & Current Place Names', names, n => `<div class="idx-card"><div class="idx-head"><b>${esc(n.oldName)} → ${esc(n.currentName)}</b><span class="badge">${esc(n.region)}</span></div>${n.aliases && n.aliases.length ? `<small>Also: ${esc(n.aliases.join(', '))}</small>` : ''}<small>${esc(n.note)}</small><div class="btns" style="margin-top:4px"><button type="button" class="mini" data-idx-search="${esc(n.currentName.split(' (')[0])}">Search maps</button></div></div>`) +
+        renderSection('Map Symbols (SOI & AMS)', syms, s => `<div class="idx-card"><div class="idx-sym">${s.svg}<div><b>${esc(s.name)}</b><br><span class="badge">${esc(s.group)}</span></div></div><small>${esc(s.desc)}</small></div>`);
+    };
+
+    renderList();
+    const inp = $('#idxQ');
+    if (inp) inp.oninput = () => { idxQuery = inp.value; renderList(); };
+    const el = scr();
+    el.onclick = e => {
+      const c = e.target.closest('[data-icat]');
+      if (c) {
+        idxCat = c.dataset.icat;
+        el.querySelectorAll('[data-icat]').forEach(b => b.classList.toggle('on', b.dataset.icat === idxCat));
+        renderList();
+        return;
+      }
+      const s = e.target.closest('[data-idx-search]');
+      if (s) { state.q = s.dataset.idxSearch; $('#q').value = state.q; go('#/search'); }
+    };
+    cleanup = () => { el.onclick = null; };
+  }
+
   function smartSettingsHtml() {
     const SM = window.RIM_SMART;
+    const RES = window.RIM_RESOURCES;
     if (!SM) return '';
     const cfg = SM.loadConfig();
-    const d = SM.HARDWARE_DISCLAIMER;
-    if (!cfg.accepted) {
-      return `<h2>Smart Search &amp; Crash-Safe OCR (2.0.0-beta)</h2><div class="card big">
-        <b>${esc(d.title)}</b>
-        <p class="hint" style="margin:6px 0">${esc(d.summary)}</p>
-        <p class="hint" style="margin:4px 0"><b>Minimum (Android ARM64):</b> ${esc(d.minimumAndroid)}<br><b>Minimum (Desktop):</b> ${esc(d.minimumDesktop)}<br><b>Recommended:</b> ${esc(d.recommended)}</p>
-        <p class="hint" style="margin:6px 0">${esc(d.caveats)}</p>
-        <div class="btns"><button type="button" class="chip pri" id="smartAccept">I understand — Enable Smart Search &amp; OCR</button></div>
+    const packs = SM.MODEL_MANIFEST.filter(p => p.kind === 'ocr' || p.id === 'sidecar-ocr');
+    const totalBytes = Object.values(mmState.list).reduce((a, s) => a + (Number(s && (s.bytes || s.bytesOnDisk)) || 0), 0);
+    const totalStr = totalBytes ? ' · ' + fmtBytes(totalBytes) + ' on disk' : '';
+    const curCx = RES ? RES.getPseCx() : '';
+    return `<h2>History Search (Google Programmable Search Engine)</h2>
+      <div class="card">
+        <p class="hint" style="margin:0 0 8px">Searches exact place names across ${RES ? RES.HISTORY_SEARCH_SITES.length : 42} curated railway, archive, historical map, and Creative Commons sites (excluding Instagram &amp; Facebook) in your external browser.</p>
+        <div class="smart-cfg">
+          <label for="pseCxInput"><b>Search Engine ID (<code>cx</code>):</b></label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <input id="pseCxInput" type="text" value="${esc(curCx)}" placeholder="Paste your Google PSE cx ID (e.g. 0123456789abcdef0)" style="flex:1;min-width:180px">
+            <button type="button" class="chip pri" id="btnSavePseCx">Save ID</button>
+            <button type="button" class="chip" id="btnCopySites">Copy 42 sites</button>
+          </div>
+          <div id="pseCxStatus" class="hint">${curCx ? 'Configured — the Google Search button below Search results and on Place pages is active.' : 'Not configured yet — create a Google Programmable Search Engine with the 42 curated sites and paste its cx ID here.'}</div>
+        </div>
+      </div>
+      <h2>Localized Text Recognition (Optional OCR Pack)</h2>
+      <div class="card">
+        <p class="hint" style="margin:0 0 6px">Used only when you confirm a cropped spot/area in <b>Inspect</b> or run <b>Auto-align</b>. Never scans whole sheets. Stored locally${esc(totalStr)}.</p>
+        <div id="mmList">${packs.map(p => modelRowHtml(p, cfg)).join('')}</div>
       </div>`;
-    }
-    const hist = SM.loadHistory();
-    const ctxInfo = SM.contextUsage(hist, cfg.contextLimit || 4096);
-    const pct = Math.round(ctxInfo.ratio * 100);
-    const packsHtml = SM.MODEL_MANIFEST.map(p => modelRowHtml(p, cfg)).join('');
-
-    return `<h2>Smart Search &amp; Crash-Safe OCR</h2><div class="card big">
-      <p class="hint" style="margin:0 0 8px">Search directly from the top search bar. Disambiguation suggestions appear first; no map tiles are downloaded or OCR-scanned until you select and confirm a place.</p>
-      <div class="ctx-meter ${esc(ctxInfo.state)}" role="status" aria-live="polite">
-        <div>Saved context: <b>${n0(ctxInfo.used)} / ${n0(ctxInfo.limit)} tokens</b> (${pct}%)</div>
-        <div class="ctx-track"><div class="ctx-fill" style="width:${pct}%"></div></div>
-      </div>
-      <div class="btns" style="margin-top:8px">
-        <button type="button" class="chip${cfg.mode === 'rule' ? ' on' : ''}" id="smRule">No-LLM (Rule + Lookup)</button>
-        <button type="button" class="chip${cfg.mode === 'local-llm' ? ' on' : ''}" id="smLocal">Local LLM (Sidecar / localhost)</button>
-        <button type="button" class="chip" id="smClear"${hist.length ? '' : ' disabled'}>Clear history</button>
-      </div>
-      ${cfg.mode === 'local-llm' ? `<div style="margin-top:8px">
-        <label class="hint">Loopback Ollama / LM Studio URL (127.0.0.1 / localhost only):
-          <input type="text" id="smEp" value="${esc(cfg.endpoint || '')}" placeholder="http://127.0.0.1:11434/v1/chat/completions" style="width:100%;margin-top:4px">
-        </label>
-      </div>` : ''}
-      <h3 style="margin:12px 0 6px;font-size:14px">On-Demand Model &amp; OCR Packs (SHA-256 verified)</h3>
-      <div id="modelList">${packsHtml}</div>
-      <div class="btns" style="margin-top:10px">
-        <button type="button" class="chip" id="btnOcrExport">Export OCR index (.rimocr)</button>
-        <button type="button" class="chip" id="btnOcrImport">Import OCR index (.rimocr)</button>
-      </div>
-    </div>`;
   }
+
   function wireSmartSettings(redraw) {
     const SM = window.RIM_SMART;
+    const RES = window.RIM_RESOURCES;
     if (!SM) return;
-    const cfg = SM.loadConfig();
-    const api = SM.nativeApi();
-    const acc = $('#smartAccept');
-    if (acc) acc.onclick = () => { cfg.accepted = true; SM.saveConfig(cfg); redraw(); };
-    const rBtn = $('#smRule'), lBtn = $('#smLocal'), clr = $('#smClear'), ep = $('#smEp');
-    if (rBtn) rBtn.onclick = () => { cfg.mode = 'rule'; SM.saveConfig(cfg); redraw(); };
-    if (lBtn) lBtn.onclick = () => { cfg.mode = 'local-llm'; SM.saveConfig(cfg); redraw(); };
-    if (clr) clr.onclick = () => { if (confirm('Clear saved Smart Search history on this device?')) { SM.clearHistory(); redraw(); } };
-    if (ep) ep.onchange = () => {
-      if (!SM.isLoopbackUrl(ep.value)) { toast('Refused: only loopback localhost/127.0.0.1 endpoints are allowed.', 5000); ep.value = cfg.endpoint; return; }
-      cfg.endpoint = ep.value.trim(); SM.saveConfig(cfg);
-    };
-    document.querySelectorAll('[data-model-tier]').forEach(b => {
-      b.onclick = () => { cfg.tier = b.dataset.modelTier; SM.saveConfig(cfg); toast('Active LLM tier set to ' + cfg.tier.toUpperCase(), 3000); redraw(); };
-    });
+    const api = mmApi();
+    if (!mmState.listed && api) refreshModelList();
+    if (mmUnsub) { try { mmUnsub(); } catch (_) {} mmUnsub = null; }
+    mmUnsub = SM.subscribeModelProgress(() => paintModelRows());
 
-    if (!$('#modelList')) return;
-    // Live updates: repaint rows on every progress change; refresh list state when an operation ends.
-    if (mmUnsub) { mmUnsub(); mmUnsub = null; }
-    if (api && api.onModelProgress) {
-      mmUnsub = api.onModelProgress((id, a) => {
-        if (!document.getElementById('modelList')) return;
-        paintModelRows();
-        if (!a) refreshModelList();
-      });
+    const saveCxBtn = $('#btnSavePseCx');
+    if (saveCxBtn && RES) {
+      saveCxBtn.onclick = () => {
+        const inp = $('#pseCxInput');
+        const raw = inp ? inp.value.trim() : '';
+        if (!raw) {
+          RES.setPseCx('');
+          toast('Cleared Google Search Engine ID');
+          if (typeof redraw === 'function') redraw();
+          return;
+        }
+        const saved = RES.setPseCx(raw);
+        if (!saved) { toast('Invalid cx ID format (expected letters, digits, : _ -)'); return; }
+        toast('Saved Google Programmable Search Engine ID');
+        if (typeof redraw === 'function') redraw();
+      };
     }
-    paintModelRows();
-    refreshModelList();
+    const copySitesBtn = $('#btnCopySites');
+    if (copySitesBtn && RES) {
+      copySitesBtn.onclick = () => {
+        const txt = RES.HISTORY_SEARCH_SITES.join('\n');
+        (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject())
+          .then(() => toast('Copied ' + RES.HISTORY_SEARCH_SITES.length + ' history domains'))
+          .catch(() => toast(RES.HISTORY_SEARCH_SITES.length + ' sites ready'));
+      };
+    }
 
+    const mmList = $('#mmList');
     const startDownload = async id => {
-      if (!api) { toast('On-demand model downloads run in Desktop and Android ARM64 builds.', 5000); return; }
-      if (mmActive()[id]) return;
-      const pr = api.modelDownload(id, '');
-      paintModelRows();
+      if (!api) { toast('Pack downloads require the Desktop or Android ARM64 build.', 5000); return; }
+      const p = SM.MODEL_MANIFEST.find(x => x.id === id);
       try {
-        const res = await pr;
-        if (res && res.verified === false) toast('Downloaded ' + id + ', but it could not be SHA-256 verified (no pinned hash).', 5000);
-        else toast('Downloaded & SHA-256 verified: ' + id, 4000);
+        await api.modelDownload(id, (p && p.sha256) || '');
+        toast('Installed & verified ' + id, 4000);
       } catch (e) {
-        if (!/cancel/i.test(String(e && e.message || e))) toast('Download failed: ' + ST.errText(e), 5000);
+        const msg = ST.errText(e);
+        if (!/cancel/i.test(msg)) toast('Download failed: ' + msg, 6000);
+      } finally {
+        await refreshModelList();
       }
-      await refreshModelList();
     };
-    const list = $('#modelList');
-    list.onclick = async ev => {
-      const t = ev.target.closest('button');
-      if (!t || !list.contains(t)) return;
-      const ds = t.dataset;
-      if (ds.modelDl || ds.modelRetry) { await startDownload(ds.modelDl || ds.modelRetry); return; }
+    if (mmList) mmList.onclick = async e => {
+      const btn = e.target.closest('button'); if (!btn) return;
+      const ds = btn.dataset;
+      if (ds.modelDl) return startDownload(ds.modelDl);
       if (ds.modelCancel) {
+        const id = ds.modelCancel;
         if (!api) return;
-        t.disabled = true;
-        try { await api.modelCancel(ds.modelCancel); } catch (e) { toast('Cancel: ' + ST.errText(e), 4000); }
+        try { await api.modelCancel(id); toast('Paused ' + id + ' (partial file kept to resume)', 4000); }
+        catch (err) { toast(ST.errText(err), 4000); }
+        await refreshModelList();
         return;
       }
       if (ds.modelVerify) {
         const id = ds.modelVerify;
         if (!api) return;
-        try { await api.modelVerify(id); } catch (e) { toast('Verify: ' + ST.errText(e), 5000); }
+        try { await api.modelVerify(id); } catch (err) { toast('Verify: ' + ST.errText(err), 5000); }
         await refreshModelList();
         return;
       }
       if (ds.modelDel) {
         const id = ds.modelDel;
         if (!api) { toast('Model storage is managed in Desktop and Android ARM64 builds.', 4000); return; }
-        if (!confirm('Remove downloaded pack ' + id + ' (and any partial download) from this device?')) return;
+        if (!confirm('Remove downloaded pack ' + id + ' from this device?')) return;
         try {
           if (mmActive()[id]) { try { await api.modelCancel(id); } catch (_) {} }
           await api.modelDelete(id); toast('Removed ' + id, 3000);
-        } catch (e) { toast(ST.errText(e), 5000); }
+        } catch (err) { toast(ST.errText(err), 5000); }
         await refreshModelList();
       }
     };
-    const exp = $('#btnOcrExport'), imp = $('#btnOcrImport');
-    if (exp) exp.onclick = async () => {
-      if (!api) { toast('OCR export is available on Desktop and Android ARM64 builds.', 4000); return; }
-      try { const msg = await api.ocrExportBundle(Object.keys(ST.downloads()), 'retro-india-maps.rimocr'); toast('Exported: ' + msg, 5000); }
-      catch (e) { toast('Export: ' + ST.errText(e), 5000); }
-    };
-    if (imp) imp.onclick = async () => {
-      if (!api) { toast('OCR import is available on Desktop and Android ARM64 builds.', 4000); return; }
-      const fn = prompt('Enter .rimocr bundle filename in exports folder:', 'retro-india-maps.rimocr');
-      if (!fn) return;
-      try { const rep = await api.ocrImportBundle(fn, Object.keys(D.byId)); toast('Imported ' + (rep.imported || []).length + ' sheet(s).', 5000); }
-      catch (e) { toast('Import: ' + ST.errText(e), 5000); }
-    };
-  }
-  function vSmart() {
-    page(`<h1>Smart Search &amp; OCR</h1>${smartSettingsHtml()}`);
-    wireSmartSettings(vSmart);
   }
 
-  /* ---------------- saved (offline) ---------------- */
+  /* ---------------- saved (offline sheets, places & finds) ---------------- */
   function vSaved() {
     const dl = ST.downloads(), ids = Object.keys(dl).filter(id => D.byId[id]).sort((a, b) => D.numCmp(D.byId[a].no, D.byId[b].no) || (D.byId[a].y || 0) - (D.byId[b].y || 0));
     const pl = ST.savedPlaces(), tot = ids.reduce((a, id) => a + (dl[id].bytes || 0), 0);
-    page(`<h1>Saved</h1><p class="sub">${ids.length} sheet${ids.length === 1 ? '' : 's'} on this device (${fmtBytes(tot)}) · ${pl.length} place${pl.length === 1 ? '' : 's'}. Saved items work without a network.</p>
+    const fn = ST.finds ? ST.finds.all() : [];
+    page(`<h1>Saved</h1><p class="sub">${ids.length} sheet${ids.length === 1 ? '' : 's'} on this device (${fmtBytes(tot)}) · ${pl.length} place${pl.length === 1 ? '' : 's'} · ${fn.length} find${fn.length === 1 ? '' : 's'}. Saved items work without a network.</p>
       <h2>Sheets</h2>${ids.length ? ids.map(id => { const s = D.byId[id]; return `<div class="shr" data-href="#/view/${enc(id)}"><span class="y">${s.y || '—'}</span><div class="tx"><b>${esc(s.no)} · ${esc(s.name)}</b><small>${esc(D.seriesLabel(s.src))} · ${fmtBytes(dl[id].bytes || 0)}</small></div><button class="info" data-href="#/sheet/${enc(id)}" aria-label="Details">ⓘ</button><button class="info" data-del="${esc(id)}" aria-label="Delete">🗑</button></div>`; }).join('') : '<div class="empty">No sheets saved yet. Open a sheet and tap “Save offline”.</div>'}
       ${ids.length > 1 ? '<div class="btns"><button class="chip" id="delAll">Delete all saved sheets</button></div>' : ''}
-      <h2>Places</h2>${pl.length ? pl.map(p => { const q = D.findPlace(p.name, p.lat, p.lon); return row({href: q ? '#/place/' + q.i : `#/at/${p.lat},${p.lon}`, title: p.name, sub: [p.district, p.state].filter(Boolean).join(' · ') + ' · with Wikipedia summary', ic: p.kind === 'town' ? '⌂' : '⇌'}); }).join('') : '<div class="empty">Save a place from its page to keep its Wikipedia summary offline.</div>'}`);
+      <h2>Places</h2>${pl.length ? pl.map(p => { const q = D.findPlace(p.name, p.lat, p.lon); return row({href: q ? '#/place/' + q.i : `#/at/${p.lat},${p.lon}`, title: p.name, sub: [p.district, p.state].filter(Boolean).join(' · ') + ' · with Wikipedia summary', ic: p.kind === 'town' ? '⌂' : '⇌'}); }).join('') : '<div class="empty">Save a place from its page to keep its Wikipedia summary offline.</div>'}
+      <h2>Saved finds</h2>${fn.length ? fn.map(f => `<div class="shr" data-href="#/at/${f.lat},${f.lon}"><span class="y">📌</span><div class="tx"><b>${esc(f.name || 'Find')}</b><small>${esc(GEO.fmtLL(f.lat, f.lon))}${f.sheet ? ' · ' + esc(f.sheet) : ''}${f.note ? ' · ' + esc(f.note) : ''}</small></div><button class="info" data-del-find="${esc(f.id)}" aria-label="Delete find">🗑</button></div>`).join('') : '<div class="empty">No saved finds yet. Drop a pin in the overlay viewer to save a spot.</div>'}`);
     const pane = paneId, again = () => { const was = paneId, wc = cleanup; paneId = pane; try { vSaved(); } finally { paneId = was; if (pane !== was) { listCleanup = cleanup; cleanup = wc; } } };
     scr().onclick = async e => {
       const d = e.target.closest('[data-del]'); if (d) { e.stopPropagation(); const s = D.byId[d.dataset.del]; if (confirm(`Delete ${s.no} (${s.y}) from this device?`)) { await ST.remove(s.id); again(); } return; }
+      const df = e.target.closest('[data-del-find]'); if (df) { e.stopPropagation(); if (confirm('Delete this saved find?')) { ST.finds.remove(df.dataset.delFind); again(); } return; }
       if (e.target.closest('#delAll') && confirm('Delete all saved sheets?')) { for (const id of ids) await ST.remove(id); again(); }
     };
     const el = scr(); cleanup = () => { el.onclick = null; };
@@ -1580,8 +1429,10 @@
     return `<h2>Appearance &amp; Theme</h2><div class="card"><p class="hint" style="margin:0 0 6px">Switches immediately and is saved on this device.</p><div class="theme-grid" role="radiogroup" aria-label="Theme">${window.RIM_THEME.THEMES.map(t => `<button type="button" class="theme-opt${t.id === cur ? ' on' : ''}" data-theme-pick="${esc(t.id)}" role="radio" aria-checked="${t.id === cur ? 'true' : 'false'}"><b>${esc(t.label)}</b><small>${esc(t.desc)}</small></button>`).join('')}</div></div>`;
   }
   function vAbout() {
+    const galleries = window.RIM_RESOURCES ? window.RIM_RESOURCES.ABOUT_GALLERIES : [];
     page(`<h1>Retro India Maps</h1><p class="sub">Version ${VERSION} · ${n0(D.sheets.length)} catalogued sheets · catalogue built ${esc(D.cat.built)}</p>
       ${themePickerHtml()}${smartSettingsHtml()}<p>A directory of colonial-era and mid-century survey maps of India and South Asia: find a place or a railway station, see every old sheet that covers it, read what Wikipedia says about it, and open the scans in a zoomable viewer or save them for offline use. Built for railway history, such as the defunct stations and branch lines of the Darjeeling Himalayan Railway.</p>
+      ${galleries.length ? `<h2>Historical map &amp; photo galleries</h2><div class="card"><p class="hint" style="margin:0 0 8px">General archives and collections (opens in your external browser). Place pages link directly to resources for that specific place.</p><table class="kv">${galleries.map(g => `<tr><td><small>${esc(g.licence)}</small></td><td><b>${ext(g.url, g.name)} ↗</b><br><small>${esc(g.desc)}</small></td></tr>`).join('')}</table></div>` : ''}
       <h2>Map collections</h2><div class="card"><table class="kv">${D.cat.sources.map(s => `<tr><td>${n0(s.count)}</td><td><b>${esc(s.title)}</b><br>${esc(s.holder)}<br>${ext(s.url)}<br><small>${esc(s.licence)} · ${esc(s.credit)}</small></td></tr>`).join('')}</table></div>
       <h2>Places &amp; Wikipedia</h2><p>Towns and railway stations: ${ext('https://www.geonames.org/', 'GeoNames')} (CC BY 4.0), plus a hand-made list of historic DHR sites with approximate positions. Summaries and pictures: ${ext('https://www.wikipedia.org/', 'Wikipedia')} contributors, CC BY-SA 4.0, fetched live and cached. Locator maps © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap')} contributors.</p>
       <h2>How sheets are found</h2><p>Each sheet's footprint comes from its number: Survey of India “India and Adjacent Countries” degree sheets (4°×4°, e.g. 72, 78), letters A–P (1°×1°), half-inch quarters (NE/NW/SE/SW) and one-inch sheets /1–/16 (15′×15′); AMS sheets are 1°×1.5° cells of the IMW grid (NG 45-7). A place is “covered” when its coordinates fall inside the footprint, so sheets can overlap the edge by a few kilometres.</p>

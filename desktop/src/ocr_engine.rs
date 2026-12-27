@@ -3,8 +3,7 @@
 //! Loads ONNX Runtime dynamically from <models_dir>/bin/{libonnxruntime.so,onnxruntime.dll}
 //! and PP-OCRv5 ONNX models from <models_dir>/ocr-ppocrv5/. Zero unsafe code.
 
-use crate::ocr_index::{OcrLineInput, TileSpec};
-use crate::ocr_worker::{WorkerRequest, WorkerResponse, ENGINE_VERSION};
+use crate::ocr_worker::{CropLine, WorkerRequest, WorkerResponse};
 use ort::session::Session;
 use ort::value::Tensor;
 use std::collections::VecDeque;
@@ -324,20 +323,11 @@ fn phonetic_key(norm: &str) -> String {
     out
 }
 
-fn process_tile(
+fn process_crop(
     models: &mut LoadedModels,
     scan: &DecodedScan,
-    tile: &TileSpec,
-) -> Result<Vec<OcrLineInput>, String> {
-    let (tile_rgb, tw, th) = crop_rgb(
-        &scan.rgb,
-        scan.w,
-        scan.h,
-        tile.x as usize,
-        tile.y as usize,
-        tile.w as usize,
-        tile.h as usize,
-    );
+) -> Result<Vec<CropLine>, String> {
+    let (tile_rgb, tw, th) = (&scan.rgb, scan.w, scan.h);
     if tw < 8 || th < 8 {
         return Ok(Vec::new());
     }
@@ -412,24 +402,10 @@ fn process_tile(
         if norm.is_empty() {
             continue;
         }
-        lines.push(OcrLineInput {
+        lines.push(CropLine {
             text,
-            variant_key: norm.clone(),
-            phonetic_key: phonetic_key(&norm),
-            normalized_text: norm,
-            bbox_px: [
-                (tile.x as usize + b.x0) as f64,
-                (tile.y as usize + b.y0) as f64,
-                (tile.x as usize + b.x1) as f64,
-                (tile.y as usize + b.y1) as f64,
-            ],
-            angle: 0.0,
             confidence: conf,
-            engine_version: ENGINE_VERSION.into(),
-            kind: "map".into(),
-            tile_no: tile.tile_no,
-            lat: None,
-            lon: None,
+            bbox_px: [b.x0 as f64, b.y0 as f64, b.x1 as f64, b.y1 as f64],
         });
     }
     Ok(lines)
@@ -439,8 +415,7 @@ pub fn run_worker_loop(models_dir: &Path) {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     let mut models: Option<LoadedModels> = None;
-    let mut cached_scan: Option<DecodedScan> = None;
-
+    
     for line in stdin.lock().lines() {
         let raw = match line {
             Ok(s) => s,
@@ -465,18 +440,14 @@ pub fn run_worker_loop(models_dir: &Path) {
                 let _ = write_resp(&mut stdout, &WorkerResponse { ok: true, lines: Vec::new(), error: None });
                 break;
             }
-            "tile" => {
-                let resp = (|| -> Result<Vec<OcrLineInput>, String> {
+            "crop" => {
+                let resp = (|| -> Result<Vec<CropLine>, String> {
                     if models.is_none() {
                         models = Some(load_models(models_dir)?);
                     }
                     let scan_path = req.scan_path.as_deref().ok_or("missing scan_path")?;
-                    let tile = req.tile.as_ref().ok_or("missing tile")?;
-                    let need_decode = cached_scan.as_ref().map(|s| s.path != scan_path).unwrap_or(true);
-                    if need_decode {
-                        cached_scan = Some(decode_jpeg_rgb(scan_path)?);
-                    }
-                    process_tile(models.as_mut().unwrap(), cached_scan.as_ref().unwrap(), tile)
+                    let decoded = decode_jpeg_rgb(scan_path)?;
+                    process_crop(models.as_mut().unwrap(), &decoded)
                 })();
                 let msg = match resp {
                     Ok(lines) => WorkerResponse { ok: true, lines, error: None },

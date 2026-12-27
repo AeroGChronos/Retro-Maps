@@ -5,18 +5,10 @@ import '../www/js/georef.js'; import '../www/js/export.js'; import '../www/js/ge
 const GR = globalThis.RIM_GEOREF, EX = globalThis.RIM_EXPORT, SM = globalThis.RIM_SMART;
 const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
 
-// 1. model
-const SHA = '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597';
-const js3 = SM.MODEL_MANIFEST.find(p => p.id === 'llm-3b');
-ok('JS manifest: upper tier is Qwen3-4B-Instruct-2507, Apache-2.0', js3 && /Qwen3-4B-Instruct-2507/.test(js3.label) && js3.licence === 'Apache-2.0' && js3.approxBytes === 2497281120, JSON.stringify(js3));
-ok('JS manifest: mid-range default stays Qwen2.5-1.5B-Instruct, Apache-2.0', SM.MODEL_MANIFEST.some(p => p.id === 'llm-1.5b' && /Qwen2\.5-1\.5B/.test(p.label) && p.licence === 'Apache-2.0'));
-const rs = fs.readFileSync('desktop/src/models.rs', 'utf8'), java = fs.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/ModelManagerPlugin.java', 'utf8');
-const svc = fs.readFileSync('android/app/src/main/java/com/aerogenin/retroindiamaps/LlmService.java', 'utf8');
-ok('desktop models.rs pins the unsloth Qwen3-4B-Instruct-2507 Q4_K_M file, size and SHA-256', rs.includes('unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf') && rs.includes(SHA) && rs.includes('2_497_281_120'));
-ok('Android ModelManager pins the same file, size and SHA-256', java.includes('unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf') && java.includes(SHA) && java.includes('2497281120L'));
-ok('Android LLM service loads the Qwen3-4B file for the upper tier', svc.includes('"Qwen3-4B-Instruct-2507-Q4_K_M.gguf"'));
-const all = ['www/js/smartsearch.js', 'desktop/src/models.rs', 'android/app/src/main/java/com/aerogenin/retroindiamaps/ModelManagerPlugin.java', 'android/app/src/main/java/com/aerogenin/retroindiamaps/LlmService.java'].map(f => fs.readFileSync(f, 'utf8')).join('\n');
-ok('no Qwen2.5-3B reference left in the model manifests', !/Qwen2\.5-3B|qwen2\.5-3b/.test(all));
+// 1. LLM completely removed (no Qwen, no LlmService, no libllama.so)
+ok('JS manifest: no LLM packs remain', !SM.MODEL_MANIFEST.some(p => p.kind === 'llm' || /Qwen/i.test(p.label)));
+ok('Android: LlmService.java and libllama.so removed', !fs.existsSync('android/app/src/main/java/com/aerogenin/retroindiamaps/LlmService.java') && !fs.existsSync('android/app/src/main/jniLibs/arm64-v8a/libllama.so'));
+ok('Desktop: llm_worker.rs removed', !fs.existsSync('desktop/src/llm_worker.rs'));
 
 // 2. relaxed combined/coastal neatline
 function synth(o) {
@@ -95,7 +87,7 @@ ok('GeoJSON pin keeps pixel coordinates and sheet id', gj.features[0].properties
 // 6. era switcher markup + compact bars
 const html = fs.readFileSync('www/index.html', 'utf8'), css = fs.readFileSync('www/css/app.css', 'utf8'), app = fs.readFileSync('www/js/app.js', 'utf8');
 ok('viewer has the era dropdown <select id="ovEra">', /<select id="ovEra" class="ov-era" aria-label="Switch map era"/.test(html));
-ok('viewer has Auto-align and Export pins controls', /id="ovAuto"/.test(html) && /id="ovPinsEx"/.test(html));
+ok('viewer has Auto-align and Export pins controls', /id="ovAuto"/.test(html) && /id="exportMenu"/.test(html) && /data-pin-exp="gpx"/.test(html));
 ok('viewer bars are compact', /id="ovBar" class="ovbar compact/.test(html) && /id="toolBar" class="ovbar tools compact/.test(html) && /\.ovbar\.compact\{flex-wrap:nowrap/.test(css));
 ok('era switch keeps centre and zoom (lat, lon, z in the route)', /&z=' \+ z/.test(app) && /setView\(jump, Math\.max\(4, Math\.min\(18, ez\)\)/.test(app));
 const dhanAt = cat.sheets.filter(s => Array.isArray(s.b) && 9.29 >= s.b[0] && 9.29 <= s.b[2] && 79.31 >= s.b[1] && 79.31 <= s.b[3]);
@@ -125,7 +117,7 @@ ok('street layer reports MapLibre render, load and idle', /g\.once\('render', re
 ok('map tools call onBaseReady after adding the street map, after 250 ms, and for satellite', /BM\.streetLayer\(ready\)/.test(mt) && /setTimeout\(ready, 250\)/.test(mt) && /satLayer\.addTo\(map\); ready\(\);/.test(mt));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 18)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 18/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+ok('version is 2.0.0-beta.2 (versionCode 19)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 19/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
 // 10. versionCode 17: no dropped compositor kicks, earlier street-map readiness, wake-ups through 500–2000 ms
 const wake = app.slice(app.indexOf('function wakeMap'), app.indexOf('let kickRestore'));
 ok('a compositor kick during an in-flight kick is queued, not dropped', /if \(pending\) \{ kickQueued\.set\(pane, \{map, layer\}\); return; \}/.test(kick) && !/if \(pending\) return;/.test(kick));

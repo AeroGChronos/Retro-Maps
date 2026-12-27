@@ -6,23 +6,9 @@
 (function (G) {
   'use strict';
 
-  const CHAT_KEY = 'rim.smart.chat.v1';
   const CFG_KEY = 'rim.smart.cfg.v1';
   const OV_RANK = { 'soi-1': 0, 'soi-h': 1, ams: 2, 'soi-q': 3, 'soi-m': 4 };
   const CATALOG_BOUNDS = { minLat: 4, maxLat: 40, minLon: 58, maxLon: 102 };
-
-  const HARDWARE_DISCLAIMER = Object.freeze({
-    title: 'Smart Search & Text Reading — Hardware Notice (Experimental)',
-    summary: 'Smart search uses an internet connection for keyless public lookups (Wikipedia, Wikidata, OpenStreetMap Nominatim, DuckDuckGo Instant Answer) while any LLM and OCR run strictly on your own device.',
-    minimumAndroid: 'Snapdragon 7 Gen 1/2/3/4 or Dimensity 7400/8300 with 8 GB+ RAM and 2–3 GB free storage.',
-    minimumDesktop: 'Equivalent mid-range 64-bit x64 or ARM64 CPU, 8 GB+ RAM, and 1.5–3 GB free disk per model.',
-    recommended: 'Flagship mobile chips (Snapdragon 8 / Dimensity 9000+ with 12 GB RAM) or desktop dedicated GPUs with AI capabilities.',
-    tiers: Object.freeze([
-      { id: '1.5b', label: 'Mid-range Default (1.5B–1.7B Q4_K_M, ~1.1 GB)', licence: 'Apache-2.0', note: 'Fast on CPU, low heat; ideal for Snapdragon 7 Gen 1/2, Dimensity 7400, 8 GB RAM.' },
-      { id: '3b', label: 'Flagship / Desktop (Qwen3-4B Q4_K_M, ~2.5 GB)', licence: 'Apache-2.0', note: 'Stronger on Indian place names, colonial spellings & noisy OCR; warmer/slower on base mid-range phones.' },
-    ]),
-    caveats: 'Uses battery and can warm your device. Answers can be wrong and OCR can misread old lettering; sheet links and coordinates are always verified against the app catalogue.',
-  });
 
   // Strip control chars (except tab/newline), collapse excessive spaces, cap length.
   function sanitizeText(s, maxLen = 600) {
@@ -34,29 +20,6 @@
   }
 
   // Strip URLs or markdown links from LLM free-text output; only app code builds links.
-  function stripModelLinks(s) {
-    return sanitizeText(
-      String(s || '')
-        .replace(/\[([^\]]+)\]\((?:https?:\/\/|#\/)[^)]+\)/gi, '$1')
-        .replace(/https?:\/\/\S+/gi, '[link removed]'),
-      1200
-    );
-  }
-
-  // Strictly local (loopback-only) HTTP endpoint check for Mode B (Ollama / LM Studio).
-  function isLoopbackUrl(u) {
-    if (typeof u !== 'string' || !u.trim()) return false;
-    try {
-      const p = new URL(u.trim());
-      if (p.protocol !== 'http:' || p.username || p.password) return false;
-      const h = p.hostname.toLowerCase();
-      return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // Colonial / Indian place-name spelling expansion + phonetic key (Section 7.2)
   function normalizeName(s) {
     return sanitizeText(s, 120)
       .toLowerCase()
@@ -260,105 +223,27 @@
     };
   }
 
-  // ---- Chat History & Context-Length Meter (Section 4.3, Decision #9) ----
-  function loadHistory(storage) {
-    const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
-    if (!ls) return [];
-    try {
-      const arr = JSON.parse(ls.getItem(CHAT_KEY) || '[]');
-      return Array.isArray(arr) ? arr.slice(-60) : [];
-    } catch (_) { return []; }
-  }
-
-  function saveHistory(messages, storage) {
-    const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
-    if (!ls) return;
-    try { ls.setItem(CHAT_KEY, JSON.stringify((messages || []).slice(-60))); } catch (_) {}
-  }
-
-  function clearHistory(storage) {
-    const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
-    if (!ls) return;
-    try { ls.removeItem(CHAT_KEY); } catch (_) {}
-  }
-
-  function estimateTokens(messages) {
-    let total = 0;
-    for (const m of (messages || [])) {
-      const text = typeof m === 'string' ? m : String(m && m.text || '');
-      total += Math.ceil(text.length / 4) + 12;
-    }
-    return total;
-  }
-
-  function contextUsage(messages, limit = 4096) {
-    const cap = Math.max(512, Number(limit) || 4096);
-    const list = Array.isArray(messages) ? messages : [];
-    const total = estimateTokens(list);
-    // Calculate how many oldest turns would be dropped to stay within cap
-    let kept = 0, used = 0;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const t = estimateTokens([list[i]]);
-      if (used + t > cap && kept > 0) break;
-      used += t;
-      kept++;
-    }
-    const droppedCount = Math.max(0, list.length - kept);
-    const ratio = Math.min(1, total / cap);
-    const state = droppedCount > 0 || ratio >= 0.9 ? 'evicting' : ratio >= 0.7 ? 'warn' : 'ok';
-    return { used: total, activeUsed: used, limit: cap, ratio, state, droppedCount };
-  }
-
   function loadConfig(storage) {
-    const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
-    const def = { accepted: false, mode: 'rule', endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: 'qwen2.5:1.5b', contextLimit: 4096 };
-    if (!ls) return def;
     try {
-      const raw = JSON.parse(ls.getItem(CFG_KEY) || '{}');
-      if (raw && typeof raw === 'object') {
-        if (typeof raw.accepted === 'boolean') def.accepted = raw.accepted;
-        if (typeof raw.mode === 'string') def.mode = raw.mode;
-        if (typeof raw.endpoint === 'string') def.endpoint = raw.endpoint;
-        if (typeof raw.model === 'string') def.model = raw.model;
-        if (typeof raw.contextLimit === 'number') def.contextLimit = raw.contextLimit;
-        if (typeof raw.tier === 'string') def.tier = raw.tier;
+      const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      const raw = st && st.getItem(CFG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return { wifiOnlyOcr: parsed.wifiOnlyOcr !== false };
+        }
       }
-      return def;
-    }
-    catch (_) { return def; }
+    } catch (_) {}
+    return { wifiOnlyOcr: true };
   }
-
   function saveConfig(cfg, storage) {
-    const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
-    if (!ls) return;
-    try { ls.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+    try {
+      const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (st) st.setItem(CFG_KEY, JSON.stringify({ wifiOnlyOcr: !(cfg && cfg.wifiOnlyOcr === false) }));
+    } catch (_) {}
   }
 
-  // ---- Local Mode B (Ollama / LM Studio) strictly loopback client ----
-  async function callLocalLlm({ endpoint, model, messages, maxTokens = 256, transport }) {
-    if (!isLoopbackUrl(endpoint)) {
-      throw new Error('Refused: Local LLM endpoint must be loopback only (http://127.0.0.1, http://localhost, or http://[::1]).');
-    }
-    const payload = JSON.stringify({
-      model: sanitizeText(model || 'qwen2.5:1.5b', 80),
-      messages: messages.map(m => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: sanitizeText(m.text || m.content || '', 1200) })),
-      max_tokens: maxTokens,
-      temperature: 0.2,
-    });
-    let raw;
-    if (typeof transport === 'function') {
-      raw = await transport(endpoint, payload);
-    } else if (G.RIM_DESKTOP && typeof G.RIM_DESKTOP.llmLocal === 'function') {
-      raw = await G.RIM_DESKTOP.llmLocal(endpoint, payload);
-    } else {
-      throw new Error('Local LLM bridge unavailable in this environment (use desktop app or No-LLM rule mode).');
-    }
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const text = parsed && parsed.choices && parsed.choices[0] && parsed.choices[0].message && parsed.choices[0].message.content;
-    return stripModelLinks(text || '');
-  }
-
-  // ---- End-to-end Smart Search Pipeline (Rule Mode + Optional Local LLM) ----
+  // ---- End-to-end Keyless Search Pipeline (Rule Mode + Optional Local LLM) ----
   async function runSearch(query, ctx) {
     const q = sanitizeText(query, 200);
     if (!q) return { answer: 'Type a place, defunct station, river or region to search.', cards: [], sourcesUsed: [], variants: [] };
@@ -472,26 +357,7 @@
       answer = `No verified place coordinates found for “${q}”. Try an alternate colonial spelling, a nearby town, or scan sheets in that area once OCR is enabled.`;
     }
 
-    // Optional Mode B local LLM summary (loopback-only; never supplies links or coordinates)
-    if (ctx && ctx.mode === 'local-llm' && ctx.endpoint) {
-      try {
-        const ctxLines = cards.map(c => `- ${c.name} (${c.lat}, ${c.lon}, source: ${c.source}, sheets: ${c.totalSheets}): ${c.snippet}`).join('\n');
-        const llmAns = await callLocalLlm({
-          endpoint: ctx.endpoint,
-          model: ctx.model,
-          transport: ctx.llmTransport,
-          messages: [
-            { role: 'system', text: 'You help users locate historical places in India on Survey of India and AMS maps. Summarize only the verified facts below in 2-3 plain sentences. Do not invent coordinates, URLs, or sheet numbers.' },
-            { role: 'user', text: `Question: ${q}\nVerified candidates:\n${ctxLines || '(none)'}` },
-          ],
-        });
-        if (llmAns) answer = llmAns;
-      } catch (e) {
-        answer += ` (Local LLM note: ${sanitizeText(e && e.message || e, 160)})`;
-      }
-    }
-
-    return { answer: stripModelLinks(answer), cards, sourcesUsed: Array.from(new Set(sourcesUsed)), variants };
+    return { answer, cards, sourcesUsed: Array.from(new Set(sourcesUsed)), variants };
   }
 
 
@@ -499,31 +365,13 @@
 
   const MODEL_MANIFEST = Object.freeze([
     Object.freeze({
-      id: 'llm-1.5b',
-      kind: 'llm',
-      tier: '1.5b',
-      label: 'Qwen2.5-1.5B-Instruct (Q4_K_M, Mid-range Default)',
-      licence: 'Apache-2.0',
-      approxBytes: 1117000000,
-      warning: 'Mid-range default (~1.1 GB). Fast on CPU, low heat; ideal for Snapdragon 7 Gen 1–4 / Dimensity 7400 / 8 GB RAM and laptops.',
-    }),
-    Object.freeze({
-      id: 'llm-3b',
-      kind: 'llm',
-      tier: '3b',
-      label: 'Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)',
-      licence: 'Apache-2.0',
-      approxBytes: 2497281120,
-      warning: 'Upper-mid / flagship & desktop option (~2.5 GB, Apache-2.0). Stronger on Indian place names, colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.',
-    }),
-    Object.freeze({
       id: 'ocr-ppocrv5',
       kind: 'ocr',
       tier: null,
       label: 'PaddleOCR PP-OCRv5 Latin ONNX Pack',
       licence: 'Apache-2.0',
       approxBytes: 12693343,
-      warning: 'Native ONNX Runtime pack (~12.7 MB: detector, English recogniser, dictionary) for crash-safe full-resolution tiled text reading on SoI & AMS sheets.',
+      warning: 'Native ONNX Runtime pack (~12.7 MB: detector, English recogniser, dictionary) for localized spot/area text reading and auto-align.',
     }),
   ]);
 
@@ -742,21 +590,12 @@
         modelCancel: id => D.modelCancel(id),
         modelDelete: id => D.modelDelete(id),
         modelVerify: (id, cb) => typeof D.modelVerify === 'function' ? D.modelVerify(id, cb) : Promise.reject(new Error('modelVerify unavailable')),
-        llmStatus: () => D.llmStatus(),
-        llmStart: tier => D.llmStart(tier),
-        llmStop: () => D.llmStop(),
-        llmChat: body => D.llmChat(body),
         ocrStatus: () => D.ocrStatus(),
-        ocrCancel: () => D.ocrCancel(),
-        ocrScanSheet: (sheetId, dir, path, w, h) => D.ocrScanSheet(sheetId, dir, path, w, h),
-        ocrScanArea: sheetIds => D.ocrScanArea(sheetIds),
-        ocrSearch: (q, sheetId, limit) => D.ocrSearch(q, sheetId, limit),
-        ocrExportBundle: (sheetIds, name) => D.ocrExportBundle(sheetIds, name),
-        ocrImportBundle: (name, catIds) => D.ocrImportBundle(name, catIds),
+        ocrRecognizeImage: image => D.ocrRecognizeImage(image),
       };
       return withDownloadTracking(desktopApi, null);
     }
-    if (cap && (cap.ModelManager || cap.OcrWorker || cap.LlmWorker)) {
+    if (cap && (cap.ModelManager || cap.OcrWorker)) {
       const androidApi = {
         platform: 'android',
         modelList: () => cap.ModelManager ? cap.ModelManager.list() : Promise.resolve({ packs: [], totalBytes: 0 }),
@@ -764,17 +603,8 @@
         modelCancel: id => cap.ModelManager ? cap.ModelManager.cancel({ id }) : Promise.resolve(false),
         modelDelete: id => cap.ModelManager ? cap.ModelManager.delete({ id }) : Promise.resolve(false),
         modelVerify: id => cap.ModelManager && cap.ModelManager.verify ? cap.ModelManager.verify({ id }) : Promise.reject(new Error('Verification unavailable')),
-        llmStatus: () => cap.LlmWorker ? cap.LlmWorker.getStatus() : Promise.resolve({ running: false, mode: 'no-llm' }),
-        llmStart: tier => cap.LlmWorker ? cap.LlmWorker.loadModel({ tier }) : Promise.reject(new Error('LlmWorker unavailable')),
-        llmStop: () => cap.LlmWorker ? cap.LlmWorker.unloadModel() : Promise.resolve(true),
-        llmChat: body => cap.LlmWorker ? cap.LlmWorker.chat({ body }) : Promise.reject(new Error('LlmWorker unavailable')),
-        ocrStatus: () => cap.OcrWorker ? cap.OcrWorker.getStatus() : Promise.resolve({ running: false }),
-        ocrCancel: () => cap.OcrWorker ? cap.OcrWorker.cancel() : Promise.resolve(true),
-        ocrScanSheet: (sheetId, dir, path, w, h) => cap.OcrWorker ? cap.OcrWorker.scanSheet({ sheetId, directory: dir, path, fullW: w, fullH: h }) : Promise.reject(new Error('OcrWorker unavailable')),
-        ocrScanArea: sheetIds => cap.OcrWorker ? cap.OcrWorker.scanArea({ sheetIds }) : Promise.resolve({ sheetIds, count: sheetIds.length, warnOverLimit: sheetIds.length > AREA_SCAN_WARN_THRESHOLD, warnThreshold: AREA_SCAN_WARN_THRESHOLD, wifiOnlyDefault: true }),
-        ocrSearch: (q, sheetId, limit) => cap.OcrWorker ? cap.OcrWorker.search({ query: q, sheetId: sheetId || '', limit: limit || 50 }).then(r => (r && r.hits) || []) : Promise.resolve([]),
-        ocrExportBundle: (sheetIds, name) => cap.OcrWorker ? cap.OcrWorker.exportBundle({ sheetIds, filename: name }) : Promise.reject(new Error('OcrWorker unavailable')),
-        ocrImportBundle: (name, catIds) => cap.OcrWorker ? cap.OcrWorker.importBundle({ filename: name, catalogIds: catIds }) : Promise.reject(new Error('OcrWorker unavailable')),
+        ocrStatus: () => cap.OcrWorker ? cap.OcrWorker.getStatus() : Promise.resolve({ ready: false }),
+        ocrRecognizeImage: image => cap.OcrWorker ? cap.OcrWorker.recognizeImage({ image: String(image || '') }) : Promise.reject(new Error('OcrWorker unavailable')),
       };
       return withDownloadTracking(androidApi, cap.ModelManager || null);
     }
@@ -1010,139 +840,6 @@
   }
 
 
-  // ---- On-device LLM helpers for the Search-Bar-First workflow (strictly local: Android :llm process / desktop loopback sidecar) ----
-  function extractJsonObject(text) {
-    const s = String(text || '');
-    const a = s.indexOf('{'), b = s.lastIndexOf('}');
-    if (a < 0 || b <= a) return null;
-    try { const o = JSON.parse(s.slice(a, b + 1)); return o && typeof o === 'object' ? o : null; } catch (_) { return null; }
-  }
-
-  function llmTextFromReply(r) {
-    if (r == null) return '';
-    let v = r;
-    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { return r; } }
-    if (typeof v === 'string') return v;
-    if (v && typeof v.text === 'string') return v.text;
-    if (v && typeof v.reply === 'string' && v.reply) return v.reply;
-    const c = v && v.choices && v.choices[0] && v.choices[0].message && v.choices[0].message.content;
-    return typeof c === 'string' ? c : '';
-  }
-
-  /** Ask the on-device model (never a remote endpoint) for JSON. Returns text or throws. */
-  async function askOnDeviceLlm(api, cfg, messages, maxTokens) {
-    if (!api) throw new Error('No on-device LLM bridge');
-    const body = JSON.stringify({
-      messages: messages.map(m => ({ role: m.role, content: sanitizeText(m.content, 1500) })),
-      max_tokens: maxTokens, temperature: 0.1, tier: (cfg && cfg.tier) || "1.5b",
-    });
-    if (api.platform === 'android') {
-      const r = await api.llmChat(body);
-      if (r && r.ok === false) throw new Error(r.error || 'Local LLM failed');
-      return llmTextFromReply(r);
-    }
-    // Desktop: built-in sidecar on 127.0.0.1 (loopback only), else the configured loopback Ollama / LM Studio.
-    let st = null;
-    try { st = await api.llmStatus(); } catch (_) {}
-    if (st && !st.running && st.sidecar_installed && (st.installed_tiers || []).length && typeof api.llmStart === 'function') {
-      try { st = await api.llmStart(cfg.tier || (st.installed_tiers || [])[0] || '1.5b'); } catch (_) {}
-    }
-    if (st && st.running && typeof api.llmChat === 'function') return llmTextFromReply(await api.llmChat(body));
-    if (isLoopbackUrl(cfg.endpoint)) {
-      return callLocalLlm({ endpoint: cfg.endpoint, model: cfg.model, maxTokens, messages: messages.map(m => ({ role: m.role, text: m.content })) });
-    }
-    throw new Error('Local LLM is not available');
-  }
-
-  /** Which on-device model (if any) can be used right now: {available, tier, downloaded, reason}. */
-  async function llmAvailability(api, cfg) {
-    const out = { available: false, downloaded: false, tier: (cfg && cfg.tier) || '1.5b', runtime: true, reason: '' };
-    if (!api) { out.reason = 'Local LLM runs in the Android and desktop apps.'; return out; }
-    try {
-      const ml = await api.modelList();
-      const packs = (ml && (ml.packs || ml.models)) || (Array.isArray(ml) ? ml : []);
-      const llm = packs.filter(p => /^llm-/.test(String(p.id || '')) && (p.installed || p.verified || p.state === 'installed'));
-      out.downloaded = llm.length > 0;
-      if (llm.length && !llm.some(p => p.id === 'llm-' + out.tier)) out.tier = String(llm[0].id).replace(/^llm-/, '');
-    } catch (_) {}
-    if (api.platform === 'android') {
-      try {
-        const st = await api.llmStatus();
-        if (st && st.runtimeAvailable === false) { out.runtime = false; out.reason = 'Native LLM runtime unavailable.'; }
-        if (st && st.activeTier) { out.tier = st.activeTier; out.downloaded = true; }
-      } catch (_) {}
-      out.available = out.downloaded && out.runtime;
-    } else {
-      try {
-        const st = await api.llmStatus();
-        out.downloaded = out.downloaded || !!((st && st.installed_tiers) || []).length;
-        out.available = out.downloaded || !!(cfg && cfg.endpoint && isLoopbackUrl(cfg.endpoint) && cfg.mode === 'local-llm');
-      } catch (_) { out.available = out.downloaded; }
-    }
-    if (!out.available && !out.reason) out.reason = 'No local LLM model downloaded yet.';
-    return out;
-  }
-
-  /** Parse the LLM's JSON place extraction into clean search terms (names only; never coordinates or URLs). */
-  function parseLlmPlaceTerms(text, original) {
-    const o = extractJsonObject(stripModelLinks(text));
-    if (!o) return [];
-    const list = [];
-    for (const k of ['places', 'names', 'variants', 'historical', 'alternates']) {
-      const v = o[k];
-      if (Array.isArray(v)) list.push(...v);
-      else if (typeof v === 'string') list.push(v);
-    }
-    if (typeof o.place === 'string') list.unshift(o.place);
-    const orig = normalizeName(original);
-    const out = [];
-    for (const x of list) {
-      if (typeof x !== 'string') continue;
-      const t = sanitizeText(x.replace(/https?:\/\/\S+/gi, ''), 80).replace(/[<>{}[\]"]/g, '').trim();
-      if (t.length < 2 || /\d/.test(t) || /link removed/i.test(t)) continue;
-      if (normalizeName(t) === orig) continue;
-      if (out.some(y => y.toLowerCase() === t.toLowerCase())) continue;
-      out.push(t);
-      if (out.length >= 4) break;
-    }
-    return out;
-  }
-
-  const LLM_EXTRACT_SYSTEM = 'You extract place names from a map search query about India, Bangladesh, Pakistan, Nepal, Bhutan, Myanmar or Sri Lanka. '
-    + 'Reply with JSON only, no prose: {"places":["..."]}. List the core modern place name first, then up to 3 historical, colonial or alternate spellings. '
-    + 'Only place, station, river or region names. Never include coordinates, URLs or explanations.';
-
-  async function llmExtractPlaces(api, cfg, query) {
-    const txt = await askOnDeviceLlm(api, cfg, [
-      { role: 'system', content: LLM_EXTRACT_SYSTEM },
-      { role: 'user', content: 'Query: ' + sanitizeText(query, 200) },
-    ], 80);
-    return parseLlmPlaceTerms(txt, query);
-  }
-
-  /** Grounded 1-2 sentence confirmation summary from verified facts only. */
-  async function llmSummarizePlace(api, cfg, facts) {
-    const f = facts || {};
-    const lines = [
-      'Name: ' + sanitizeText(f.name, 120),
-      'Coordinates: ' + Number(f.lat).toFixed(4) + ', ' + Number(f.lon).toFixed(4),
-      f.description ? 'Description: ' + sanitizeText(f.description, 300) : '',
-      'Covering sheets: ' + ((f.sheets || []).slice(0, 5).map(s => sanitizeText((s.no || '') + (s.y ? ' (' + s.y + ')' : ''), 60)).join(', ') || 'none'),
-    ].filter(Boolean).join('\n');
-    const txt = await askOnDeviceLlm(api, cfg, [
-      { role: 'system', content: 'Summarize the verified place facts below in 1-2 short plain sentences for a map user. Use only these facts. Do not add coordinates, sheet numbers, dates, URLs or links that are not listed.' },
-      { role: 'user', content: lines },
-    ], 120);
-    let out = stripModelLinks(txt).replace(/\s+/g, ' ').trim();
-    // Never let the model introduce coordinates that differ from the grounded ones.
-    const gl = Number(f.lat).toFixed(2).slice(0, 4), gn = Number(f.lon).toFixed(2).slice(0, 4);
-    for (const m of out.match(/\d{1,3}\.\d+/g) || []) {
-      if (!(m.startsWith(gl) || m.startsWith(gn))) { out = ''; break; }
-    }
-    return sanitizeText(out, 400);
-  }
-
-  // In-app hash routes only ('#/...', never empty) so a confirmation-card link can never render href="" (which lands on home).
   function safeRoute(h) {
     return typeof h === 'string' && /^#\/\S+$/.test(h) && h.length > 2 ? h : null;
   }
@@ -1201,10 +898,7 @@
   }
 
   G.RIM_SMART = Object.freeze({
-    HARDWARE_DISCLAIMER,
     sanitizeText,
-    stripModelLinks,
-    isLoopbackUrl,
     normalizeName,
     phoneticKey,
     expandVariants,
@@ -1215,14 +909,8 @@
     parseNominatim,
     parseDuckDuckGo,
     resolveCandidate,
-    loadHistory,
-    saveHistory,
-    clearHistory,
-    estimateTokens,
-    contextUsage,
     loadConfig,
     saveConfig,
-    callLocalLlm,
     runSearch,
     MODEL_MANIFEST,
     AREA_SCAN_WARN_THRESHOLD,
@@ -1239,10 +927,5 @@
     searchSuggestions,
     samePlace,
     buildConfirmationSummary,
-    llmAvailability,
-    llmExtractPlaces,
-    llmSummarizePlace,
-    parseLlmPlaceTerms,
-    askOnDeviceLlm,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

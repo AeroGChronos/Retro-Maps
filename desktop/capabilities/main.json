@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The app's own page in the main window may call the file, tile, export and open-map-link commands, nothing else (no plugins, no shell, no fs).",
+  "description": "The app's own page in the main window may call the file, tile, export, lookup, model and localized OCR commands, nothing else (no plugins, no shell, no fs).",
   "windows": [
     "main"
   ],
@@ -16,22 +16,12 @@
     "allow-show-exports",
     "allow-open-map-link",
     "allow-lookup",
-    "allow-llm-local",
     "allow-model-list",
     "allow-model-download",
     "allow-model-cancel",
     "allow-model-delete",
     "allow-model-verify",
-    "allow-llm-status",
-    "allow-llm-start",
-    "allow-llm-stop",
-    "allow-llm-chat",
     "allow-ocr-status",
-    "allow-ocr-cancel",
-    "allow-ocr-scan-sheet",
-    "allow-ocr-scan-area",
-    "allow-ocr-search",
-    "allow-ocr-export-bundle",
-    "allow-ocr-import-bundle"
+    "allow-ocr-recognize-image"
   ]
 }

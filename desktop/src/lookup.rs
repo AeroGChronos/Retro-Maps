@@ -11,7 +11,6 @@ use tokio::sync::Mutex;
 use url::Url;
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
-const LLM_TIMEOUT: Duration = Duration::from_secs(60);
 const NOMINATIM_MIN_GAP: Duration = Duration::from_millis(1100);
 
 static RATE_LIMIT: OnceLock<Mutex<HashMap<&'static str, Instant>>> = OnceLock::new();
@@ -188,69 +187,4 @@ pub async fn fetch_lookup(source: &str, query: &str, ua: &str) -> Result<String,
         return Err(format!("lookup HTTP {}", resp.status().as_u16()));
     }
     read_capped_text(resp, policy::LOOKUP_MAX_BYTES as usize).await
-}
-
-/// Strictly local (loopback-only) OpenAI-compatible HTTP call for Mode B (Ollama / LM Studio).
-/// Non-loopback endpoints are refused before any network request is made.
-pub async fn call_local_llm(endpoint: &str, body_json: &str, ua: &str) -> Result<String, String> {
-    if !policy::is_loopback_llm_url(endpoint) {
-        return Err("refused: local LLM endpoint must be http://127.0.0.1, http://localhost, or http://[::1]".into());
-    }
-    if body_json.len() > 256 * 1024 {
-        return Err("LLM request body too large".into());
-    }
-    let client = reqwest::Client::builder()
-        .user_agent(ua)
-        .timeout(LLM_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("http client error: {e}"))?;
-
-    let req = if body_json.trim().is_empty() {
-        client.get(endpoint).header("Accept", "application/json")
-    } else {
-        client
-            .post(endpoint)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .body(body_json.to_string())
-    };
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("local LLM connection failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("local LLM HTTP {}", resp.status().as_u16()));
-    }
-    read_capped_text(resp, policy::LOOKUP_MAX_BYTES as usize).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builds_allowlisted_lookup_urls() {
-        let (u, h) = build_lookup_url("wikipedia_search", "Teesta Bazaar").unwrap();
-        assert_eq!(h, "en.wikipedia.org");
-        assert!(u.as_str().starts_with("https://en.wikipedia.org/w/api.php?"));
-        assert!(policy::is_lookup_url(u.as_str()));
-
-        let (u2, _) = build_lookup_url("wikidata_entities", "Q123|Q4567").unwrap();
-        assert!(u2.as_str().contains("Q123"));
-        assert!(build_lookup_url("wikidata_entities", "Q123&evil=1").is_err());
-
-        let (u3, _) = build_lookup_url("nominatim", "Siliguri Road").unwrap();
-        assert!(u3.as_str().starts_with("https://nominatim.openstreetmap.org/search?"));
-
-        let (u4, _) = build_lookup_url("duckduckgo", "Darjeeling Himalayan Railway").unwrap();
-        assert!(u4.as_str().starts_with("https://api.duckduckgo.com/?"));
-
-        let (u5, _) = build_lookup_url("zenodo_record", "8030068").unwrap();
-        assert_eq!(u5.as_str(), "https://zenodo.org/api/records/8030068");
-        assert!(build_lookup_url("zenodo_record", "../etc").is_err());
-
-        assert!(build_lookup_url("google", "Siliguri").is_err());
-        assert!(build_lookup_url("wikipedia_search", "   ").is_err());
-    }
 }

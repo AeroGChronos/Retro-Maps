@@ -58,7 +58,7 @@ let page = await openApp(ctx);
 /* ---------- 1. home: a directory; the overlay controls only appear in the overlay view (1.3.1) ---------- */
 { const t = await text(page);
   ok('home lists the two collections', /Survey of India/.test(t) && /Army Map Service/.test(t) && /18,967 survey sheets/.test(t));
-  ok('five tabs: Maps, Places, Stations, Saved, About', (await page.$$eval('#tabs a', a => a.map(x => x.textContent.replace(/[^A-Za-z]/g, '')))).join() === 'Maps,Places,Stations,Saved,About');
+  ok('six tabs: Maps, Places, Stations, Index, Saved, About', (await page.$$eval('#tabs a', a => a.map(x => x.textContent.replace(/[^A-Za-z]/g, '')))).join() === 'Maps,Places,Stations,Index,Saved,About');
   const html = await page.content();
   ok('home: no overlay / opacity / swipe controls visible', !/opacity|swipe|pin a spot/i.test(await page.evaluate(() => document.body.innerText)) && await page.evaluate(() => document.querySelector('#ovBar').classList.contains('hidden')));
   await shot(page, '01-maps-home'); }
@@ -275,7 +275,7 @@ await ctx.close();
     const after = await w.evaluate(() => { const m = RIM.map(), sz = m.getSize(), el = m.getContainer(); return { n: document.querySelectorAll('.rim-warp .rim-wt').length, sx: sz.x, sy: sz.y, cw: el.clientWidth, ch: el.clientHeight }; });
     ok('overlay: after a stale/zero cached map size the sheet redraws without any touch or drag', before > 0 && after.n > 0 && Math.abs(after.sx - after.cw) <= 1 && Math.abs(after.sy - after.ch) <= 1, JSON.stringify({ before, ...after }));
     const ui = await w.evaluate(() => { const bar = document.querySelector('#ovBar'), tools = document.querySelector('#toolBar'), era = document.querySelector('#ovEra');
-      const h = e => Math.round(e.getBoundingClientRect().height); return { bar: h(bar), tools: h(tools), era: !!era && era.options.length, eraSel: era && era.value === RIM.current().id, auto: !!document.querySelector('#ovAuto'), exp: !!document.querySelector('#ovPinsEx'), vh: innerHeight }; });
+      const h = e => Math.round(e.getBoundingClientRect().height); return { bar: h(bar), tools: h(tools), era: !!era && era.options.length, eraSel: era && era.value === RIM.current().id, auto: !!document.querySelector('#ovAuto'), exp: !!document.querySelector('#ovExport') && !!document.querySelector('[data-pin-exp="gpx"]'), vh: innerHeight }; });
     ok('overlay: compact bars (each row ≤ 48 px on a phone) with era dropdown, Auto-align and Export pins', ui.bar <= 48 && ui.tools <= 48 && ui.era >= 1 && ui.eraSel && ui.auto && ui.exp, JSON.stringify(ui));
     const eras = await w.evaluate(() => [...document.querySelector('#ovEra').options].map(o => o.textContent));
     const yrs = eras.map(t => parseInt(t, 10)).filter(Number.isFinite);
@@ -290,19 +290,19 @@ await ctx.close();
   await w.keyboard.press('o');
   ok('overlay: [ lowers the opacity, O hides and shows the sheet', +after < +before && hidden === '0', `${before} → ${after}, O: ${hidden}`);
   const clip0 = await w.evaluate(() => document.querySelector('.rim-warp').style.clipPath);
-  await w.click('#ovSw'); ok('overlay: swipe compare shows a divider and clips the sheet', await w.evaluate(c0 => !document.querySelector('#ovSwipe').classList.contains('hidden') && /polygon/.test(document.querySelector('.rim-warp').style.clipPath) && document.querySelector('.rim-warp').style.clipPath !== c0, clip0));
+  await w.click('#ovCompare'); await w.click('#ovSw'); ok('overlay: swipe compare shows a divider and clips the sheet', await w.evaluate(c0 => !document.querySelector('#ovSwipe').classList.contains('hidden') && /polygon/.test(document.querySelector('.rim-warp').style.clipPath) && document.querySelector('.rim-warp').style.clipPath !== c0, clip0));
   const box = await w.locator('#ovSwipe').boundingBox(); await w.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await w.mouse.down(); await w.mouse.move(box.x - 200, box.y + box.height / 2, { steps: 4 }); await w.mouse.up();
   ok('overlay: the divider can be dragged', await w.evaluate(() => parseFloat(document.querySelector('#ovSwipe').style.left) < 45), await w.evaluate(() => document.querySelector('#ovSwipe').style.left));
-  await w.click('#ovSw');
+  await w.click('#ovCompare'); await w.click('#ovSw');
   // pin a spot: click a point on the old map, then where it really is
   const mapBox = await w.locator('#vMap').boundingBox(), cx = mapBox.x + mapBox.width / 2, cy = mapBox.y + mapBox.height / 2;
   const llBefore = await w.evaluate(([x, y]) => { const m = RIM.map(); const ll = m.containerPointToLatLng([x, y]); return [ll.lat, ll.lng]; }, [mapBox.width / 2, mapBox.height / 2]);
-  await w.click('#ovPin'); await w.mouse.click(cx, cy); await settle(w, 200); await w.mouse.click(cx + 40, cy + 25); await settle(w, 500);
+  await w.click('#ovAlign'); await w.click('#ovPin'); await w.mouse.click(cx, cy); await settle(w, 200); await w.mouse.click(cx + 40, cy + 25); await settle(w, 500);
   const pins = await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins || []);
   ok('overlay: "Pin a spot" saves one pin per sheet (two clicks), no coordinates shown', pins.length === 1 && !/\d+\.\d{3,}/.test(await w.evaluate(() => document.querySelector('#vMsg').textContent + document.querySelector('#ovBar').innerText)), JSON.stringify(pins));
-  await w.click('#ovPin'); await w.mouse.click(cx - 120, cy - 80); await settle(w, 200); await w.mouse.click(cx - 110, cy - 60); await settle(w, 500);
+  await w.click('#ovAlign'); await w.click('#ovPin'); await w.mouse.click(cx - 120, cy - 80); await settle(w, 200); await w.mouse.click(cx - 110, cy - 60); await settle(w, 500);
   ok('overlay: a second pin; undo removes it again', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 2 && await w.evaluate(() => { RIM.overlay().undo(); return JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length === 1; }));
-  await w.click('#ovReset'); await settle(w, 300);
+  await w.click('#ovAlign'); await w.click('#ovReset'); await settle(w, 300);
   ok('overlay: reset removes all pins (after confirming)', (await w.evaluate(() => JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id)).pins.length)) === 0);
   /* 1.3.2 tools */
   const mb = await w.locator('#vMap').boundingBox(); await w.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await settle(w, 200);
@@ -310,13 +310,13 @@ await ctx.close();
   ok('coordinates: live readout to 6 decimals with the sheet accuracy', /^-?\d+\.\d{6}, -?\d+\.\d{6}/.test(ro) && /±\s?\d+ m/.test(ro), ro);
   await w.click('#coordFmt'); const dmsTxt = await w.evaluate(() => document.querySelector('#coordTxt').textContent); await w.click('#coordFmt');
   ok('coordinates: DMS option', /°.*'.*"[NS].*°.*'.*"[EW]/.test(dmsTxt), dmsTxt);
-  await w.click('#ovGoto'); await w.fill('#gotoIn', `24°52'08"N 92°34'41"E`); await w.press('#gotoIn', 'Enter'); await settle(w, 600);
+  await w.click('#coordGoto'); await w.fill('#gotoIn', `24°52'08"N 92°34'41"E`); await w.press('#gotoIn', 'Enter'); await settle(w, 600);
   const g = await w.evaluate(() => { const c = RIM.map().getCenter(); return [c.lat, c.lng, document.querySelector('#coordTxt').textContent]; });
   ok('go to: DMS input moves the map there', Math.abs(g[0] - 24.86889) < 0.001 && Math.abs(g[1] - 92.57806) < 0.001, JSON.stringify(g));
   const f0 = await w.evaluate(() => document.querySelectorAll('.leaflet-sheet-pane').length && document.querySelector('.leaflet-sheet-pane').style.visibility);
   await w.keyboard.press('f'); await settle(w, 700); const fv = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.visibility); await w.keyboard.press('f');
   ok('flicker: F blinks the sheet', fv === 'hidden' || (await w.evaluate(() => document.querySelector('#ovFlick').classList.contains('on'))) === false && fv !== f0, `${f0} → ${fv}`);
-  ok('toolbar: Find, Finds, Google Earth and My location buttons; OCR Find bar present', await w.evaluate(() => !!document.querySelector('#vFind') && !!document.querySelector('#ocrPanel') && ['#ovFinds', '#ovEarth', '#ovGps', '#ovFlick'].every(q => !!document.querySelector(q))));
+  ok('toolbar: consolidated Compare, Align, Saved, Export, Me, Inspect, and no OCR Find bar', await w.evaluate(() => !document.querySelector('#vFind') && !document.querySelector('#ovGoto') && !!document.querySelector('#vInspect') && !!document.querySelector('#inspectPanel') && ['#ovCompare', '#ovAlign', '#ovExport', '#ovFinds', '#ovGps', '#coordGoto'].every(q => !!document.querySelector(q))));
   await shot(w, '20-wide-overlay');
   await w.keyboard.press('Escape'); await settle(w, 400);
   ok('overlay: Esc leaves it and frees the map', await w.evaluate(() => !document.querySelector('.rim-warp') && document.querySelector('#viewer').classList.contains('hidden')));
@@ -354,9 +354,9 @@ await ctx.close();
   await w.keyboard.press('f'); await settle(w, 700); const fv = await w.evaluate(() => document.querySelector('.leaflet-sheet-pane').style.visibility); await w.keyboard.press('f');
   ok('SoI overlay: flicker blinks the sheet', fv === 'hidden' || fv === 'visible', fv);
   const clip0 = await w.evaluate(() => document.querySelector('.rim-warp').style.clipPath);
-  await w.click('#ovMargin'); await settle(w, 300);
+  await w.click('#ovAlign'); await w.click('#ovMargin'); await settle(w, 300);
   const clip1 = await w.evaluate(() => document.querySelector('.rim-warp').style.clipPath);
-  await w.click('#ovMargin'); await settle(w, 300);
+  await w.click('#ovAlign'); await w.click('#ovMargin'); await settle(w, 300);
   ok('SoI overlay: "Margin" shows the collar too (detail printed past the border), and hides it again', clip1 !== clip0 && await w.evaluate(c => document.querySelector('.rim-warp').style.clipPath === c, clip0));
   await shot(w, '21-soi-overlay');
   await w.keyboard.press('Escape'); await settle(w, 300);
@@ -368,7 +368,7 @@ await ctx.close();
   ok('no border found: the sheet is shown whole and the hint offers ⌗ Corners', await w.evaluate(() => document.body.dataset.overlay === 'approx' && /Corners/.test(document.querySelector('#vMsg').textContent) && !!document.querySelector('#ovCorners')));
   const [VW, VH] = (await w.evaluate(() => document.body.dataset.viewer)).split('x').map(Number);
   const want = [[0.08 * VW, 0.1 * VH], [0.93 * VW, 0.09 * VH], [0.92 * VW, 0.85 * VH], [0.07 * VW, 0.86 * VH]];
-  await w.click('#ovCorners'); await settle(w, 200);
+  await w.click('#ovAlign'); await w.click('#ovCorners'); await settle(w, 200);
   const h1 = await w.evaluate(() => document.querySelector('#vMsg').textContent);
   for (const p of want) await w.evaluate(p => { const ll = RIM.overlay().geo().toLatLng(p[0], p[1]); RIM.overlay().cornerTap(ll[0], ll[1]); }, p);
   await settle(w, 500);
@@ -378,9 +378,9 @@ await ctx.close();
   ok('⌗ Corners: the sheet corners now sit on the graticule corners', await w.evaluate(p => { const g = RIM.overlay().geo(), a = g.toLatLng(p[0], p[1]), b = RIM_GEOREF.molodensky(26.75, 88.25, 1); return Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6; }, want[0]));
   await w.evaluate(() => RIM.route()); await w.waitForFunction(() => document.body.dataset.overlay === 'manual', null, { timeout: 20000 }).catch(() => {});
   ok('⌗ Corners: still used after reopening the sheet', await w.evaluate(() => document.body.dataset.overlay === 'manual'));
-  await w.click('#ovReset'); await w.waitForFunction(() => document.body.dataset.overlay === 'approx', null, { timeout: 20000 }).catch(() => {});
+  await w.click('#ovAlign'); await w.click('#ovReset'); await w.waitForFunction(() => document.body.dataset.overlay === 'approx', null, { timeout: 20000 }).catch(() => {});
   ok('Reset forgets marked corners (after confirming): back to the automatic position', await w.evaluate(() => document.body.dataset.overlay === 'approx' && !JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c));
-  await w.click('#ovCorners'); await w.keyboard.press('Escape'); await settle(w, 200);
+  await w.click('#ovAlign'); await w.click('#ovCorners'); await w.keyboard.press('Escape'); await settle(w, 200);
   ok('Esc cancels marking corners and stays on the overlay', await w.evaluate(() => !!document.querySelector('.rim-warp') && !/Mark the border/.test(document.querySelector('#vMsg').textContent)));
   ok('SoI session: no page errors', w.errs.length === 0, w.errs.slice(0, 3).join(' | '));
   await sctx.close();
@@ -442,7 +442,7 @@ await ctx.close();
   const fp = await w.evaluate(() => document.querySelector('#findsPanel').textContent);
   ok('crosshair: 📌 saves the point under the crosshair', fp.includes(`${m0.under[0].toFixed(6)}, ${m0.under[1].toFixed(6)}`), fp.slice(0, 60).replace(/\s+/g, ' '));
   await w.evaluate(() => document.querySelector('#findsPanel .x').click()); await settle(w, 200);
-  await w.tap('#ovGoto'); await w.fill('#gotoIn', '26.705390, 88.431090'); await w.tap('#gotoBtn'); await settle(w, 800);
+  await w.tap('#coordGoto'); await w.fill('#gotoIn', '26.705390, 88.431090'); await w.tap('#gotoBtn'); await settle(w, 800);
   const g = await meas();
   const gp = await w.evaluate(() => { const p = RIM.map().latLngToContainerPoint([26.70539, 88.43109]); return [p.x, p.y]; });
   const xr = await w.evaluate(() => { const m = RIM.map(), mr = m.getContainer().getBoundingClientRect(), x = document.querySelector('#xhair').getBoundingClientRect(); return [x.left + x.width / 2 - mr.left, x.top + x.height / 2 - mr.top]; });
@@ -615,6 +615,36 @@ if (!process.env.NO_LIVE) {
   await lp.waitForFunction(() => document.querySelector('#wiki') && ['ok', 'none', 'error'].includes(document.querySelector('#wiki').dataset.status), null, { timeout: 30000 });
   ok('LIVE: Siliguri town resolves by coordinates', (await text(lp, '#wiki')).includes('Siliguri') && (await lp.getAttribute('#wiki', 'data-status')) === 'ok');
   await live.close();
+}
+/* ---------- New features: Reference Index, Creative Commons Place Links, Google History Search, About Galleries ---------- */
+{
+  const nctx = await mkCtx(); await mockWiki(nctx);
+  const pNew = await openApp(nctx);
+  await pNew.click('a[href="#/index"]'); await settle(pNew, 300);
+  const idxText = await pNew.evaluate(() => document.body.innerText);
+  ok('index page renders abbreviations, place names, and symbols', /Map Reference Index/.test(idxText) && /Railway Station/.test(idxText) && /Guwahati/.test(idxText));
+  await pNew.fill('#idxQ', 'D.B.'); await settle(pNew, 200);
+  ok('index search filters to Dak Bungalow', /Dak Bungalow/.test(await pNew.evaluate(() => document.querySelector('#idxList').innerText)));
+  await shot(pNew, '32-index');
+
+  await pNew.fill('#q', 'Mailongdisa'); await pNew.press('#q', 'Enter'); await settle(pNew, 400);
+  const sHtml = await pNew.evaluate(() => document.querySelector('#sres').innerHTML);
+  ok('search page renders single Google Search (History sites) card below results', /Google Search \(History sites\)/.test(sHtml) && /btnGoogleHistorySearch/.test(sHtml));
+  await shot(pNew, '33-search-history');
+
+  await pNew.evaluate(() => { location.hash = '#/place/0'; }); await settle(pNew, 400);
+  const pHtml = await pNew.evaluate(() => document.querySelector('#screen').innerHTML);
+  ok('place page shows direct Creative Commons media links (Commons, Openverse, Flickr CC)', /commons\.wikimedia\.org/.test(pHtml) && /openverse\.org/.test(pHtml) && /flickr\.com/.test(pHtml));
+  await shot(pNew, '34-place-cc');
+
+  await pNew.click('a[href="#/about"]'); await settle(pNew, 400);
+  const aText = await pNew.evaluate(() => document.body.innerText);
+  ok('about page shows History Search ID config, optional OCR pack (no Qwen/LLM), and general galleries',
+    /History Search \(Google Programmable Search Engine\)/.test(aText) &&
+    /Historical map & photo galleries/.test(aText) &&
+    !/Qwen/i.test(aText));
+  await shot(pNew, '35-about-galleries');
+  await nctx.close();
 }
 await browser.close(); srv.kill();
 const failed = results.filter(r => !r.pass);

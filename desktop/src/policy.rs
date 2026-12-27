@@ -6,7 +6,7 @@ use url::Url;
 /// Hosts the app may download scans from (the catalogue only links to these two).
 pub const DOWNLOAD_HOSTS: [&str; 2] = ["zenodo.org", "maps.lib.utexas.edu"];
 /// Links that may be handed to the system browser. https only; anything else is dropped.
-pub const EXTERNAL_HOSTS: [&str; 11] = [
+pub const EXTERNAL_HOSTS: [&str; 24] = [
     "wikipedia.org",
     "wikimedia.org",
     "github.com",
@@ -18,6 +18,19 @@ pub const EXTERNAL_HOSTS: [&str; 11] = [
     "capacitorjs.com",
     "tauri.app",
     "webkitgtk.org",
+    "cse.google.com",
+    "openverse.org",
+    "flickr.com",
+    "archive.org",
+    "davidrumsey.com",
+    "maps.nls.uk",
+    "eap.bl.uk",
+    "indianculture.gov.in",
+    "irfca.org",
+    "indiarailinfo.com",
+    "sahapedia.org",
+    "oldmapsonline.org",
+    "openhistoricalmap.org",
 ];
 /// Keyless smart-search lookup hosts (2.0.0-beta). Strictly https, no Google/ArcGIS API keys.
 pub const LOOKUP_HOSTS: [&str; 6] = [
@@ -138,20 +151,6 @@ pub fn check_model_id(id: &str) -> bool {
         && !id.contains("..")
 }
 
-/// Strictly local (loopback-only) HTTP endpoints for Mode B local LLM servers (Ollama / LM Studio).
-/// Refuses LAN, internet, https-remote, and credentialed URLs.
-pub fn is_loopback_llm_url(u: &str) -> bool {
-    let Ok(p) = Url::parse(u) else { return false };
-    if p.scheme() != "http" || !p.username().is_empty() || p.password().is_some() {
-        return false;
-    }
-    match p.host() {
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
-        None => false,
-    }
-}
 
 pub fn is_external_url(u: &str) -> bool {
     https_host(u).is_some_and(|h| {
@@ -919,16 +918,14 @@ mod tests {
     }
 
     #[test]
-    fn loopback_llm_strictly_local() {
-        assert!(is_loopback_llm_url("http://127.0.0.1:11434/v1/chat/completions"));
-        assert!(is_loopback_llm_url("http://localhost:1234/v1/models"));
-        assert!(is_loopback_llm_url("http://[::1]:8080/v1/chat/completions"));
-        assert!(!is_loopback_llm_url("http://192.168.1.10:11434/v1/chat/completions"));
-        assert!(!is_loopback_llm_url("http://10.0.0.5:11434/v1/chat/completions"));
-        assert!(!is_loopback_llm_url("https://api.openai.com/v1/chat/completions"));
-        assert!(!is_loopback_llm_url("http://localhost.evil.com:11434/v1/models"));
-        assert!(!is_loopback_llm_url("http://user:pass@127.0.0.1:11434/v1/models"));
-        assert!(!is_loopback_llm_url("https://127.0.0.1:11434/v1/models"));
+    fn external_hosts_allow_cc_media_and_pse_and_block_social() {
+        assert!(is_external_url("https://cse.google.com/cse?cx=abc&q=%22Mailongdisa%22"));
+        assert!(is_external_url("https://commons.wikimedia.org/w/index.php?search=Siliguri"));
+        assert!(is_external_url("https://openverse.org/search/image?q=Siliguri"));
+        assert!(is_external_url("https://www.flickr.com/search/?text=Siliguri"));
+        assert!(is_external_url("https://indiarailinfo.com/"));
+        assert!(!is_external_url("https://www.instagram.com/explore/tags/siliguri/"));
+        assert!(!is_external_url("https://www.facebook.com/search/top/?q=siliguri"));
     }
 
     #[test]

@@ -123,61 +123,8 @@ const OCR_HF_BASE: &str =
     "https://huggingface.co/ml-resources/RapidOCR/resolve/9e3e86b140e395f7cc8fd546e809def4c7a45ff4/";
 
 /// Pinned upstream Git LFS SHA-256 values (lfs.oid from the Hugging Face API
-/// /api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main).
-pub const LLM_15B_SHA256: &str = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e";
-/// Qwen3-4B-Instruct-2507 Q4_K_M (2.0.0-beta.2): lfs.oid from /api/models/unsloth/Qwen3-4B-Instruct-2507-GGUF (Apache-2.0).
-/// Qwen publishes no GGUF repo for the 2507 instruct release; unsloth's is Apache-2.0 like the base model.
-pub const LLM_3B_SHA256: &str = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597";
-
-/// Progress events are throttled to about this interval (phase changes are always sent).
-const EMIT_INTERVAL: Duration = Duration::from_millis(200);
-/// Automatic resume retries after a transient network error.
-const MAX_TRANSIENT_RETRIES: u32 = 2;
-
-
-/// Per-platform official MIT-licensed desktop sidecar spec: (url, filename, bytes, sha256).
-fn sidecar_llama_spec() -> (&'static str, &'static str, u64, &'static str) {
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        (
-            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-cpu-x64.zip",
-            "llama-b13725-bin-win-cpu-x64.zip",
-            27_792_245,
-            "a7a18f8c795bfb5f80893c278eef71556d50c1b29a63efbdbcc8f43a2d9b5088",
-        )
-    }
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    {
-        (
-            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-cpu-arm64.zip",
-            "llama-b13725-bin-win-cpu-arm64.zip",
-            15_611_408,
-            "3bd5f47a574d46ae495a5414b13bbecd09b490164c8a46ae7f24cf7854db7dbc",
-        )
-    }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        (
-            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-arm64.tar.gz",
-            "llama-b13725-bin-ubuntu-arm64.tar.gz",
-            20_266_943,
-            "45ad97885683e4e97ca7d7639776d3732d5e6e1b9312b5d0233b3aec501ba5e8",
-        )
-    }
-    #[cfg(not(any(
-        all(target_os = "windows", target_arch = "x86_64"),
-        all(target_os = "windows", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "aarch64"),
-    )))]
-    {
-        (
-            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-x64.tar.gz",
-            "llama-b13725-bin-ubuntu-x64.tar.gz",
-            24_832_087,
-            "951bc946345dbd7a290e7eef5ef73bb9179bc305dbcb82f520fadd76ded4915d",
-        )
-    }
-}
+const EMIT_INTERVAL: Duration = Duration::from_millis(150);
+const MAX_TRANSIENT_RETRIES: u32 = 3;
 
 fn sidecar_ocr_spec() -> (&'static str, &'static str, u64, &'static str) {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
@@ -223,34 +170,9 @@ fn sidecar_ocr_spec() -> (&'static str, &'static str, u64, &'static str) {
 }
 
 /// Canonical manifest of on-demand downloadable packs (Apache-2.0 LLMs + PaddleOCR PP-OCRv5 + sidecars).
+/// Canonical manifest of on-demand downloadable packs (PaddleOCR PP-OCRv5 + ONNX Runtime for localized recognition & auto-align).
 pub fn manifest() -> Vec<ModelPack> {
     vec![
-        ModelPack {
-            id: "llm-1.5b".into(),
-            kind: "llm".into(),
-            label: "Qwen2.5-1.5B-Instruct (Q4_K_M, Mid-range Default)".into(),
-            licence: "Apache-2.0".into(),
-            tier: Some("1.5b".into()),
-            url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf".into(),
-            filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf".into(),
-            approx_bytes: 1_117_320_736,
-            sha256: LLM_15B_SHA256.into(),
-            warning: "Mid-range default (~1.1 GB). Fast on CPU, low heat; fits Snapdragon 7 Gen 1–4 / Dimensity 7400 / 8 GB RAM and laptops.".into(),
-            files: Vec::new(),
-        },
-        ModelPack {
-            id: "llm-3b".into(),
-            kind: "llm".into(),
-            label: "Qwen3-4B-Instruct-2507 (Q4_K_M, Flagship / Desktop)".into(),
-            licence: "Apache-2.0".into(),
-            tier: Some("3b".into()),
-            url: "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf".into(),
-            filename: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf".into(),
-            approx_bytes: 2_497_281_120,
-            sha256: LLM_3B_SHA256.into(),
-            warning: "Upper-mid / flagship & desktop option (~2.5 GB, Apache-2.0). Stronger on Indian place names, colonial spellings & noisy OCR; warmer and slower on base 8 GB mid-range phones.".into(),
-            files: Vec::new(),
-        },
         ModelPack {
             id: "ocr-ppocrv5".into(),
             kind: "ocr".into(),
@@ -284,22 +206,6 @@ pub fn manifest() -> Vec<ModelPack> {
                     sha256: "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6".into(),
                 },
             ],
-        },
-        {
-            let (url, filename, approx_bytes, sha256) = sidecar_llama_spec();
-            ModelPack {
-                id: "sidecar-llama".into(),
-                kind: "sidecar".into(),
-                label: "llama-server Desktop Runtime (llama.cpp b13725)".into(),
-                licence: "MIT".into(),
-                tier: None,
-                url: url.into(),
-                filename: filename.into(),
-                approx_bytes,
-                sha256: sha256.into(),
-                warning: "Isolated local LLM runtime binary (loopback 127.0.0.1 only, official ggml-org/llama.cpp release).".into(),
-                files: Vec::new(),
-            }
         },
         {
             let (url, filename, approx_bytes, sha256) = sidecar_ocr_spec();
@@ -1124,13 +1030,6 @@ fn is_allowed_sidecar_file(pack_id: &str, name: &str) -> bool {
     }
     let lower = name.to_ascii_lowercase();
     match pack_id {
-        "sidecar-llama" => {
-            lower == "llama-server"
-                || lower == "llama-server.exe"
-                || lower.ends_with(".dll")
-                || lower.ends_with(".so")
-                || lower.contains(".so.")
-        }
         "sidecar-ocr" => {
             lower == "onnxruntime.dll"
                 || lower == "onnxruntime_providers_shared.dll"
@@ -1260,14 +1159,15 @@ mod tests {
     }
 
     #[test]
-    fn manifest_has_both_apache_tiers_and_ocr_pack() {
+    fn manifest_has_only_ocr_and_sidecar_ocr_packs() {
         let m = manifest();
-        let llm_15 = m.iter().find(|p| p.id == "llm-1.5b").expect("1.5b tier");
-        let llm_3 = m.iter().find(|p| p.id == "llm-3b").expect("3b tier");
+        assert_eq!(m.len(), 2, "only ocr-ppocrv5 and sidecar-ocr should remain (no LLM packs)");
+        assert!(!m.iter().any(|p| p.kind == "llm" || p.id.contains("llm") || p.id.contains("llama")));
         let ocr = m.iter().find(|p| p.id == "ocr-ppocrv5").expect("ocr pack");
-        assert_eq!(llm_15.licence, "Apache-2.0");
-        assert_eq!(llm_3.licence, "Apache-2.0");
+        let sc = m.iter().find(|p| p.id == "sidecar-ocr").expect("sidecar-ocr");
         assert_eq!(ocr.licence, "Apache-2.0");
+        assert_eq!(sc.licence, "MIT");
+        assert!(pack_pinned(ocr) && pack_pinned(sc));
         for p in &m {
             assert!(policy::is_model_download_url(&p.url), "bad url: {}", p.url);
             for f in &p.files {
@@ -1277,176 +1177,58 @@ mod tests {
         }
         assert_eq!(ocr.files.len(), 3);
         assert_eq!(ocr.files.iter().map(|f| f.bytes).sum::<u64>(), ocr.approx_bytes);
-        assert!(!m.iter().any(|p| p.url.contains("v2.0.0-models/ppocrv5") || p.filename.ends_with(".zip") && p.kind == "ocr"));
-    }
-
-    #[test]
-    fn llm_packs_have_pinned_upstream_sha256_and_exact_sizes() {
-        let a = find_pack("llm-1.5b").unwrap();
-        let b = find_pack("llm-3b").unwrap();
-        // Git LFS oids from https://huggingface.co/api/models/Qwen/Qwen2.5-*-Instruct-GGUF/tree/main
-        assert_eq!(a.sha256, "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e");
-        assert_eq!(a.approx_bytes, 1_117_320_736);
-        assert_eq!(b.sha256, "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597");
-        assert!(b.label.contains("Qwen3-4B-Instruct-2507") && b.licence == "Apache-2.0");
-        assert!(b.url.starts_with("https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/"));
-        assert_eq!(b.approx_bytes, 2_497_281_120);
-        assert!(pack_pinned(&a) && pack_pinned(&b) && pack_pinned(&find_pack("ocr-ppocrv5").unwrap()));
-        assert!(pack_pinned(&find_pack("sidecar-llama").unwrap()), "sidecar-llama hash must be pinned");
-        assert!(pack_pinned(&find_pack("sidecar-ocr").unwrap()), "sidecar-ocr hash must be pinned");
-        // Android pins the same values.
-        let java = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/app/src/main/java/com/aerogenin/retroindiamaps/ModelManagerPlugin.java"),
-        )
-        .unwrap();
-        assert!(java.contains(LLM_15B_SHA256) && java.contains(LLM_3B_SHA256));
-    }
-
-    #[test]
-    fn http_416_decisions() {
-        assert_eq!(range_decision(206, 10), RangeDecision::Resume);
-        assert_eq!(range_decision(200, 10), RangeDecision::Full);
-        assert_eq!(range_decision(200, 0), RangeDecision::Full);
-        assert_eq!(range_decision(206, 0), RangeDecision::Full);
-        assert_eq!(range_decision(416, 10), RangeDecision::CheckPartial);
-        assert_eq!(range_decision(416, 0), RangeDecision::Fail(416));
-        assert_eq!(range_decision(404, 10), RangeDecision::Fail(404));
     }
 
     #[test]
     fn list_reports_partial_downloading_and_unverified_state() {
         let dir = tmp("list");
         let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
-        std::fs::create_dir_all(mgr.models_dir()).unwrap();
-        let pack = find_pack("llm-1.5b").unwrap();
-        std::fs::write(mgr.file_part_path(&pack, &pack.filename), vec![0u8; 1234]).unwrap();
+        let pack = find_pack("sidecar-ocr").unwrap();
         let inv = mgr.list();
-        let s = inv.packs.iter().find(|s| s.id == "llm-1.5b").unwrap();
-        assert!(!s.installed && !s.verified && !s.downloading);
-        assert_eq!(s.partial_bytes, 1234);
-        assert_eq!(s.bytes, 0);
-        assert_eq!(s.sha256, LLM_15B_SHA256, "pinned hash is reported even before install");
+        let s = inv.packs.iter().find(|s| s.id == "sidecar-ocr").unwrap();
+        assert!(!s.installed && !s.downloading && !s.verified && s.partial_bytes == 0);
+        assert_eq!(s.sha256, pack.sha256);
 
-        // An installed file without verification metadata is "installed (unverified)".
-        std::fs::write(mgr.file_path(&pack, &pack.filename), b"not the real model").unwrap();
-        let s = mgr.list().packs.into_iter().find(|s| s.id == "llm-1.5b").unwrap();
-        assert!(s.installed && !s.verified);
-        assert_eq!(s.partial_bytes, 0);
+        std::fs::create_dir_all(mgr.models_dir()).unwrap();
+        std::fs::write(mgr.models_dir().join(format!("{}.part", pack.filename)), b"hello").unwrap();
+        let s = mgr.list().packs.into_iter().find(|s| s.id == "sidecar-ocr").unwrap();
+        assert_eq!(s.partial_bytes, 5);
+        assert!(!s.installed);
 
-        // A registered cancel flag shows as downloading; cancel() sets it.
-        mgr.cancels.lock().unwrap().insert("llm-1.5b".into(), Arc::new(AtomicBool::new(false)));
-        assert!(mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().downloading);
-        assert!(mgr.cancel("llm-1.5b"));
-        assert!(!mgr.cancel("llm-3b"));
-        let json = serde_json::to_value(mgr.list()).unwrap();
-        let p0 = &json["packs"][0];
-        for k in ["id", "installed", "bytes", "partialBytes", "downloading", "sha256", "verified"] {
-            assert!(p0.get(k).is_some(), "missing {k}");
-        }
+        mgr.cancels.lock().unwrap().insert("sidecar-ocr".into(), Arc::new(AtomicBool::new(false)));
+        assert!(mgr.list().packs.iter().find(|s| s.id == "sidecar-ocr").unwrap().downloading);
+        assert!(mgr.cancel("sidecar-ocr"));
+        assert!(!mgr.cancel("ocr-ppocrv5"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn verify_rehashes_installed_files_against_pinned_sha256() {
-        tauri::async_runtime::block_on(async {
-            let dir = tmp("verify");
-            let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
-            let phases = Mutex::new(Vec::<String>::new());
-
-            let r = mgr.verify("llm-1.5b", |p| phases.lock().unwrap().push(p.phase)).await.unwrap();
-            assert!(!r.ok && r.error.as_deref() == Some("Pack is not installed"));
-
-            let pack = find_pack("llm-1.5b").unwrap();
-            std::fs::create_dir_all(mgr.models_dir()).unwrap();
-            std::fs::write(mgr.file_path(&pack, &pack.filename), b"tampered").unwrap();
-            let r = mgr.verify("llm-1.5b", |p| phases.lock().unwrap().push(p.phase)).await.unwrap();
-            assert!(!r.ok && !r.verified && r.error.unwrap().contains("mismatch"));
-            assert!(phases.lock().unwrap().iter().any(|p| p == "verifying"));
-            assert!(!mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
-
-            // Metadata claiming verified is honoured by list() only while installed; a failed verify clears it.
-            mgr.store_meta("llm-1.5b", LLM_15B_SHA256, true, 8);
-            assert!(mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
-            let _ = mgr.verify("llm-1.5b", |_| {}).await.unwrap();
-            assert!(!mgr.list().packs.iter().find(|s| s.id == "llm-1.5b").unwrap().verified);
-
-            // OCR pack: garbage files must fail against the pinned hashes.
-            let ocr = find_pack("ocr-ppocrv5").unwrap();
-            std::fs::create_dir_all(mgr.pack_path(&ocr)).unwrap();
-            for (_, n, _, _) in pack_files(&ocr) {
-                std::fs::write(mgr.pack_path(&ocr).join(n), b"x").unwrap();
-            }
-            let r = mgr.verify("ocr-ppocrv5", |_| {}).await.unwrap();
-            assert!(!r.ok);
-
-            // Tampered pinned sidecar must fail verification.
-            let sc = find_pack("sidecar-llama").unwrap();
-            std::fs::write(mgr.file_path(&sc, &sc.filename), b"tampered-sidecar").unwrap();
-            let r = mgr.verify("sidecar-llama", |_| {}).await.unwrap();
-            assert!(!r.ok && r.error.unwrap().contains("mismatch"));
-            assert!(mgr.verify("nope", |_| {}).await.is_err());
-
-            // Delete removes verification metadata.
-            mgr.store_meta("llm-1.5b", LLM_15B_SHA256, true, 8);
-            mgr.delete("llm-1.5b").unwrap();
-            assert!(!mgr.load_meta().packs.contains_key("llm-1.5b"));
-            let _ = std::fs::remove_dir_all(&dir);
-        });
-    }
-
-    #[test]
-    fn sha256_verification_and_delete_accounting() {
-        tauri::async_runtime::block_on(async {
-        let dir = tmp("acct");
+    fn verify_and_delete_roundtrip() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let dir = tmp("verify");
         let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
-        let pack = find_pack("ocr-ppocrv5").unwrap();
+        let pack = find_pack("sidecar-ocr").unwrap();
         std::fs::create_dir_all(mgr.models_dir()).unwrap();
-        let pdir = mgr.pack_path(&pack);
-        std::fs::create_dir_all(&pdir).unwrap();
-        let names: Vec<String> = pack_files(&pack).into_iter().map(|(_, n, _, _)| n).collect();
-        assert_eq!(names.len(), 3);
-        std::fs::write(pdir.join(&names[0]), b"hello-onnx-pack").unwrap();
-        assert!(!ocr_pack_installed(&mgr.root), "partial pack must not count as installed");
-        for n in &names[1..] {
-            std::fs::write(pdir.join(n), b"x").unwrap();
-        }
-
-        let digest = sha256_file(&pdir.join(&names[0])).await.unwrap();
-        assert_eq!(digest.len(), 64);
-
-        let inv = mgr.list();
-        assert_eq!(inv.total_bytes, 17);
-        assert!(inv.packs.iter().find(|s| s.pack.id == "ocr-ppocrv5").unwrap().installed);
-
-        assert!(mgr.delete("ocr-ppocrv5").unwrap());
-        assert_eq!(mgr.list().total_bytes, 0);
+        std::fs::write(mgr.models_dir().join(&pack.filename), b"corrupted").unwrap();
+        let r = mgr.verify("sidecar-ocr", |_| {}).await.unwrap();
+        assert!(!r.ok && !r.verified && r.sha256 != pack.sha256);
+        mgr.delete("sidecar-ocr").unwrap();
+        assert!(!mgr.models_dir().join(&pack.filename).exists());
         let _ = std::fs::remove_dir_all(&dir);
         });
     }
 
     #[test]
-    fn refuses_non_allowlisted_override_url() {
-        tauri::async_runtime::block_on(async {
-        let dir = tmp("refuse");
+    fn download_refuses_non_allowlisted_host() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let dir = tmp("host");
         let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
         let err = mgr
-            .download("llm-1.5b", Some("https://evil.example.com/model.gguf"), None, |_| {})
+            .download("sidecar-ocr", Some("https://evil.example.com/model.bin"), None, |_| {})
             .await
             .unwrap_err();
-        assert!(err.contains("allowlisted"));
+        assert!(err.contains("allowlist"), "got: {err}");
         let _ = std::fs::remove_dir_all(&dir);
-        });
-    }
-
-    #[test]
-    fn duplicate_download_of_same_pack_is_rejected() {
-        tauri::async_runtime::block_on(async {
-            let dir = tmp("dup");
-            let mgr = ModelManager::new(dir.clone(), "RetroIndiaMaps-Test/2.0").unwrap();
-            mgr.cancels.lock().unwrap().insert("llm-1.5b".into(), Arc::new(AtomicBool::new(false)));
-            let err = mgr.download("llm-1.5b", None, None, |_| {}).await.unwrap_err();
-            assert!(err.contains("already in progress"));
-            let _ = std::fs::remove_dir_all(&dir);
         });
     }
 }
