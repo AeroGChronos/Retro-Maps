@@ -18,6 +18,15 @@
   // the Tauri (Rust) side blocks the navigation and opens allow-listed https links in the system browser.
   const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
+  // v21: three compact history-site search buttons (DuckDuckGo restricted to one site each), opened in the external browser.
+  function siteSearchHtml(name, heading) {
+    const RES = window.RIM_RESOURCES;
+    const links = RES && typeof RES.placeSiteSearchLinks === 'function' ? RES.placeSiteSearchLinks(name) : [];
+    if (!links.length) return '';
+    const q = String(name).trim();
+    return (heading ? '<h2>Search history sites</h2>' : '') + '<div class="card site-search-card"><p class="hint" style="margin:0 0 6px">Search DuckDuckGo for <b>' + esc(q) + '</b> on each site (opens in your external browser):</p><div class="ext-links site-search">' + links.map(m => '<a class="chip" data-site="' + esc(m.id) + '" href="' + esc(safeUrl(m.url)) + '"' + (ST.native ? '' : ' target="_blank" rel="noopener"') + ' title="' + esc(m.desc) + '">' + esc(m.label) + ' ↗</a>').join('') + '</div></div>';
+  }
+
   /* ---------------- tiny view helpers ---------------- */
   const row = o => `<div class="row" data-href="${esc(o.href)}" tabindex="0" role="link" title="${esc(o.title + (o.sub && !o.subHtml ? ' — ' + o.sub : ''))}">${o.ic ? `<div class="ic ${o.icc || ''}">${esc(o.ic)}</div>` : ''}<div class="tx"><b>${esc(o.title)}</b>${o.sub ? `<small${o.wrap ? ' class="wrap"' : ''}>${o.subHtml ? o.sub : esc(o.sub)}</small>` : ''}${o.html || ''}</div>${o.right ? `<span class="cnt">${esc(o.right)}</span>` : ''}<span class="go">›</span></div>`;
   const yrChips = eds => eds.map(e => `<a class="yr${ST.isDownloaded(e.id) ? ' on' : ''}" data-href="#/sheet/${enc(e.id)}" title="${esc(e.name)}">${e.y || '—'}${ST.isDownloaded(e.id) ? ' ✓' : ''}</a>`).join('');
@@ -860,6 +869,7 @@
         const pseUrl = RES.HISTORY_SEARCH_ENABLED ? RES.buildHistorySearchUrl(p.name) : null;
         return `<h2>Creative Commons media</h2><div class="card"><p class="hint" style="margin:0 0 8px">Direct links for <b>${esc(p.name)}</b> (opens in your external browser):</p><div class="ext-links">${cc.map(m => `<a class="chip" href="${esc(safeUrl(m.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} <small>(${esc(m.licence)})</small> ↗</a>`).join('')}${RES.HISTORY_SEARCH_ENABLED ? (pseUrl ? `<a class="chip pri" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="Search exact place across 42 historical &amp; railway sites">🔎 Google History Search ↗</a>` : `<a class="chip" href="#/about" title="Configure your Google Programmable Search Engine ID in About">🔎 Configure History Search</a>`) : ''}</div></div>`;
       })() : ''}
+      ${p ? siteSearchHtml(p.name, true) : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
       ${near.length ? `<h2>Nearby</h2>${near.map(n => placeRow(n.p, n.d < 1 ? '<1 km' : Math.round(n.d) + ' km')).join('')}` : ''}`);
     if (p && document.body.classList.contains('wide')) {   // wide window: Wikipedia gets its own pane on the right
@@ -1010,6 +1020,7 @@
         ${pSheet && pSheet.editions && pSheet.editions[0] ? `<a class="chip pri" href="${esc(pSheet.editions[0].links.overlay || pSheet.editions[0].links.sheet)}">✓ Yes — Open ${esc(pSheet.no)}</a>` : ''}
         <a class="chip" href="${esc(sum.atHref || ('#/at/' + sum.lat.toFixed(6) + ',' + sum.lon.toFixed(6)))}">All ${sum.totalSheets} sheets here</a>
       </div>
+      ${(() => { const h = siteSearchHtml(sum.name, false); return h ? `<div class="site-search-confirm" style="margin-top:8px">${h}</div>` : ''; })()}
     </div>`;
   }
   function vSearch() {

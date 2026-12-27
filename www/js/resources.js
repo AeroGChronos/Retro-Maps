@@ -99,6 +99,28 @@
     return 'https://cse.google.com/cse?cx=' + encodeURIComponent(cx) + '&q=' + encodeURIComponent('"' + q + '"');
   }
 
+  /**
+   * Three dedicated history-site searches (v21). Each opens a DuckDuckGo search for the exact place,
+   * restricted to one site, in the user's external browser. Nothing is fetched by the app itself.
+   */
+  const SITE_SEARCHES = Object.freeze([
+    { id: 'indiarailinfo', label: 'India Rail Info', site: 'indiarailinfo.com/station', desc: 'Search India Rail Info station pages for ' },
+    { id: 'irfca', label: 'IRFCA', site: 'irfca.org', desc: 'Search IRFCA railway history pages for ' },
+    { id: 'archive', label: 'Internet Archive', site: 'archive.org', desc: 'Search Internet Archive books, gazetteers & records for ' },
+  ]);
+
+  function ddgSiteSearchUrl(placeName, site) {
+    const q = String(placeName || '').trim().replace(/\s+/g, ' ');
+    if (!q || !site) return null;
+    return 'https://duckduckgo.com/?q=' + encodeURIComponent(q + ' site:' + site);
+  }
+
+  function placeSiteSearchLinks(placeName) {
+    const q = String(placeName || '').trim().replace(/\s+/g, ' ');
+    if (!q) return [];
+    return SITE_SEARCHES.map(s => ({ id: s.id, label: s.label, desc: s.desc + q, url: ddgSiteSearchUrl(q, s.site) }));
+  }
+
   /** Direct, place-specific Creative Commons image & media links (for Place pages only). */
   function placeMediaLinks(placeName) {
     const q = String(placeName || '').trim();
@@ -155,6 +177,9 @@
     setPseCx,
     buildHistorySearchUrl,
     placeMediaLinks,
+    SITE_SEARCHES,
+    ddgSiteSearchUrl,
+    placeSiteSearchLinks,
   };
   G.RIM_RESOURCES = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

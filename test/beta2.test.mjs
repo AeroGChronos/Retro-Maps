@@ -117,7 +117,7 @@ ok('street layer reports MapLibre render, load and idle', /g\.once\('render', re
 ok('map tools call onBaseReady after adding the street map, after 250 ms, and for satellite', /BM\.streetLayer\(ready\)/.test(mt) && /setTimeout\(ready, 250\)/.test(mt) && /satLayer\.addTo\(map\); ready\(\);/.test(mt));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 20)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 20/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+ok('version is 2.0.0-beta.2 (versionCode 21)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 21/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
 // 10. versionCode 17: no dropped compositor kicks, earlier street-map readiness, wake-ups through 500–2000 ms
 const wake = app.slice(app.indexOf('function wakeMap'), app.indexOf('let kickRestore'));
 ok('a compositor kick during an in-flight kick is queued, not dropped', /if \(pending\) \{ kickQueued\.set\(pane, \{map, layer\}\); return; \}/.test(kick) && !/if \(pending\) return;/.test(kick));

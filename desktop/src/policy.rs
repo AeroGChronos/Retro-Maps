@@ -6,7 +6,7 @@ use url::Url;
 /// Hosts the app may download scans from (the catalogue only links to these two).
 pub const DOWNLOAD_HOSTS: [&str; 2] = ["zenodo.org", "maps.lib.utexas.edu"];
 /// Links that may be handed to the system browser. https only; anything else is dropped.
-pub const EXTERNAL_HOSTS: [&str; 24] = [
+pub const EXTERNAL_HOSTS: [&str; 26] = [
     "wikipedia.org",
     "wikimedia.org",
     "github.com",
@@ -19,6 +19,8 @@ pub const EXTERNAL_HOSTS: [&str; 24] = [
     "tauri.app",
     "webkitgtk.org",
     "cse.google.com",
+    "duckduckgo.com",
+    "fibis.org",
     "openverse.org",
     "flickr.com",
     "archive.org",
@@ -33,13 +35,14 @@ pub const EXTERNAL_HOSTS: [&str; 24] = [
     "openhistoricalmap.org",
 ];
 /// Keyless smart-search lookup hosts (2.0.0-beta). Strictly https, no Google/ArcGIS API keys.
-pub const LOOKUP_HOSTS: [&str; 6] = [
+pub const LOOKUP_HOSTS: [&str; 7] = [
     "en.wikipedia.org",
     "www.wikidata.org",
     "nominatim.openstreetmap.org",
     "api.duckduckgo.com",
     "zenodo.org",
     "maps.lib.utexas.edu",
+    "wiki.fibis.org",
 ];
 /// Allowlisted HTTPS hosts for on-demand LLM model, OCR pack, and desktop sidecar downloads (2.0.0-beta).
 pub const MODEL_HOSTS: [&str; 5] = [
@@ -924,6 +927,10 @@ mod tests {
         assert!(is_external_url("https://openverse.org/search/image?q=Siliguri"));
         assert!(is_external_url("https://www.flickr.com/search/?text=Siliguri"));
         assert!(is_external_url("https://indiarailinfo.com/"));
+        assert!(is_external_url("https://duckduckgo.com/?q=Mailongdisa%20site%3Aindiarailinfo.com%2Fstation"));
+        assert!(is_external_url("https://duckduckgo.com/?q=Hatighisa%20site%3Airfca.org"));
+        assert!(!is_external_url("http://duckduckgo.com/?q=x"));
+        assert!(!is_external_url("https://duckduckgo.com.evil.example/?q=x"));
         assert!(!is_external_url("https://www.instagram.com/explore/tags/siliguri/"));
         assert!(!is_external_url("https://www.facebook.com/search/top/?q=siliguri"));
     }

@@ -158,7 +158,7 @@ await page.fill('#q', 'siliguri'); await hashIs(page, /#\/search/); await settle
 { const names = await page.$$eval('#sres .place-cand b', els => els.map(e => e.firstChild.textContent.trim().toLowerCase())); ok('search: no duplicate place names in the body list', names.length > 0 && new Set(names).size === names.length, names.join(' | ')); }
 { await page.click('#sres .place-cand'); await settle(page); ok('search: tapping a place opens the Area Confirmation Card (no tiles before)', !!(await page.$('#sConfirm .confirm-card')) && /Confirm area/.test(await text(page, '#sConfirm'))); await shot(page, '10b-search-confirm'); }
 { const hrefs = await page.$$eval('#sConfirm .confirm-card a[href], #sConfirm .confirm-card a', els => els.map(a => a.getAttribute('href')));
-  ok('confirm card: every link is a non-empty #/... route', hrefs.length >= 2 && hrefs.every(h => /^#\/\S+$/.test(h || '')), JSON.stringify(hrefs));
+  ok('confirm card: in-app links are non-empty #/... routes; external links are only the three DuckDuckGo site searches (v21)', hrefs.filter(h => /^#\//.test(h || '')).length >= 2 && hrefs.every(h => /^#\/\S+$/.test(h || '') || /^https:\/\/duckduckgo\.com\/\?q=/.test(h || '')), JSON.stringify(hrefs));
   const allLink = page.locator('#sConfirm .confirm-card a.chip:has-text("sheets here")');
   const label = (await allLink.count()) ? (await allLink.first().textContent()).trim() : '';
   ok('confirm card: has the "All N sheets here" link', /^All \d+ sheets? here$/.test(label) || /^All \d+ sheets here$/.test(label), label);
@@ -783,6 +783,218 @@ sys.stdout.buffer.write(buf.getvalue())
 
   await vctx.close();
 }
+
+/* ---------- v21: three history-site search buttons (India Rail Info, IRFCA, Internet Archive via DuckDuckGo) ---------- */
+{
+  const hctx = await mkCtx(); await mockWiki(hctx);
+  const ext = [];
+  hctx.on('request', r => { if (/duckduckgo\.com|indiarailinfo\.com|irfca\.org|archive\.org|cse\.google\.com/.test(r.url())) ext.push(r.url()); });
+  const hp = await openApp(hctx);
+  const want = n => [
+    'https://duckduckgo.com/?q=' + encodeURIComponent(n + ' site:indiarailinfo.com/station'),
+    'https://duckduckgo.com/?q=' + encodeURIComponent(n + ' site:irfca.org'),
+    'https://duckduckgo.com/?q=' + encodeURIComponent(n + ' site:archive.org'),
+  ];
+  const readBtns = sel => hp.evaluate(s => [...document.querySelectorAll(s + ' .site-search a')].map(a => ({ t: a.textContent.trim(), href: a.getAttribute('href'), target: a.getAttribute('target') })), sel);
+  for (let name of ['Hatighisa', 'Ikarchala', 'Maibong']) {
+    const pi = await hp.evaluate(n => { const ps = RIM.D.places; const p = ps.find(p => p.name === n) || ps.find(p => p.name.startsWith(n)); return p ? { i: p.i, name: p.name } : null; }, name);
+    if (!pi) { ok('v21 place ' + name + ' exists in catalogue', false); continue; }
+    const i = pi.i; name = pi.name;
+    await hp.evaluate(i => { location.hash = '#/place/' + i; }, i); await settle(hp, 500);
+    const b = await readBtns('#screen');
+    const w = want(name);
+    ok('v21 place page ' + name + ': three site-search buttons with exact encoded URLs',
+      b.length === 3 && b.every((x, k) => x.href === w[k]) && /India Rail Info/.test(b[0].t) && /IRFCA/.test(b[1].t) && /Internet Archive/.test(b[2].t),
+      JSON.stringify(b));
+    ok('v21 place page ' + name + ': buttons open in a new tab on web (target=_blank)', b.every(x => x.target === '_blank'));
+    const cc = await hp.evaluate(() => [...document.querySelectorAll('#screen .ext-links a')].map(a => a.href).filter(u => /commons\.wikimedia|openverse|flickr/.test(u)).length);
+    ok('v21 place page ' + name + ': Creative Commons links preserved', cc === 3, String(cc));
+    ok('v21 place page ' + name + ': Google History Search stays hidden', !/Google History Search|Configure History Search|Google Search/.test(await hp.evaluate(() => document.querySelector('#screen').innerText)));
+  }
+  // selected-place confirmation card in Search
+  await hp.evaluate(() => { location.hash = '#/search'; }); await settle(hp, 300);
+  await hp.fill('#q', 'Hatighisa'); await hp.press('#q', 'Enter'); await settle(hp, 600);
+  const cand = hp.locator('#sres .place-cand').first();
+  if (await cand.count()) {
+    await cand.tap(); await settle(hp, 500);
+    const cb = await readBtns('#sConfirm');
+    const cname = await hp.evaluate(() => (document.querySelector('#sConfirm .confirm-card b') || {}).textContent || '');
+    const nm = cname.replace(/^Confirm area:\s*/, '').trim();
+    ok('v21 search confirmation card shows the three site-search buttons for the selected place',
+      cb.length === 3 && cb.every((x, k) => x.href === want(nm)[k]), nm + ' ' + JSON.stringify(cb));
+  } else ok('v21 search lists Hatighisa as a place candidate', false);
+  // Inspect panel on the overlay viewer: after reading a spot, the three buttons search the recognized/best label
+  try {
+    await hctx.route(/(zenodo\.org|maps\.lib\.utexas\.edu)\/.*\.jpg|zenodo\.org\/records\/.*\/files\//, r => r.fulfill({ status: 200, body: BIG, contentType: 'image/jpeg', headers: CORS }));
+    const sid = await hp.evaluate(() => { const s = RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s)); return s && s.id; });
+    await hp.evaluate(id => { location.hash = '#/overlay/' + encodeURIComponent(id); }, sid);
+    await hp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
+    await settle(hp, 1200);
+    await hp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 }); await hp.tap('#vInspect'); await settle(hp, 300);
+    await hp.tap('#insCrosshairBtn'); await settle(hp, 400);
+    await hp.tap('#insRun'); await settle(hp, 1500);
+    await hp.fill('#insText', 'Hatighisa'); await hp.tap('#insExplainBtn'); await settle(hp, 400);
+    const ib = await readBtns('#inspectPanel');
+    ok('v21 Inspect result shows the three site-search buttons for the inspected label',
+      ib.length === 3 && ib.every((x, k) => x.href === want('Hatighisa')[k]), JSON.stringify(ib));
+  } catch (e) { ok('v21 Inspect result shows the three site-search buttons for the inspected label', false, String(e && e.message)); }
+  ok('v21 no automatic requests to DuckDuckGo, India Rail Info, IRFCA, Internet Archive or Google when showing places', ext.length === 0, ext.join(' '));
+  ok('v21 no page errors', hp.errs.length === 0, hp.errs.join(' | '));
+  await hctx.close();
+}
+
+/* ---------- v21: FIBIS (+1) — FIBIwiki summary for names selected on pre-independence sheets ---------- */
+{
+  const fctx = await mkCtx(); await mockWiki(fctx);
+  const fx = n => fs.readFileSync('test/fixtures/fibis/' + n, 'utf8');
+  const fib = [];
+  let failNet = false;
+  await fctx.route(/wiki\.fibis\.org\//, r => {
+    const u = new URL(r.request().url()); fib.push(u.pathname + u.search);
+    if (failNet) return r.abort('failed');
+    const H = { 'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8' };
+    if (u.pathname.includes('Special:Search')) {
+      const q = (u.searchParams.get('search') || '').toLowerCase();
+      if (q === 'darjeeling') return r.fulfill({ status: 200, body: fx('article-darjeeling.html'), headers: H });
+      if (q === 'hatighisa') return r.fulfill({ status: 200, body: fx('search-hatighisa.html'), headers: H });
+      return r.fulfill({ status: 200, body: fx('search-mailongdisa.html'), headers: H });
+    }
+    if (/Darjeeling$/.test(u.pathname)) return r.fulfill({ status: 200, body: fx('article-darjeeling.html'), headers: H });
+    if (/Assam-Bengal_Railway/.test(u.pathname)) return r.fulfill({ status: 200, body: fx('article-mailongdisa.html').replace(/Mailongdisa Trestle Viaduct - FIBIwiki/, 'Assam-Bengal Railway - FIBIwiki').replace('rel="canonical" href="https://wiki.fibis.org/w/Mailongdisa_Trestle_Viaduct"', 'rel="canonical" href="https://wiki.fibis.org/w/Assam-Bengal_Railway"'), headers: H });
+    return r.fulfill({ status: 200, body: fx('article-mailongdisa.html'), headers: H });
+  });
+  const fp = await openApp(fctx);
+  const ids = await fp.evaluate(() => {
+    const S = RIM.D.sheets;
+    const pre = S.find(s => s.y && s.y < 1947 && RIM.canOverlay(s)) || S.find(s => s.y && s.y < 1947);
+    const post = S.find(s => s.y && s.y >= 1947 && s.src === 'ams');
+    const und = S.find(s => !s.y);
+    return { pre: pre && pre.id, preY: pre && pre.y, post: post && post.id, postY: post && post.y, und: und && und.id };
+  });
+  const dragSelect = async () => {
+    await fp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 });
+    await fp.tap('#vInspect'); await settle(fp, 300);
+    await fp.tap('#insModeArea'); await settle(fp, 250);
+    const mb = await fp.locator('#vMap').boundingBox();
+    const cdp = await fctx.newCDPSession(fp);
+    const x0 = mb.x + mb.width * 0.35, y0 = mb.y + mb.height * 0.42, x1 = mb.x + mb.width * 0.65, y1 = mb.y + mb.height * 0.58;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
+    for (let i = 1; i <= 6; i++) { const t = i / 6; await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, id: 1 }] }); await fp.waitForTimeout(25); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await settle(fp, 1200);
+  };
+  const explain = async term => { await fp.waitForSelector('#insText', { timeout: 15000 }); await fp.fill('#insText', term); await fp.tap('#insExplainBtn'); await settle(fp, 900); };
+  const fibText = () => fp.evaluate(() => { const e = document.querySelector('#insFibis'); return e ? e.innerText : null; });
+
+  // Overlay viewer, pre-independence sheet
+  await fp.evaluate(id => { location.hash = '#/overlay/' + encodeURIComponent(id); }, ids.pre);
+  await fp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
+  await settle(fp, 1200);
+  await dragSelect();
+  ok('v21 overlay pre-1947 (' + ids.preY + '): drag selection reads the crop automatically (no extra tap)', !!(await fp.$('#insText')));
+  ok('v21 overlay pre-1947: no FIBIwiki request before a name is read', fib.length === 0, fib.join(' '));
+  await explain('Mailongdisa');
+  let ft = await fibText();
+  ok('v21 overlay pre-1947: FIBIS summary appears for the selected name', !!ft && /Mailongdisa Trestle Viaduct/.test(ft) && /Mailongdisa is on the/.test(ft), String(ft));
+  ok('v21 FIBIS summary credits FIBIwiki and CC BY-NC-SA 3.0', !!ft && /FIBIwiki/.test(ft) && /CC BY-NC-SA 3\.0/.test(ft), String(ft));
+  const pick = await fp.evaluate(() => { const s = document.querySelector('#insFibisPick'); return s ? { n: s.options.length, size: s.size, tag: s.tagName } : null; });
+  ok('v21 multiple FIBIwiki matches use a scrollable dropdown list (select)', !!pick && pick.n === 2 && pick.size >= 2, JSON.stringify(pick));
+  ok('v21 FIBIS requests use the exact selected name', fib.some(u => /Special:Search\?search=Mailongdisa$/.test(u)), fib.join(' '));
+  fs.mkdirSync('/workspace/retro-india-maps-test/screens-v21', { recursive: true });
+  await fp.locator('#insFibis').scrollIntoViewIfNeeded().catch(() => {});
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/01-fibis-summary-overlay.png' });
+  // switch article via dropdown
+  await fp.selectOption('#insFibisPick', '1', { timeout: 5000 }); await settle(fp, 900);
+  const t2 = await fp.evaluate(() => (document.querySelector('#insFibis .fibis-title') || {}).textContent);
+  ok('v21 choosing another title in the dropdown shows that article summary', t2 === 'Assam-Bengal Railway', String(t2));
+  await fp.selectOption('#insFibisPick', '0', { timeout: 5000 }); await settle(fp, 600);
+  // expand into in-app reader
+  await fp.tap('#insFibisOpen'); await settle(fp, 500);
+  const rd = await fp.evaluate(() => { const r = document.querySelector('#fibisReader'); return r ? { txt: r.innerText.slice(0, 400), scripts: r.querySelectorAll('script,iframe').length, imgs: [...r.querySelectorAll('img')].every(i => /^https:\/\/wiki\.fibis\.org\//.test(i.src)) } : null; });
+  ok('v21 "Open full article" shows the full FIBIwiki article in an in-app reader', !!rd && /Bridge No 19/.test(await fp.evaluate(() => (document.querySelector('#fibisReader') || {}).innerText || '')) && rd.scripts === 0 && rd.imgs, JSON.stringify(rd));
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/02-fibis-reader.png' });
+  if (await fp.$('#fibisBack')) { await fp.tap('#fibisBack'); await settle(fp, 300); }
+  ok('v21 reader Back returns to the Inspect panel', !(await fp.$('#fibisReader')) && !!(await fp.$('#insFibis')));
+
+  // cache: same name again makes no new request
+  const before = fib.length;
+  await explain('Mailongdisa');
+  ok('v21 repeated FIBIS lookup is served from cache', fib.length === before, fib.slice(before).join(' '));
+
+  // exact title redirect
+  await explain('Darjeeling');
+  ft = await fibText();
+  ok('v21 exact-title match shows the article summary directly, without a dropdown', !!ft && /Darjeeling was a hill station/.test(ft) && !(await fp.$('#insFibisPick')), String(ft));
+
+  // no results
+  await explain('Hatighisa');
+  ft = await fibText();
+  ok('v21 no FIBIwiki results is reported clearly', !!ft && /No FIBIwiki article found/.test(ft), String(ft));
+
+  // network error
+  failNet = true;
+  await explain('Ikarchala');
+  ft = await fibText();
+  ok('v21 FIBIwiki network error is reported without breaking Inspect', !!ft && /Could not reach FIBIwiki/.test(ft) && !!(await fp.$('#insText')), String(ft));
+  failNet = false;
+
+  // crosshair / tap selection on pre-1947 sheet: FIBIS after reading
+  if (await fp.$('#insClose')) { await fp.$eval('#insClose', b => b.click()); await settle(fp, 300); }
+  await fp.tap('#vInspect'); await settle(fp, 300);
+  if (await fp.$('#insModeSpot')) { await fp.$eval('#insModeSpot', b => b.click()); await settle(fp, 250); }
+  if (await fp.$('#insCrosshairBtn')) { await fp.$eval('#insCrosshairBtn', b => b.click()); await settle(fp, 500); }
+  const spotState = await fp.evaluate(() => ({ run: !!document.querySelector('#insRun'), text: !!document.querySelector('#insText'), html: document.querySelector('#inspectPanel').className }));
+  if (spotState.run && !spotState.text) { await fp.$eval('#insRun', b => b.click()); await settle(fp, 1000); }
+  if (await fp.$('#insText')) await explain('Mailongdisa');
+  ft = await fibText();
+  ok('v21 overlay pre-1947: crosshair selection also offers FIBIS after reading', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), JSON.stringify(spotState) + ' ' + String(ft));
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/03-fibis-summary-crosshair.png' });
+
+  // plain sheet viewer, pre-independence
+  await fp.evaluate(id => { location.hash = '#/view/' + encodeURIComponent(id); }, ids.pre);
+  await fp.waitForFunction(() => !!document.body.dataset.viewer, null, { timeout: 25000 }).catch(() => {});
+  await settle(fp, 1000);
+  await dragSelect();
+  ok('v21 plain viewer pre-1947: drag selection reads the crop automatically', !!(await fp.$('#insText')));
+  await explain('Mailongdisa');
+  ft = await fibText();
+  ok('v21 plain viewer pre-1947: FIBIS summary appears', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), String(ft));
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/04-fibis-summary-plain-viewer.png' });
+
+  // post-independence sheet: no FIBIS, drag keeps the confirm step
+  await fp.evaluate(id => { location.hash = '#/overlay/' + encodeURIComponent(id); }, ids.post);
+  await fp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
+  await settle(fp, 1200);
+  await dragSelect();
+  const postAuto = !!(await fp.$('#insText'));
+  if (!postAuto && await fp.$('#insRun')) { await fp.tap('#insRun'); await settle(fp, 1000); }
+  await explain('Mailongdisa');
+  ok('v21 post-independence sheet (' + ids.postY + '): no FIBIS section', (await fp.$('#insFibis')) === null);
+  ok('v21 post-independence sheet: drag selection keeps the confirm-before-read step', !postAuto);
+  if (ids.und) {
+    await fp.evaluate(id => { location.hash = '#/view/' + encodeURIComponent(id); }, ids.und);
+    await settle(fp, 1500);
+    if (await fp.$('#vInspect')) {
+      await dragSelect();
+      if (!(await fp.$('#insText')) && await fp.$('#insRun')) { await fp.tap('#insRun'); await settle(fp, 1000); }
+      if (await fp.$('#insText')) await explain('Mailongdisa');
+      ok('v21 undated sheet: no FIBIS section', (await fp.$('#insFibis')) === null);
+    }
+  }
+
+  // place page and search: never FIBIS
+  const nFib = fib.length;
+  const pi = await fp.evaluate(() => { const p = RIM.D.places.find(p => p.name === 'Darjeeling') || RIM.D.places[0]; return p.i; });
+  await fp.evaluate(i => { location.hash = '#/place/' + i; }, pi); await settle(fp, 800);
+  ok('v21 place page: no FIBIS section and no FIBIwiki request', !(await fp.$('#insFibis, .fibis-box, #fibisReader')) && fib.length === nFib);
+  await fp.evaluate(() => { location.hash = '#/search'; }); await settle(fp, 300);
+  await fp.fill('#q', 'Darjeeling'); await fp.press('#q', 'Enter'); await settle(fp, 800);
+  ok('v21 search results: no FIBIS section and no FIBIwiki request', !(await fp.$('#insFibis, .fibis-box, #fibisReader')) && fib.length === nFib, fib.slice(nFib).join(' '));
+  ok('v21 FIBIS: no page errors', fp.errs.length === 0, fp.errs.join(' | '));
+  await fctx.close();
+}
+
 await browser.close(); srv.kill();
 const failed = results.filter(r => !r.pass);
 console.log(failed.length ? `\n${failed.length} FAILED of ${results.length}:\n - ` + failed.map(f => f.name).join('\n - ') : `\nALL ${results.length} PASSED`);

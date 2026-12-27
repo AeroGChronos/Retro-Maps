@@ -122,6 +122,24 @@ pub fn build_lookup_url(source: &str, query: &str) -> Result<(Url, &'static str)
                 .append_pair("q", q);
             (u, "api.duckduckgo.com")
         }
+        // FIBIwiki (v21): normal search / article pages, since api.php returns 410 Gone.
+        "fibis_search" => {
+            let mut u = Url::parse("https://wiki.fibis.org/w/Special:Search").unwrap();
+            u.query_pairs_mut().append_pair("search", q);
+            (u, "wiki.fibis.org")
+        }
+        "fibis_page" => {
+            if q.contains(['/', '?', '#', '\\']) || q.contains("..") {
+                return Err("fibis_page requires a plain article title".into());
+            }
+            let mut u = Url::parse("https://wiki.fibis.org/w/").unwrap();
+            {
+                let mut seg = u.path_segments_mut().map_err(|_| "invalid fibis url".to_string())?;
+                seg.pop_if_empty();
+                seg.push(&q.replace(' ', "_"));
+            }
+            (u, "wiki.fibis.org")
+        }
         "zenodo_record" => {
             if !q.bytes().all(|b| b.is_ascii_digit()) || q.len() > 16 {
                 return Err("zenodo_record requires a numeric record id".into());

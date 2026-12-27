@@ -432,6 +432,10 @@
     let dragStart = null;
     let lastCrop = null;
     let xhairWasHidden = null;
+    let fibisSeq = 0;          // v21: ignores stale FIBIwiki responses after a new selection
+    let fibisState = null;     // { query, results, articles, index, status, error }
+    const FB = () => G.RIM_FIBIS;
+    const fibisEligible = () => { const F = FB(); return !!(F && typeof F.isPreIndependenceSheet === 'function' && F.isPreIndependenceSheet(sheet)); };
     const cleanups = [];
 
     const on = (el, ev, fn, opts) => { el.addEventListener(ev, fn, opts); cleanups.push(() => el.removeEventListener(ev, fn, opts)); };
@@ -659,6 +663,7 @@
     }
 
     function renderConfirmation(crop) {
+      fibisSeq++;   // a new selection invalidates any FIBIwiki lookup still in flight
       lastCrop = crop;
       const coordLine = crop.lat != null ? `<div class="hint">${esc(C.decimal(crop.lat, crop.lon))}</div>` : '';
       const previewHtml = crop.dataUrl
@@ -719,10 +724,20 @@
       h += `<div class="row2" style="margin-top:8px;flex-wrap:wrap">
         ${bestTerm ? `<button type="button" class="chip" id="insSearchApp">Search “${esc(bestTerm)}”</button>` : ''}
         ${pseUrl ? `<button type="button" class="chip" id="insHistoryExt">Google History Search ↗</button>` : ''}
+      </div>
+      ${(() => {
+        const links = RES && typeof RES.placeSiteSearchLinks === 'function' && bestTerm ? RES.placeSiteSearchLinks(bestTerm) : [];
+        if (!links.length) return '';
+        const native = !!(G.RIM_STORE && G.RIM_STORE.native);
+        return `<div class="hint" style="margin-top:8px">Search history sites for “${esc(bestTerm)}” (opens in your external browser):</div><div class="ext-links site-search">${links.map(m => `<a class="chip" data-site="${esc(m.id)}" href="${esc(/^https:\/\//i.test(m.url) ? m.url : '#')}"${native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} ↗</a>`).join('')}</div>`;
+      })()}
+      <div class="row2" style="margin-top:8px;flex-wrap:wrap">
         ${crop.lat != null && typeof onSaveFind === 'function' ? `<button type="button" class="chip" id="insSaveSpot">📌 Save find</button>` : ''}
       </div>`;
 
+      if (fibisEligible()) h += '<div id="insFibis" class="fibis-box" aria-live="polite"></div>';
       box.innerHTML = h;
+      if (fibisEligible()) startFibis(text);
       const inp = box.querySelector('#insText');
       const reBtn = box.querySelector('#insExplainBtn');
       const reExplain = () => renderExplanation(crop, inp ? inp.value : '', '');
@@ -734,6 +749,123 @@
       if (hBtn && pseUrl) hBtn.onclick = () => { if (typeof onOpenExternal === 'function') onOpenExternal(pseUrl); else window.open(pseUrl, '_blank', 'noopener'); };
       const svBtn = box.querySelector('#insSaveSpot');
       if (svBtn && typeof onSaveFind === 'function') svBtn.onclick = () => { close(); onSaveFind(crop.lat, crop.lon, bestTerm, 'Inspected on ' + sheet.no); };
+    }
+
+    /* ----- v21: FIBIwiki summary for a name selected on a pre-independence sheet ----- */
+    const fibisCredit = a => {
+      const F = FB();
+      const blank = !(G.RIM_STORE && G.RIM_STORE.native);
+      const tgt = blank ? ' target="_blank" rel="noopener"' : '';
+      return '<div class="fibis-credit hint">From <a href="' + esc(a && a.url ? a.url : F.searchUrl(fibisState ? fibisState.query : '')) + '"' + tgt + '>FIBIwiki</a> · text licensed <a href="' + esc(F.LICENSE_URL) + '"' + tgt + '>' + esc(F.LICENSE) + '</a></div>';
+    };
+
+    function renderFibis() {
+      const host = panelEl.querySelector('#insFibis');
+      if (!host || !fibisState) return;
+      const st = fibisState;
+      const head = '<div class="fibis-head"><b>FIBIS</b> <span class="hint">for “' + esc(st.query) + '” on this pre-1947 sheet</span></div>';
+      if (st.status === 'loading') { host.innerHTML = head + '<div class="hint">Looking up FIBIwiki…</div>'; return; }
+      if (st.status === 'error') { host.innerHTML = head + '<div class="hint">Could not reach FIBIwiki (' + esc(st.error || 'network error') + '). Check your connection and tap Explain to retry.</div>'; return; }
+      if (!st.results.length) { host.innerHTML = head + '<div class="hint">No FIBIwiki article found for “' + esc(st.query) + '”.</div>' + fibisCredit(null); return; }
+      const cur = st.results[st.index] || st.results[0];
+      const a = st.articles[cur.title];
+      let h = head;
+      if (st.results.length > 1) {
+        h += '<label class="hint fibis-pick-label" for="insFibisPick">' + st.results.length + ' matching FIBIwiki articles:</label>'
+          + '<select id="insFibisPick" class="fibis-pick" size="' + Math.min(5, st.results.length) + '" aria-label="Matching FIBIwiki articles">'
+          + st.results.map((r, i) => '<option value="' + i + '"' + (i === st.index ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select>';
+      }
+      if (st.articleStatus === 'loading') h += '<div class="hint">Loading “' + esc(cur.title) + '”…</div>';
+      else if (st.articleStatus === 'error') h += '<div class="hint">Could not load “' + esc(cur.title) + '” from FIBIwiki (' + esc(st.error || 'network error') + ').</div>';
+      else if (a) {
+        h += '<div class="fibis-summary"><div class="fibis-title">' + esc(a.title) + '</div><p class="fibis-text">' + esc(a.summary || 'This FIBIwiki article has no opening text; open it to read the full page.') + '</p>'
+          + '<div class="row2" style="flex-wrap:wrap"><button type="button" class="chip pri" id="insFibisOpen">📖 Open full article</button></div>' + fibisCredit(a) + '</div>';
+      }
+      host.innerHTML = h;
+      const pick = host.querySelector('#insFibisPick');
+      if (pick) pick.onchange = () => selectFibisArticle(+pick.value);
+      const ob = host.querySelector('#insFibisOpen');
+      if (ob && a) ob.onclick = () => openFibisReader(a);
+    }
+
+    async function selectFibisArticle(i) {
+      const st = fibisState;
+      if (!st || !st.results[i]) return;
+      st.index = i;
+      const cur = st.results[i];
+      if (st.articles[cur.title]) { st.articleStatus = 'ready'; renderFibis(); return; }
+      const seq = fibisSeq;
+      st.articleStatus = 'loading';
+      renderFibis();
+      try {
+        const a = await FB().article(cur.title);
+        if (seq !== fibisSeq || fibisState !== st) return;
+        st.articles[cur.title] = a;
+        st.articleStatus = 'ready';
+      } catch (e) {
+        if (seq !== fibisSeq || fibisState !== st) return;
+        st.articleStatus = 'error';
+        st.error = (e && e.message) || String(e);
+      }
+      renderFibis();
+    }
+
+    async function startFibis(text) {
+      const seq = ++fibisSeq;
+      const q = String(text || '').trim().replace(/\s+/g, ' ');
+      if (!q) { fibisState = null; const host = panelEl.querySelector('#insFibis'); if (host) host.innerHTML = '<div class="fibis-head"><b>FIBIS</b></div><div class="hint">No name was read from this selection. Type the printed name above and tap Explain to look it up on FIBIwiki.</div>'; return; }
+      fibisState = { query: q, results: [], articles: {}, index: 0, status: 'loading', articleStatus: 'loading' };
+      renderFibis();
+      try {
+        const r = await FB().lookup(q);
+        if (seq !== fibisSeq) return;
+        fibisState.results = r.results || [];
+        fibisState.articles = Object.assign({}, r.articles || {});
+        fibisState.status = 'ready';
+        renderFibis();
+        if (fibisState.results.length) await selectFibisArticle(0);
+      } catch (e) {
+        if (seq !== fibisSeq) return;
+        fibisState.status = 'error';
+        fibisState.error = (e && e.message) || String(e);
+        renderFibis();
+      }
+    }
+
+    function openFibisReader(a) {
+      closeFibisReader();
+      const F = FB();
+      const tgt = (G.RIM_STORE && G.RIM_STORE.native) ? '' : ' target="_blank" rel="noopener"';
+      const rd = document.createElement('div');
+      rd.id = 'fibisReader';
+      rd.className = 'fibis-reader';
+      rd.setAttribute('role', 'dialog');
+      rd.setAttribute('aria-label', 'FIBIwiki article: ' + a.title);
+      rd.innerHTML = '<div class="fibis-reader-bar"><button type="button" class="chip" id="fibisBack">‹ Back</button><b class="fibis-reader-title">' + esc(a.title) + '</b><a class="chip" id="fibisExt" href="' + esc(a.url) + '"' + tgt + '>Open in browser ↗</a></div>'
+        + '<div class="fibis-reader-body"><h2>' + esc(a.title) + '</h2><div class="fibis-article">' + (a.html || '') + '</div>'
+        + '<div class="fibis-credit hint">Article from <a href="' + esc(a.url) + '"' + tgt + '>FIBIwiki</a>, licensed <a href="' + esc(F.LICENSE_URL) + '"' + tgt + '>' + esc(F.LICENSE) + '</a>.</div></div>';
+      document.body.appendChild(rd);
+      rd.querySelector('#fibisBack').onclick = closeFibisReader;
+      // Links inside the article: other FIBIwiki articles open in this reader; everything else goes to the external browser.
+      rd.querySelector('.fibis-article').addEventListener('click', e => {
+        const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!link) return;
+        const href = link.getAttribute('href') || '';
+        e.preventDefault();
+        const m = /^https:\/\/wiki\.fibis\.org\/(?:w\/|index\.php\?title=)([^#?]+)/.exec(href);
+        let t = '';
+        if (m) { t = m[1]; try { t = decodeURIComponent(t); } catch (_) {} t = t.replace(/_/g, ' '); }
+        if (m && !/^(Special|File|Category|Talk|Image|Help|Template):/i.test(t)) {
+          const seq = fibisSeq;
+          FB().article(t).then(na => { if (seq === fibisSeq && document.getElementById('fibisReader')) openFibisReader(na); }).catch(() => { if (typeof toast === 'function') toast('Could not load that FIBIwiki article'); });
+        } else if (/^https?:\/\//i.test(href)) {
+          if (typeof onOpenExternal === 'function') onOpenExternal(href); else window.open(href, '_blank', 'noopener');
+        }
+      });
+    }
+    function closeFibisReader() {
+      const rd = document.getElementById('fibisReader');
+      if (rd && rd.parentNode) rd.parentNode.removeChild(rd);
     }
 
     async function runRecognition(crop) {
@@ -787,10 +919,14 @@
       const ll = latLonForPoint(centerPt);
       clearMarker();
       marker = L.marker(map.containerPointToLatLng(centerPt), { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
-      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h], centerPt: [centerPt.x, centerPt.y] }));
+      const c = Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h], centerPt: [centerPt.x, centerPt.y] });
+      renderConfirmation(c);
+      // v21: on pre-independence sheets a dragged name is read straight away and looked up on FIBIwiki in the background.
+      if (fibisEligible() && c.dataUrl) runRecognition(c);
     }
 
     function startSpotMode() {
+      fibisSeq++;
       pickMode = 'spot';
       removeCapture();
       showCrosshair(true);
@@ -799,6 +935,7 @@
     }
 
     function startAreaMode() {
+      fibisSeq++;
       pickMode = 'area';
       removeCapture();
       showCrosshair(false);
@@ -905,6 +1042,9 @@
       startSpotMode();
     }
     function close() {
+      fibisSeq++;
+      fibisState = null;
+      closeFibisReader();
       active = false;
       picking = false;
       btnEl.classList.remove('on');
@@ -933,6 +1073,7 @@
       getLastCrop: () => lastCrop,
       destroy() {
         close();
+        closeFibisReader();
         map.off('click', onMapClick);
         cleanups.forEach(f => f());
         btnEl.onclick = null;

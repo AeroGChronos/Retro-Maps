@@ -76,4 +76,22 @@ ok('buildHistorySearchUrl returns null when cx is not configured (no multi-site 
 }
 ok('ABOUT_GALLERIES holds general collections for About page only', RES.ABOUT_GALLERIES.length >= 8);
 
+// ---- v21: three dedicated DuckDuckGo history-site search buttons ----
+ok('Google PSE UI stays disabled', RES.HISTORY_SEARCH_ENABLED === false);
+{
+  const l = RES.placeSiteSearchLinks('Mailongdisa');
+  eq('placeSiteSearchLinks returns three buttons', l.length, 3);
+  eq('button order: India Rail Info, IRFCA, Internet Archive', l.map(x => x.label).join('|'), 'India Rail Info|IRFCA|Internet Archive');
+  eq('India Rail Info DuckDuckGo URL', l[0].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Aindiarailinfo.com%2Fstation');
+  eq('IRFCA DuckDuckGo URL', l[1].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Airfca.org');
+  eq('Internet Archive DuckDuckGo URL', l[2].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Aarchive.org');
+  const sp = RES.placeSiteSearchLinks('  New   Delhi & Co ');
+  ok('place name is trimmed, whitespace collapsed and URL-encoded',
+    sp[1].url === 'https://duckduckgo.com/?q=New%20Delhi%20%26%20Co%20site%3Airfca.org', sp[1].url);
+  const uni = RES.placeSiteSearchLinks('শিলিগুড়ি');
+  ok('non-ASCII place names are percent-encoded', uni[2].url === 'https://duckduckgo.com/?q=' + encodeURIComponent('শিলিগুড়ি site:archive.org'), uni[2].url);
+  ok('empty place name gives no buttons', RES.placeSiteSearchLinks('   ').length === 0 && RES.placeSiteSearchLinks(null).length === 0);
+  ok('all site-search links are https duckduckgo.com', l.every(x => x.url.startsWith('https://duckduckgo.com/?q=')));
+}
+
 done();

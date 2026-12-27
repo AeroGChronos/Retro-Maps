@@ -38,7 +38,8 @@ public class LookupPlugin extends Plugin {
             "nominatim.openstreetmap.org",
             "en.wikipedia.org",
             "www.wikidata.org",
-            "api.duckduckgo.com"
+            "api.duckduckgo.com",
+            "wiki.fibis.org"
     ));
 
     private final ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -92,6 +93,13 @@ public class LookupPlugin extends Plugin {
                     for (int i = 1; i < id.length(); i++) if (!Character.isDigit(id.charAt(i)) || id.charAt(i) > '9') throw new IllegalArgumentException("wikidata_entities requires pipe-separated Q-IDs");
                 }
                 url = "https://www.wikidata.org/w/api.php?action=wbgetentities&props=labels%7Cdescriptions%7Cclaims&languages=en&format=json&ids=" + e;
+                break;
+            case "fibis_search":
+                url = "https://wiki.fibis.org/w/Special:Search?search=" + e;
+                break;
+            case "fibis_page":
+                if (q.contains("/") || q.contains("?") || q.contains("#") || q.contains("\\") || q.contains("..")) throw new IllegalArgumentException("fibis_page requires a plain article title");
+                url = "https://wiki.fibis.org/w/" + enc(q.replace(' ', '_')).replace("+", "%20");
                 break;
             case "duckduckgo":
                 url = "https://api.duckduckgo.com/?q=" + e + "&format=json&no_html=1&skip_disambig=1";

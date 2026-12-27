@@ -349,3 +349,28 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .inspect-pick-row .hint{flex:1;min-width:120px;margin:0}
 
 .pin-xhair-btn{position:absolute;z-index:860;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 4px 14px #0005;white-space:nowrap}
+
+/* v21: compact history-site search buttons (India Rail Info, IRFCA, Internet Archive via DuckDuckGo) */
+.site-search .chip{padding:4px 11px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center}
+.site-search-confirm .card{margin:0;padding:8px 10px}
+.site-search-confirm .site-search{margin:4px 0 0}
+#inspectPanel .site-search{margin:4px 0 2px}
+
+/* v21: FIBIwiki summary for names selected on pre-independence sheets, and the in-app article reader */
+.fibis-box{margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card-bg);box-shadow:var(--card-shadow)}
+.fibis-head{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
+.fibis-pick-label{display:block;margin:4px 0 2px}
+.fibis-pick{display:block;width:100%;max-height:150px;overflow-y:auto;padding:4px;border-radius:10px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--ink);font:inherit;font-size:13px;margin-bottom:6px}
+.fibis-pick option{padding:5px 6px;border-radius:6px;white-space:normal}
+.fibis-title{font-weight:700;margin:4px 0 2px}
+.fibis-text{margin:0 0 6px;font-size:14px;line-height:1.4}
+.fibis-credit{margin-top:6px;font-size:12px}
+.fibis-reader{position:fixed;inset:0;z-index:5000;display:flex;flex-direction:column;background:var(--paper);color:var(--ink)}
+.fibis-reader-bar{display:flex;align-items:center;gap:8px;padding:calc(8px + var(--safe-top)) 10px 8px;border-bottom:1px solid var(--line);background:var(--bar-bg);color:var(--bar-ink)}
+.fibis-reader-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fibis-reader-body{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 28px}
+.fibis-article{font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.fibis-article img{max-width:100%;height:auto}
+.fibis-article table{max-width:100%;border-collapse:collapse;margin:6px 0;font-size:13px}
+.fibis-article td,.fibis-article th{border:1px solid var(--line);padding:3px 6px}
+.fibis-article figure{margin:8px 0}
