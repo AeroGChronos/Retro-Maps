@@ -411,6 +411,77 @@
     };
   }
 
+
+  /* ----- v23: Inspect tap / under-crosshair reads ONLY the single label directly under the point -----
+     OCR returns every detected line of the spot crop with bbox_px in crop-image pixels. For a spot we keep only the
+     label whose box contains the tapped point / crosshair centre. Words of the same printed label (same baseline,
+     separated by no more than a normal word space) are joined; neighbouring labels are never added, and there is no
+     fallback to other detected text. Nothing directly under the point -> ''. Drag-area selection is unchanged. */
+  function spotPointInCrop(crop) {
+    if (!crop || !Array.isArray(crop.rect) || !Array.isArray(crop.centerPt) || !(crop.width > 0) || !(crop.height > 0)) return null;
+    const [x, y, rw, rh] = crop.rect;
+    const w = Math.max(16, rw), h = Math.max(16, rh);   // captureViewportCrop clamps tiny rectangles to 16 px
+    return { x: (crop.centerPt[0] - x) / w * crop.width, y: (crop.centerPt[1] - y) / h * crop.height };
+  }
+  function labelUnderPoint(lines, pt) {
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y) || !Array.isArray(lines)) return '';
+    const items = [];
+    for (const l of lines) {
+      if (!l || typeof l === 'string') continue;          // no geometry: cannot tell what is under the point
+      const text = String(l.text || '').trim();
+      const b = l.bbox_px;
+      if (!text || !Array.isArray(b) || b.length < 4) continue;
+      const [x0, y0, x1, y1] = b.map(Number);
+      if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+      const box = { text, x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) };
+      // The detector pads every box (padY = max(4, 0.25*h), padX = max(6, 0.35*h) of the text height), so padded boxes of
+      // neighbouring labels overlap empty space and each other. Undo that padding to get the printed extent.
+      const H = box.y1 - box.y0;
+      let bh = H / 1.5, padY = 0.25 * bh;
+      if (padY < 4) { padY = Math.min(4, H / 4); bh = Math.max(1, H - 2 * padY); }
+      const padX = Math.max(6, 0.35 * bh);
+      const sx = Math.min(padX, (box.x1 - box.x0) / 4);
+      box.tx0 = box.x0 + sx; box.tx1 = box.x1 - sx;
+      box.ty0 = box.y0 + Math.min(padY, H / 4); box.ty1 = box.y1 - Math.min(padY, H / 4);
+      box.th = Math.max(1, bh);
+      items.push(box);
+    }
+    const inside = it => pt.x >= it.tx0 && pt.x <= it.tx1 && pt.y >= it.ty0 && pt.y <= it.ty1;
+    const hits = items.filter(inside);
+    if (!hits.length) return '';
+    // If printed extents still overlap, the label whose centre is nearest is the one under the point.
+    const d2 = it => { const dx = pt.x - (it.tx0 + it.tx1) / 2, dy = pt.y - (it.ty0 + it.ty1) / 2; return dx * dx + dy * dy; };
+    hits.sort((a, b) => d2(a) - d2(b));
+    const seed = hits[0];
+    const sameLabel = (a, b) => {
+      const ov = Math.min(a.ty1, b.ty1) - Math.max(a.ty0, b.ty0);
+      if (ov < 0.5 * Math.min(a.ty1 - a.ty0, b.ty1 - b.ty0)) return false;   // different line / stacked labels
+      if (Math.max(a.th, b.th) > 2 * Math.min(a.th, b.th)) return false;
+      const gap = Math.max(a.tx0, b.tx0) - Math.min(a.tx1, b.tx1);            // printed gap between the two words
+      return gap <= 1.25 * (a.th + b.th) / 2;                                  // a word space, not a gap between labels
+    };
+    // Grow left/right along the same printed line while the next word belongs to the same label.
+    const group = [seed];
+    let grew = true;
+    while (grew) {
+      grew = false;
+      const left = group.reduce((m, g) => g.tx0 < m.tx0 ? g : m, group[0]);
+      const right = group.reduce((m, g) => g.tx1 > m.tx1 ? g : m, group[0]);
+      let best = null, bestGap = Infinity;
+      for (const it of items) {
+        if (group.includes(it)) continue;
+        const cx = (it.tx0 + it.tx1) / 2;
+        let gap = null;
+        if (cx < (left.tx0 + left.tx1) / 2 && it.tx0 < left.tx0 && sameLabel(left, it)) gap = left.tx0 - it.tx1;
+        else if (cx > (right.tx0 + right.tx1) / 2 && it.tx1 > right.tx1 && sameLabel(right, it)) gap = it.tx0 - right.tx1;
+        if (gap != null && gap < bestGap) { best = it; bestGap = gap; }
+      }
+      if (best) { group.push(best); grew = true; }
+    }
+    group.sort((a, b) => a.tx0 - b.tx0);
+    return group.map(g => g.text).join(' ').replace(/\s+/g, ' ').trim();
+  }
+
   /* ----- Localized Spot / Area Inspect (Text & Image Cue Recognition) -----
      Reads ONLY the user's tapped/crosshair spot or dragged selection box.
      Crops directly from the decoded sheet image using exact CRS/Georef inverse coordinates
@@ -695,7 +766,7 @@
         return (r.stations || []).concat(r.places || []).slice(0, 4);
       })() : [];
 
-      const bestTerm = (exp.cleanTerms && exp.cleanTerms.join(' ')) || text.trim() || (near[0] && near[0].p.name) || '';
+      const bestTerm = (exp.cleanTerms && exp.cleanTerms.join(' ')) || text.trim() || (crop.kind === 'spot' ? '' : (near[0] && near[0].p.name)) || '';
       const pseUrl = (RES && RES.HISTORY_SEARCH_ENABLED && bestTerm) ? RES.buildHistorySearchUrl(bestTerm) : null;
 
       let h = `<div style="margin-top:8px">
@@ -895,10 +966,18 @@
           const b64 = crop.dataUrl.split(',')[1] || '';
           const r = await api.ocrRecognizeImage(b64);
           const lines = (r && Array.isArray(r.lines)) ? r.lines : [];
-          text = lines.map(l => typeof l === 'string' ? l : (l && l.text) || '').filter(Boolean).join(' ').trim();
-          note = text
-            ? `Read ${lines.length} text line${lines.length === 1 ? '' : 's'} on-device (${r.engine || 'PP-OCRv5'}).`
-            : 'No clear printed text detected in this crop. Try dragging a tighter box or type the label above.';
+          if (crop.kind === 'spot') {
+            // v23: tap / under crosshair -> only the single label directly under that point.
+            text = labelUnderPoint(lines, spotPointInCrop(crop));
+            note = text
+              ? `Read the label under the crosshair / tap on-device (${r.engine || 'PP-OCRv5'}).`
+              : 'No printed text directly under the crosshair / tap. Try again on the label, or type it above.';
+          } else {
+            text = lines.map(l => typeof l === 'string' ? l : (l && l.text) || '').filter(Boolean).join(' ').trim();
+            note = text
+              ? `Read ${lines.length} text line${lines.length === 1 ? '' : 's'} on-device (${r.engine || 'PP-OCRv5'}).`
+              : 'No clear printed text detected in this crop. Try dragging a tighter box or type the label above.';
+          }
         } catch (e) {
           note = 'On-device OCR unavailable (' + (e && e.message || e) + '). Showing visual map cues & nearby places — or type a label above.';
         }
@@ -919,7 +998,7 @@
       clearMarker();
       const mapLL = map.containerPointToLatLng(pt);
       marker = L.marker(mapLL, { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
-      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, W, H], centerPt: [pt.x, pt.y] }));
+      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, W, H], centerPt: [pt.x, pt.y], kind: 'spot' }));
     }
 
     function selectAreaRect(x0, y0, x1, y1) {
@@ -934,7 +1013,7 @@
       const ll = latLonForPoint(centerPt);
       clearMarker();
       marker = L.marker(map.containerPointToLatLng(centerPt), { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
-      const c = Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h], centerPt: [centerPt.x, centerPt.y] });
+      const c = Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h], centerPt: [centerPt.x, centerPt.y], kind: 'area' });
       renderConfirmation(c);
       // v21: on pre-independence sheets a dragged name is read straight away and looked up on FIBIwiki in the background.
       if (fibisEligible() && c.dataUrl) runRecognition(c);
@@ -1096,5 +1175,5 @@
     };
   }
 
-  G.RIM_MAPTOOLS = { attach, attachInspect, saveExport, openInMaps };
+  G.RIM_MAPTOOLS = { attach, attachInspect, saveExport, openInMaps, labelUnderPoint, spotPointInCrop };
 })(window);

@@ -1017,6 +1017,98 @@ sys.stdout.buffer.write(buf.getvalue())
   await fctx.close();
 }
 
+/* ---------- v23: Inspect tap / under-crosshair reads ONLY the single label under the point (plain + overlay, zooms) ---------- */
+{
+  const sctx = await mkCtx(); await mockWiki(sctx);
+  const fibQ = [];
+  await sctx.route(/wiki\.fibis\.org\//, r => {
+    const u = new URL(r.request().url());
+    if (u.pathname.includes('Special:Search')) fibQ.push(u.searchParams.get('search') || '');
+    return r.fulfill({ status: 200, body: fs.readFileSync('test/fixtures/fibis/search-mailongdisa.html', 'utf8'), headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8' } });
+  });
+  // Mock on-device OCR: returns several neighbouring labels with boxes, laid out relative to the crop it receives.
+  await sctx.addInitScript(() => {
+    window.__ocrMode = 'center';
+    window.RIM_DESKTOP = { ocrRecognizeImage: async b64 => {
+      const img = new Image(); img.src = 'data:image/jpeg;base64,' + b64; await img.decode();
+      const W = img.naturalWidth, H = img.naturalHeight;
+      const box = (t, a, b, c, d) => ({ text: t, bbox_px: [a * W, b * H, c * W, d * H] });
+      const lines = window.__ocrMode === 'emptycenter'
+        ? [box('Lefttown', 0.02, 0.40, 0.25, 0.56), box('Righttown', 0.75, 0.40, 0.98, 0.56), box('Abovetown', 0.35, 0.02, 0.65, 0.18), box('Belowtown', 0.35, 0.82, 0.65, 0.98)]
+        : [box('Mailongdisa', 0.38, 0.42, 0.62, 0.58), box('Silchar', 0.02, 0.40, 0.22, 0.56), box('Lumding', 0.78, 0.42, 0.98, 0.58), box('Badarpur', 0.35, 0.80, 0.65, 0.96)];
+      return { lines, engine: 'mock' };
+    } };
+  });
+  const sp = await openApp(sctx);
+  const sid = await sp.evaluate(() => { const S = RIM.D.sheets; const s = S.find(s => s.y && s.y < 1947 && RIM.canOverlay(s)) || S.find(s => s.y && s.y < 1947); return s && s.id; });
+  const state = () => sp.evaluate(() => ({
+    text: (document.querySelector('#insText') || {}).value,
+    links: [...document.querySelectorAll('#inspectPanel .site-search a')].map(a => decodeURIComponent(a.href)),
+    search: (document.querySelector('#insSearchApp') || {}).textContent || '',
+    fibis: (document.querySelector('#insFibis') || {}).innerText || '',
+  }));
+  const closeIns = async () => { if (await sp.$('#insClose')) { await sp.$eval('#insClose', b => b.click()); await settle(sp, 250); } };
+  const crosshairRead = async () => {
+    await closeIns();
+    await sp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 });
+    await sp.tap('#vInspect'); await settle(sp, 300);
+    if (!(await sp.$('#insCrosshairBtn')) && await sp.$('#insModeSpot')) { await sp.$eval('#insModeSpot', b => b.click()); await settle(sp, 250); }
+    await sp.$eval('#insCrosshairBtn', b => b.click()); await settle(sp, 500);
+    if (await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
+    return state();
+  };
+  const tapRead = async () => {
+    await closeIns();
+    await sp.tap('#vInspect'); await settle(sp, 300);
+    if (!(await sp.$('#insCrosshairBtn')) && await sp.$('#insModeSpot')) { await sp.$eval('#insModeSpot', b => b.click()); await settle(sp, 250); }
+    const mb = await sp.locator('#vMap').boundingBox();
+    await sp.touchscreen.tap(mb.x + mb.width * 0.5, mb.y + mb.height * 0.5);
+    await settle(sp, 500);
+    if (await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
+    return state();
+  };
+  const only = (st, name) => st.text === name && st.links.length === 3 && st.links.every(h => h.includes(name)) && !/Silchar|Lumding|Badarpur|town/.test(st.links.join(' ') + st.search);
+  for (const [viewer, hash] of [['overlay', '#/overlay/'], ['plain', '#/view/']]) {
+    await sp.evaluate(h => { location.hash = h; }, hash + encodeURIComponent(sid));
+    await settle(sp, 1800);
+    for (const dz of [0, 1, -2]) {
+      if (dz) { await sp.evaluate(d => RIM.map().setZoom(RIM.map().getZoom() + d, { animate: false }), dz); await settle(sp, 900); }
+      const z = await sp.evaluate(() => RIM.map().getZoom());
+      await sp.evaluate(() => { window.__ocrMode = 'center'; });
+      let st = await crosshairRead();
+      ok('v23 ' + viewer + ' zoom ' + z + ': crosshair reads only the label under it', only(st, 'Mailongdisa'), JSON.stringify(st));
+      if (viewer === 'overlay' && dz === 0) {
+        ok('v23 FIBIS looks up only the label under the crosshair', fibQ.length > 0 && fibQ.every(q => q === 'Mailongdisa'), fibQ.join(' | '));
+        fs.mkdirSync('/workspace/retro-india-maps-test/screens-v23', { recursive: true });
+        await sp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v23/01-crosshair-single-label.png' });
+      }
+      st = await tapRead();
+      ok('v23 ' + viewer + ' zoom ' + z + ': tap reads only the label under the tap', only(st, 'Mailongdisa'), JSON.stringify(st));
+      await sp.evaluate(() => { window.__ocrMode = 'emptycenter'; });
+      const nq = fibQ.length;
+      st = await crosshairRead();
+      ok('v23 ' + viewer + ' zoom ' + z + ': nothing under the crosshair gives no text and no searches', st.text === '' && st.links.length === 0 && !st.search && !/Lefttown|Righttown|Abovetown|Belowtown/.test(st.fibis) && fibQ.length === nq, JSON.stringify(st) + ' fibQ+' + (fibQ.length - nq));
+    }
+    // drag area keeps reading every line inside the dragged box
+    await sp.evaluate(() => { window.__ocrMode = 'center'; });
+    await closeIns();
+    await sp.tap('#vInspect'); await settle(sp, 300);
+    await sp.tap('#insModeArea'); await settle(sp, 250);
+    const mb = await sp.locator('#vMap').boundingBox();
+    const cdp = await sctx.newCDPSession(sp);
+    const x0 = mb.x + mb.width * 0.35, y0 = mb.y + mb.height * 0.42, x1 = mb.x + mb.width * 0.65, y1 = mb.y + mb.height * 0.58;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
+    for (let i = 1; i <= 6; i++) { const t = i / 6; await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, id: 1 }] }); await sp.waitForTimeout(25); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach(); await settle(sp, 1500);
+    if (!(await sp.$('#insText')) && await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
+    const ds = await state();
+    ok('v23 ' + viewer + ': drag-area selection still reads all text in the box', /Mailongdisa/.test(ds.text || '') && /Silchar/.test(ds.text || '') && /Lumding/.test(ds.text || ''), JSON.stringify(ds));
+  }
+  ok('v23 spot inspect: no page errors', sp.errs.length === 0, sp.errs.join(' | '));
+  await sctx.close();
+}
+
 await browser.close(); srv.kill();
 const failed = results.filter(r => !r.pass);
 console.log(failed.length ? `\n${failed.length} FAILED of ${results.length}:\n - ` + failed.map(f => f.name).join('\n - ') : `\nALL ${results.length} PASSED`);
