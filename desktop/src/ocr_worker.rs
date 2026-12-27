@@ -180,11 +180,7 @@ impl OcrSupervisor {
 
     pub fn search(&self, query: &str, sheet_id: Option<&str>, limit: usize) -> Result<Vec<OcrHit>, String> {
         let idx = self.open_db()?;
-        let mut hits = idx.search_fts(query, limit.clamp(1, 200))?;
-        if let Some(sid) = sheet_id {
-            hits.retain(|h| h.sheet_id == sid);
-        }
-        Ok(hits)
+        idx.search_fts_in_sheet(query, sheet_id, limit.clamp(1, 200))
     }
 
     pub fn export_bundle(&self, sheet_ids: &[String], out_path: &Path) -> Result<usize, String> {

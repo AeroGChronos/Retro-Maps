@@ -216,12 +216,83 @@
     });
     return new Layer({tileSize: TS, bounds: b, noWrap: true, updateWhenIdle: false, updateWhenZooming: false, minZoom: -6, maxZoom: 3});
   }
+  let findApi = null;
+  function sheetGeoForView(s, w, h) {
+    if (!canOverlay(s)) return null;
+    try {
+      let bounds = GR.sheetBounds(s);
+      if (!Array.isArray(bounds) || bounds.length !== 4) return null;
+      let corners = [[0, 0], [w, 0], [w, h], [0, h]], pins = [];
+      const cal = OV ? OV.load(ST, s.id) : null;
+      if (cal && typeof cal === 'object') {
+        if (Array.isArray(cal.ab) && cal.ab.length === 4 && cal.ab.every(v => Number.isFinite(+v)) && (!GR.saneBounds || GR.saneBounds(cal.ab.map(Number), bounds))) bounds = cal.ab.map(Number);
+        if (Array.isArray(cal.c) && cal.c.length === 4 && +cal.w > 0) {
+          const f = w / +cal.w;
+          corners = cal.c.map(p => [+p[0] * f, +p[1] * f]);
+        }
+        if (Array.isArray(cal.pins)) {
+          pins = cal.pins.filter(p => p && Array.isArray(p.p) && Array.isArray(p.ll)).map(p => ({px: [+p.p[0] * w, +p.p[1] * w], ll: [+p.ll[0], +p.ll[1]]}));
+        }
+      }
+      const datum = typeof GR.sheetDatum === 'function' ? GR.sheetDatum(s) : undefined;
+      return {geo: GR.Georef(bounds, corners, pins, datum ? {datum} : undefined), bounds};
+    } catch (_) { return null; }
+  }
+  function attachSheetFind(s, map, w, h, ptToLL, targetZoom) {
+    const MT = window.RIM_MAPTOOLS;
+    if (!MT || typeof MT.attachFind !== 'function' || !map) return null;
+    const sg = sheetGeoForView(s, w, h);
+    const SM = window.RIM_SMART;
+    return MT.attachFind({
+      mode: 'sheet', map, sheet: s, fullW: s.w || w, fullH: s.h || h,
+      canOverlay: canOverlay(s), toast,
+      onSaved: () => updVSave(s),
+      hitToMap(hit) {
+        const box = hit.bbox_px || hit.bboxPx;
+        if (!Array.isArray(box) || box.length !== 4) return null;
+        const fw = Number(hit.full_w || hit.fullW || s.w || w) || w;
+        const fh = Number(hit.full_h || hit.fullH || s.h || h) || h;
+        const sx = w / fw, sy = h / fh;
+        const x0 = +box[0] * sx, y0 = +box[1] * sy, x1 = +box[2] * sx, y1 = +box[3] * sy;
+        if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        const p1 = ptToLL(x0, y1), p2 = ptToLL(x1, y0), c = ptToLL(cx, cy);
+        const pin = SM && canOverlay(s) ? SM.pinpointOcrHit(hit, s, GR, fw, fh) : null;
+        return {bounds: L.latLngBounds(p1, p2), center: c, zoom: targetZoom, lat: pin ? pin.lat : undefined, lon: pin ? pin.lon : undefined};
+      },
+      placesOnSheet: sg ? query => {
+        const b = sg.bounds, fq = GEO.fold(query);
+        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
+          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
+      } : null,
+      placeToMap: sg ? p => {
+        try {
+          const px = sg.geo.toPx(p.lat, p.lon);
+          if (!Array.isArray(px) || !Number.isFinite(px[0]) || !Number.isFinite(px[1])) return null;
+          if (px[0] < 0 || px[0] > w || px[1] < 0 || px[1] > h) return null;
+          return {center: ptToLL(px[0], px[1]), zoom: targetZoom, lat: p.lat, lon: p.lon};
+        } catch (_) { return null; }
+      } : null,
+      onMark(m) {
+        if (Number.isFinite(m.lat) && Number.isFinite(m.lon) && MT && MT.finds) {
+          MT.finds.add({
+            name: m.text || 'Find',
+            note: 'Found on ' + s.no + ' (' + m.source + '). Printed labels sit near the actual feature.',
+            lat: +m.lat.toFixed(6), lon: +m.lon.toFixed(6), acc: 0, sheet: `${s.no} · ${s.name}`,
+          });
+          toast(`Marked and saved “${m.text}” (${m.lat.toFixed(4)}, ${m.lon.toFixed(4)})`, 5000);
+        } else {
+          toast(`Marked “${m.text}” on ${s.no}`);
+        }
+      },
+    });
+  }
   async function vView(parts) {
     const s = D.byId[parts[1]]; if (!s) return go('#/maps');
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.toggle('hidden', !canOverlay(s)); $('#ovBar').classList.add('hidden');
-    const mine = {dead: false}; cleanup = () => { mine.dead = true; dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
+    const mine = {dead: false}; cleanup = () => { mine.dead = true; if (findApi) { try { findApi.destroy(); } catch (_) {} findApi = null; } dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
     if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
     try { url = await sheetUrl(s, VIEW_MAX); }
@@ -238,6 +309,8 @@
       if (mine.dead || !vmap) return;
       vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
       const ov = sheetCanvasLayer(img, w, h, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
+      if (findApi) { try { findApi.destroy(); } catch (_) {} }
+      findApi = attachSheetFind(s, vmap, w, h, (x, y) => L.latLng(-y, x), 0);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -256,6 +329,8 @@
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
     const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
     document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, tl);
+    if (findApi) { try { findApi.destroy(); } catch (_) {} }
+    findApi = attachSheetFind(s, vmap, w, h, (x, y) => vmap.unproject([x, y], Z), Math.max(0, Z - 1));
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
 
@@ -713,7 +788,50 @@
         return r.blob();
       },
     }) : null;
-    if (tools) { const prev = cleanup; cleanup = () => { try { tools.destroy(); } catch (e) {} prev(); }; ovApi.tools = tools; }
+    if (findApi) { try { findApi.destroy(); } catch (_) {} findApi = null; }
+    const MT2 = window.RIM_MAPTOOLS;
+    findApi = MT2 && typeof MT2.attachFind === 'function' ? MT2.attachFind({
+      mode: 'overlay', map: vmap, sheet: s, fullW: s.w || src.width, fullH: s.h || src.height,
+      canOverlay: true, toast,
+      onSaved: () => updVSave(s),
+      hitToMap(hit) {
+        const box = hit.bbox_px || hit.bboxPx;
+        if (!Array.isArray(box) || box.length !== 4) return null;
+        const fw = Number(hit.full_w || hit.fullW || s.w || src.width) || src.width;
+        const fh = Number(hit.full_h || hit.fullH || s.h || src.height) || src.height;
+        const sx = src.width / fw, sy = src.height / fh;
+        const x0 = +box[0] * sx, y0 = +box[1] * sy, x1 = +box[2] * sx, y1 = +box[3] * sy;
+        if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+        const g = geo;
+        const nw = g.toLatLng(x0, y0), ne = g.toLatLng(x1, y0), se = g.toLatLng(x1, y1), sw = g.toLatLng(x0, y1);
+        const c = g.toLatLng((x0 + x1) / 2, (y0 + y1) / 2);
+        if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null;
+        return {poly: [nw, ne, se, sw], center: c, lat: c[0], lon: c[1], zoom: 14};
+      },
+      placesOnSheet: query => {
+        const b = pl.bounds, fq = GEO.fold(query);
+        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
+          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
+      },
+      placeToMap: p => ({center: [p.lat, p.lon], lat: p.lat, lon: p.lon, zoom: 14}),
+      onJump(m) { if (tools && tools.setCoord && Number.isFinite(m.lat) && Number.isFinite(m.lon)) tools.setCoord(m.lat, m.lon); },
+      onMark(m) {
+        if (tools && tools.openSaveFind && Number.isFinite(m.lat) && Number.isFinite(m.lon)) {
+          tools.openSaveFind(m.lat, m.lon, m.text, 'Found on ' + s.no + ' (' + m.source + '). Adjust if the printed label sits beside the actual feature.');
+        } else {
+          toast(`Marked “${m.text}” on ${s.no}`);
+        }
+      },
+    }) : null;
+    if (tools || findApi) {
+      const prev = cleanup;
+      cleanup = () => {
+        if (findApi) { try { findApi.destroy(); } catch (e) {} findApi = null; }
+        if (tools) { try { tools.destroy(); } catch (e) {} }
+        prev();
+      };
+      if (tools) ovApi.tools = tools;
+    }
     // era switch: keep the same centre and zoom
     const ez = parseFloat(q.get('z'));
     if (jump && Number.isFinite(ez)) vmap.setView(jump, Math.max(4, Math.min(18, ez)), {animate: false});
@@ -1140,6 +1258,11 @@
     const a = e.target.closest('[data-q]'); if (a) runExample(a.dataset.q);
   });
   document.addEventListener('keydown', e => {
+    if (vCur && findApi && ((e.key === 'f' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || '')))) {
+      e.preventDefault();
+      findApi.open();
+      return;
+    }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const pc = e.target.closest && e.target.closest('[data-place-idx]');
     if (pc) { e.preventDefault(); selectPlace(Number(pc.dataset.placeIdx)); }

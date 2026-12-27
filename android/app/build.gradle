@@ -7,7 +7,7 @@ android {
         applicationId "com.aerogenin.retroindiamaps"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 17
+        versionCode 18
         versionName "2.0.0-beta.2"
         ndk {
             abiFilters "arm64-v8a"

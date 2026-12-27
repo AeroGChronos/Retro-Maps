@@ -60,6 +60,10 @@ pub struct OcrHit {
     pub confidence: f64,
     pub engine_version: String,
     pub kind: String,
+    #[serde(default)]
+    pub full_w: u32,
+    #[serde(default)]
+    pub full_h: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,50 +364,138 @@ impl OcrIndex {
 
     /// Safe FTS5 prefix search across text, normalized_text, and variant_key.
     pub fn search_fts(&self, query: &str, limit: usize) -> Result<Vec<OcrHit>, String> {
-        let tokens: Vec<String> = query
+        self.search_fts_in_sheet(query, None, limit)
+    }
+
+    /// Safe FTS5 prefix search optionally scoped to one sheet_id before LIMIT,
+    /// with a parameterized LIKE fallback when FTS5 yields no rows.
+    pub fn search_fts_in_sheet(
+        &self,
+        query: &str,
+        sheet_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<OcrHit>, String> {
+        let raw_tokens: Vec<String> = query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|t| !t.is_empty())
             .take(6)
-            .map(|t| format!("{}*", t.to_lowercase()))
+            .map(|t| t.to_lowercase())
             .collect();
-        if tokens.is_empty() {
+        if raw_tokens.is_empty() {
             return Ok(Vec::new());
         }
-        let fts_q = tokens.join(" ");
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT l.id, l.sheet_id, l.tile_no, l.text, l.normalized_text,
-                        l.x0, l.y0, l.x1, l.y1, l.lat, l.lon, l.confidence, l.engine_version, l.kind
-                 FROM lines_fts f
-                 JOIN lines l ON l.id = f.rowid
-                 WHERE lines_fts MATCH ?1
-                 ORDER BY bm25(lines_fts), l.confidence DESC
-                 LIMIT ?2",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let rows = stmt
-            .query_map(params![fts_q, limit as i64], |r| {
-                Ok(OcrHit {
-                    id: r.get(0)?,
-                    sheet_id: r.get(1)?,
-                    tile_no: r.get(2)?,
-                    text: r.get(3)?,
-                    normalized_text: r.get(4)?,
-                    bbox_px: [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
-                    lat: r.get(9)?,
-                    lon: r.get(10)?,
-                    confidence: r.get(11)?,
-                    engine_version: r.get(12)?,
-                    kind: r.get(13)?,
-                })
+        let fts_q = raw_tokens
+            .iter()
+            .map(|t| format!("{t}*"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<OcrHit> {
+            Ok(OcrHit {
+                id: r.get(0)?,
+                sheet_id: r.get(1)?,
+                tile_no: r.get(2)?,
+                text: r.get(3)?,
+                normalized_text: r.get(4)?,
+                bbox_px: [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
+                lat: r.get(9)?,
+                lon: r.get(10)?,
+                confidence: r.get(11)?,
+                engine_version: r.get(12)?,
+                kind: r.get(13)?,
+                full_w: r.get::<_, Option<u32>>(14)?.unwrap_or(0),
+                full_h: r.get::<_, Option<u32>>(15)?.unwrap_or(0),
             })
-            .map_err(|e| e.to_string())?;
+        };
 
         let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|e| e.to_string())?);
+        if let Some(sid) = sheet_id.filter(|s| !s.is_empty()) {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT l.id, l.sheet_id, l.tile_no, l.text, l.normalized_text,
+                            l.x0, l.y0, l.x1, l.y1, l.lat, l.lon, l.confidence, l.engine_version, l.kind,
+                            s.full_w, s.full_h
+                     FROM lines_fts f
+                     JOIN lines l ON l.id = f.rowid
+                     LEFT JOIN sheets s ON s.sheet_id = l.sheet_id
+                     WHERE lines_fts MATCH ?1 AND l.sheet_id = ?2
+                     ORDER BY bm25(lines_fts), l.confidence DESC
+                     LIMIT ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![fts_q, sid, limit as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT l.id, l.sheet_id, l.tile_no, l.text, l.normalized_text,
+                            l.x0, l.y0, l.x1, l.y1, l.lat, l.lon, l.confidence, l.engine_version, l.kind,
+                            s.full_w, s.full_h
+                     FROM lines_fts f
+                     JOIN lines l ON l.id = f.rowid
+                     LEFT JOIN sheets s ON s.sheet_id = l.sheet_id
+                     WHERE lines_fts MATCH ?1
+                     ORDER BY bm25(lines_fts), l.confidence DESC
+                     LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![fts_q, limit as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        // Substring fallback (e.g. partial word in the middle of a hyphenated/split map label).
+        if out.is_empty() {
+            let pat = format!("%{}%", raw_tokens.join("%"));
+            if let Some(sid) = sheet_id.filter(|s| !s.is_empty()) {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT l.id, l.sheet_id, l.tile_no, l.text, l.normalized_text,
+                                l.x0, l.y0, l.x1, l.y1, l.lat, l.lon, l.confidence, l.engine_version, l.kind,
+                                s.full_w, s.full_h
+                         FROM lines l
+                         LEFT JOIN sheets s ON s.sheet_id = l.sheet_id
+                         WHERE l.sheet_id = ?1 AND (l.normalized_text LIKE ?2 OR l.variant_key LIKE ?2 OR l.text LIKE ?2)
+                         ORDER BY l.confidence DESC
+                         LIMIT ?3",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![sid, pat, limit as i64], map_row)
+                    .map_err(|e| e.to_string())?;
+                for row in rows {
+                    out.push(row.map_err(|e| e.to_string())?);
+                }
+            } else {
+                let mut stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT l.id, l.sheet_id, l.tile_no, l.text, l.normalized_text,
+                                l.x0, l.y0, l.x1, l.y1, l.lat, l.lon, l.confidence, l.engine_version, l.kind,
+                                s.full_w, s.full_h
+                         FROM lines l
+                         LEFT JOIN sheets s ON s.sheet_id = l.sheet_id
+                         WHERE l.normalized_text LIKE ?1 OR l.variant_key LIKE ?1 OR l.text LIKE ?1
+                         ORDER BY l.confidence DESC
+                         LIMIT ?2",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![pat, limit as i64], map_row)
+                    .map_err(|e| e.to_string())?;
+                for row in rows {
+                    out.push(row.map_err(|e| e.to_string())?);
+                }
+            }
         }
         Ok(out)
     }

@@ -206,7 +206,7 @@ public class OcrDatabase extends SQLiteOpenHelper {
             try (Cursor c = db.rawQuery(sql, args)) {
                 readHits(c, out);
             }
-            return out;
+            if (out.length() > 0) return out;
         } catch (Throwable t) {
             out = new JSONArray();
         }

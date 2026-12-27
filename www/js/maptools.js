@@ -210,10 +210,10 @@
         m.on('click', () => findsPanel(f.id));
       }
     }
-    function saveFindDialog(lat, lon) {
+    function saveFindDialog(lat, lon, preName, preNote) {
       const p = panel('findsPanel', 'Save a find', `<div class="hint">${esc(C.decimal(lat, lon))} · ${esc(C.dms(lat, lon))}</div>
-        <div class="row2"><input type="text" id="findName" placeholder="Name (e.g. old bridge piers)" aria-label="Find name"></div>
-        <div class="row2"><textarea id="findNote" rows="3" placeholder="Note" aria-label="Note"></textarea></div>
+        <div class="row2"><input type="text" id="findName" placeholder="Name (e.g. old bridge piers)" aria-label="Find name" value="${esc(preName || '')}"></div>
+        <div class="row2"><textarea id="findNote" rows="3" placeholder="Note" aria-label="Note">${esc(preNote || '')}</textarea></div>
         <div class="row2"><button class="chip pri" id="findSave">Save find</button></div>`);
       p.querySelector('#findName').focus();
       p.querySelector('#findSave').onclick = () => {
@@ -347,8 +347,331 @@
       base: () => base,
       setBase,
       gpsOn: () => gps.on,
+      openSaveFind: (lat, lon, name, note) => saveFindDialog(lat, lon, name, note),
+      gotoLL,
+      setCoord(lat, lon) { cur = {lat, lon}; paintCoord(); },
     };
   }
 
-  G.RIM_MAPTOOLS = {attach, finds, saveExport, shareExport, openInMaps};
+  /* ----- 2.0.0-beta.2: Auto-OCR Find bar for both plain sheet viewer (vView) and overlay viewer (vOverlay) ----- */
+  function attachFind(ctx) {
+    const {map, sheet, mode, toast} = ctx;
+    const panelEl = $('#ocrPanel');
+    const btnEl = $('#vFind');
+    if (!panelEl || !map || !sheet) return null;
+
+    const hlLayer = L.layerGroup().addTo(map);
+    const pinLayer = L.layerGroup().addTo(map);
+    let matches = [], idx = -1, lastQuery = '', busy = false, dead = false, pollTimer = null;
+
+    const scannedMap = () => ST.get('rim.ocr.scanned', {});
+    const isScanned = id => !!(scannedMap()[id] && scannedMap()[id].done);
+    const markScanned = (id, tilesDone, tilesTotal) => {
+      const m = scannedMap();
+      m[id] = {done: true, tilesDone: Number(tilesDone) || 0, tilesTotal: Number(tilesTotal) || 0, at: Date.now()};
+      ST.set('rim.ocr.scanned', m);
+    };
+
+    const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+
+    function renderShell() {
+      panelEl.innerHTML = `
+        <div class="ocr-row">
+          <input id="ocrQ" type="search" placeholder="Find place name on this sheet…" aria-label="Find place name on this sheet" autocomplete="off">
+          <button id="ocrGo" class="chip pri" type="button">Find</button>
+          <button id="ocrClose" class="x" type="button" aria-label="Close">×</button>
+        </div>
+        <div id="ocrNav" class="ocr-nav hidden">
+          <button id="ocrPrev" class="mini ocr-arrow" type="button" aria-label="Previous result" title="Previous result (Shift+Enter)">◀</button>
+          <span id="ocrCount" class="ocr-count"></span>
+          <button id="ocrNext" class="mini ocr-arrow" type="button" aria-label="Next result" title="Next result (Enter)">▶</button>
+          <span id="ocrLabel" class="ocr-label"></span>
+          <button id="ocrMark" class="mini pri" type="button" title="Mark and save this location">📌 Mark</button>
+          <button id="ocrSat" class="mini hidden" type="button" title="Open this spot on the satellite overlay">🛰</button>
+        </div>
+        <div id="ocrStatus" class="ocr-status hidden"></div>`;
+      const qIn = panelEl.querySelector('#ocrQ');
+      panelEl.querySelector('#ocrGo').onclick = () => runSearch(qIn.value, false);
+      panelEl.querySelector('#ocrClose').onclick = () => close();
+      panelEl.querySelector('#ocrPrev').onclick = () => step(-1);
+      panelEl.querySelector('#ocrNext').onclick = () => step(1);
+      panelEl.querySelector('#ocrMark').onclick = () => markCurrent();
+      panelEl.querySelector('#ocrSat').onclick = () => openSatCurrent();
+      qIn.onkeydown = e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const curQ = qIn.value.trim();
+          if (curQ && curQ === lastQuery && matches.length > 1 && !busy) step(e.shiftKey ? -1 : 1);
+          else runSearch(curQ, false);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+        }
+      };
+    }
+
+    function setStatus(html) {
+      const el = panelEl.querySelector('#ocrStatus');
+      if (!el) return;
+      if (!html) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+      el.innerHTML = html;
+      el.classList.remove('hidden');
+      const cancelBtn = el.querySelector('#ocrCancel');
+      if (cancelBtn) cancelBtn.onclick = async () => {
+        const SM = G.RIM_SMART, api = SM && SM.nativeApi();
+        if (api && api.ocrCancel) { try { await api.ocrCancel(); } catch (_) {} }
+        stopPoll(); busy = false;
+        setStatus('<span>OCR scan cancelled.</span>');
+      };
+      const rescanBtn = el.querySelector('#ocrRescan');
+      if (rescanBtn) rescanBtn.onclick = () => runSearch(panelEl.querySelector('#ocrQ').value, true);
+      const setBtn = el.querySelector('#ocrSettings');
+      if (setBtn) setBtn.onclick = () => { close(); location.hash = '#/about'; };
+    }
+
+    function normFold(s) {
+      return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    function dedupeAndSort(items, query) {
+      const fq = normFold(query);
+      const kept = [];
+      for (const it of items) {
+        if (!it || !it.center) continue;
+        const nt = normFold(it.text);
+        const dup = kept.some(k => {
+          if (normFold(k.text) !== nt) return false;
+          if (k.pxCenter && it.pxCenter) return Math.hypot(k.pxCenter[0] - it.pxCenter[0], k.pxCenter[1] - it.pxCenter[1]) < 90;
+          if (Number.isFinite(k.lat) && Number.isFinite(it.lat)) return Math.hypot(k.lat - it.lat, k.lon - it.lon) < 0.004;
+          return false;
+        });
+        if (!dup) kept.push(it);
+      }
+      const rank = it => {
+        const nt = normFold(it.text);
+        const exact = nt === fq ? 0 : nt.startsWith(fq) ? 1 : nt.includes(fq) ? 2 : 3;
+        const srcRank = it.source === 'OCR' ? 0 : 1;
+        return exact * 10 + srcRank;
+      };
+      kept.sort((a, b) => rank(a) - rank(b) || (b.confidence || 0) - (a.confidence || 0));
+      return kept;
+    }
+
+    async function queryIndex(api, query) {
+      if (!api || typeof api.ocrSearch !== 'function') return [];
+      const SM = G.RIM_SMART;
+      const terms = [query];
+      if (SM && typeof SM.expandVariants === 'function') {
+        for (const v of SM.expandVariants(query).slice(0, 4)) {
+          if (v && !terms.some(t => t.toLowerCase() === v.toLowerCase())) terms.push(v);
+        }
+      }
+      const all = [];
+      for (const t of terms) {
+        try {
+          const hs = await api.ocrSearch(t, sheet.id, 50);
+          if (Array.isArray(hs)) all.push(...hs);
+        } catch (_) {}
+      }
+      return all;
+    }
+
+    function buildMatches(ocrHits, query) {
+      const out = [];
+      for (const h of ocrHits) {
+        if (!h || !h.text) continue;
+        const mapped = ctx.hitToMap ? ctx.hitToMap(h) : null;
+        if (!mapped || !mapped.center) continue;
+        const box = h.bbox_px || h.bboxPx;
+        const pxCenter = Array.isArray(box) && box.length === 4 ? [(+box[0] + +box[2]) / 2, (+box[1] + +box[3]) / 2] : null;
+        out.push(Object.assign({text: h.text, source: 'OCR', confidence: Number(h.confidence) || 0, hit: h, pxCenter}, mapped));
+      }
+      if (typeof ctx.placesOnSheet === 'function' && typeof ctx.placeToMap === 'function') {
+        for (const p of ctx.placesOnSheet(query).slice(0, 20)) {
+          const mapped = ctx.placeToMap(p);
+          if (!mapped || !mapped.center) continue;
+          out.push(Object.assign({text: p.name, sub: p.sub || '', source: 'Catalogue', confidence: 0.5, place: p}, mapped));
+        }
+      }
+      return dedupeAndSort(out, query);
+    }
+
+    function paintNav() {
+      const nav = panelEl.querySelector('#ocrNav');
+      if (!nav) return;
+      if (!matches.length || idx < 0) { nav.classList.add('hidden'); return; }
+      nav.classList.remove('hidden');
+      const m = matches[idx];
+      const prevBtn = panelEl.querySelector('#ocrPrev');
+      const nextBtn = panelEl.querySelector('#ocrNext');
+      prevBtn.disabled = matches.length <= 1;
+      nextBtn.disabled = matches.length <= 1;
+      panelEl.querySelector('#ocrCount').textContent = `${idx + 1} / ${matches.length}`;
+      panelEl.querySelector('#ocrLabel').innerHTML = `<b>${esc(m.text)}</b><span class="ocr-badge">${esc(m.source)}</span>`;
+      const satBtn = panelEl.querySelector('#ocrSat');
+      if (satBtn) satBtn.classList.toggle('hidden', !(mode === 'sheet' && ctx.canOverlay && Number.isFinite(m.lat) && Number.isFinite(m.lon)));
+    }
+
+    function focusMatch(i) {
+      if (!matches.length) return;
+      idx = ((i % matches.length) + matches.length) % matches.length;
+      const m = matches[idx];
+      hlLayer.clearLayers();
+      if (m.poly && m.poly.length >= 3) {
+        L.polygon(m.poly, {color: '#d92d20', weight: 2.5, fillColor: '#ffd700', fillOpacity: 0.25, interactive: false}).addTo(hlLayer);
+      } else if (m.bounds) {
+        L.rectangle(m.bounds, {color: '#d92d20', weight: 2.5, fillColor: '#ffd700', fillOpacity: 0.25, interactive: false}).addTo(hlLayer);
+      }
+      L.marker(m.center, {icon: L.divIcon({className: '', html: '<div class="ocrMark"></div>'}), interactive: false, keyboard: false})
+        .bindTooltip(esc(m.text), {direction: 'top', offset: [0, -12]})
+        .addTo(hlLayer);
+      const targetZoom = Number.isFinite(m.zoom) ? Math.max(map.getZoom(), m.zoom) : map.getZoom();
+      map.setView(m.center, targetZoom, {animate: false});
+      if (typeof ctx.onJump === 'function') ctx.onJump(m);
+      paintNav();
+    }
+
+    function step(delta) {
+      if (matches.length <= 1) return;
+      focusMatch(idx + delta);
+    }
+
+    function markCurrent() {
+      if (idx < 0 || !matches[idx]) return;
+      const m = matches[idx];
+      // Always place a visible pin marker on the viewer map
+      L.marker(m.center, {icon: L.divIcon({className: '', html: '<div class="ocrPin"></div>'}), title: m.text})
+        .bindTooltip(esc(m.text), {direction: 'top', offset: [0, -10]})
+        .addTo(pinLayer);
+      if (typeof ctx.onMark === 'function') ctx.onMark(m);
+      else if (toast) toast(`Marked “${m.text}” on ${sheet.no}`);
+    }
+
+    function openSatCurrent() {
+      if (idx < 0 || !matches[idx]) return;
+      const m = matches[idx];
+      if (!Number.isFinite(m.lat) || !Number.isFinite(m.lon)) return;
+      location.hash = `#/overlay/${encodeURIComponent(sheet.id)}?lat=${m.lat.toFixed(5)}&lon=${m.lon.toFixed(5)}`;
+    }
+
+    async function runSearch(rawQ, forceRescan) {
+      const q = String(rawQ || '').trim();
+      if (!q) { matches = []; idx = -1; hlLayer.clearLayers(); paintNav(); setStatus(''); return; }
+      if (busy) return;
+      lastQuery = q;
+      const SM = G.RIM_SMART;
+      const api = SM && typeof SM.nativeApi === 'function' ? SM.nativeApi() : null;
+
+      let ocrHits = !forceRescan ? await queryIndex(api, q) : [];
+      if (dead) return;
+
+      let scanErr = '';
+      // Auto-run OCR on this selected sheet whenever the user searches and it hasn't been scanned yet
+      if (api && typeof api.ocrScanSheet === 'function' && (forceRescan || (ocrHits.length === 0 && !isScanned(sheet.id)))) {
+        busy = true;
+        try {
+          if (!ST.isDownloaded(sheet.id)) {
+            setStatus(`<span>Saving ${esc(sheet.no)} for OCR…</span>`);
+            await ST.download(sheet, (got, tot) => {
+              if (dead) return;
+              const pct = tot ? Math.round(100 * got / tot) + '%' : (got / 1048576).toFixed(1) + ' MB';
+              setStatus(`<span>Saving ${esc(sheet.no)} for OCR… ${esc(pct)}</span>`);
+            });
+            if (typeof ctx.onSaved === 'function') ctx.onSaved();
+          }
+          if (dead) return;
+          setStatus(`<span>Reading sheet text (OCR)…</span><button id="ocrCancel" class="mini" type="button">Cancel</button>`);
+          if (typeof api.ocrStatus === 'function') {
+            pollTimer = setInterval(async () => {
+              if (dead || !busy) return stopPoll();
+              try {
+                const st = await api.ocrStatus();
+                if (st && st.tiles_total > 0) {
+                  setStatus(`<span>Reading sheet text (OCR)… ${st.tiles_done || 0} / ${st.tiles_total} tiles</span><button id="ocrCancel" class="mini" type="button">Cancel</button>`);
+                }
+              } catch (_) {}
+            }, 500);
+          }
+          const st = await api.ocrScanSheet(sheet.id, 'DATA', 'sheets/' + ST.fname(sheet.id), ctx.fullW || sheet.w || 4000, ctx.fullH || sheet.h || 4000);
+          stopPoll();
+          if (dead) return;
+          if (st && (!st.last_error || st.tiles_done > 0)) {
+            markScanned(sheet.id, st.tiles_done, st.tiles_total);
+          }
+          ocrHits = await queryIndex(api, q);
+        } catch (e) {
+          stopPoll();
+          scanErr = ST.errText(e);
+        } finally {
+          busy = false;
+        }
+      }
+      if (dead) return;
+
+      matches = buildMatches(ocrHits, q);
+      if (matches.length) {
+        focusMatch(0);
+        const note = scanErr ? `<span>${esc(scanErr)}</span>` : '<span>Printed names sit near, not directly on, the actual location.</span>';
+        setStatus(note);
+      } else {
+        idx = -1; hlLayer.clearLayers(); paintNav();
+        if (scanErr) {
+          const needsPack = /pack|runtime|download|model|missing|not found/i.test(scanErr);
+          setStatus(`<span>${esc(scanErr)}</span>${needsPack ? '<button id="ocrSettings" class="mini pri" type="button">Settings</button>' : ''}`);
+        } else if (!api) {
+          setStatus(`<span>No match for “${esc(q)}”. Full OCR scanning runs in the Android ARM64 and Desktop apps.</span>`);
+        } else {
+          setStatus(`<span>No match for “${esc(q)}” on this sheet.</span><button id="ocrRescan" class="mini" type="button">Re-scan OCR</button>`);
+        }
+      }
+    }
+
+    function open(initialQuery) {
+      if (!panelEl.querySelector('#ocrQ')) renderShell();
+      panelEl.classList.remove('hidden');
+      if (btnEl) btnEl.classList.add('on');
+      const qIn = panelEl.querySelector('#ocrQ');
+      if (typeof initialQuery === 'string' && initialQuery.trim()) {
+        qIn.value = initialQuery.trim();
+        runSearch(qIn.value, false);
+      } else {
+        qIn.focus();
+        qIn.select();
+      }
+    }
+
+    function close() {
+      stopPoll();
+      panelEl.classList.add('hidden');
+      if (btnEl) btnEl.classList.remove('on');
+      hlLayer.clearLayers();
+    }
+
+    function toggle() {
+      if (panelEl.classList.contains('hidden')) open();
+      else close();
+    }
+
+    if (btnEl) btnEl.onclick = toggle;
+
+    return {
+      open,
+      close,
+      toggle,
+      search: (q, force) => { if (!panelEl.querySelector('#ocrQ')) renderShell(); panelEl.classList.remove('hidden'); panelEl.querySelector('#ocrQ').value = q || ''; return runSearch(q, !!force); },
+      next: () => step(1),
+      prev: () => step(-1),
+      matches: () => matches.slice(),
+      destroy() {
+        dead = true;
+        stopPoll();
+        panelEl.classList.add('hidden');
+        panelEl.innerHTML = '';
+        if (btnEl) { btnEl.classList.remove('on'); btnEl.onclick = null; }
+        try { map.removeLayer(hlLayer); map.removeLayer(pinLayer); } catch (_) {}
+      },
+    };
+  }
+
+  G.RIM_MAPTOOLS = {attach, attachFind, finds, saveExport, shareExport, openInMaps};
 })(typeof window !== 'undefined' ? window : globalThis);

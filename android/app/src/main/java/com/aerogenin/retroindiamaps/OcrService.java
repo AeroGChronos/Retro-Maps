@@ -52,6 +52,7 @@ public class OcrService extends Service {
     private static final int OVERLAP_PX = 200;
 
     private HandlerThread workerThread;
+    private Handler workerHandler;
     private Messenger messenger;
     private OcrDatabase db;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -75,7 +76,8 @@ public class OcrService extends Service {
         createChannel();
         workerThread = new HandlerThread("rim-ocr-worker", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         workerThread.start();
-        messenger = new Messenger(new IncomingHandler(workerThread.getLooper()));
+        workerHandler = new Handler(workerThread.getLooper());
+        messenger = new Messenger(new IncomingHandler(Looper.getMainLooper()));
     }
 
     @Override
@@ -154,7 +156,9 @@ public class OcrService extends Service {
         startForeground(NOTIF_ID, buildNotif("Preparing " + sheetId + "..."));
 
         BitmapRegionDecoder decoder = null;
+        PpOcrEngine engine = null;
         try {
+            engine = new PpOcrEngine(ModelManagerPlugin.ocrPackDir(this));
             decoder = BitmapRegionDecoder.newInstance(scanPath, false);
             int fullW = decoder.getWidth();
             int fullH = decoder.getHeight();
@@ -187,8 +191,7 @@ public class OcrService extends Service {
                 Bitmap tileBmp = null;
                 try {
                     tileBmp = decoder.decodeRegion(r, opts);
-                    // Tile decoded at full resolution; ONNX PaddleOCR inference runs here when model weights are unpacked.
-                    List<JSONObject> detected = new ArrayList<>();
+                    List<JSONObject> detected = tileBmp != null ? engine.recognizeTile(tileBmp, r.left, r.top) : new ArrayList<>();
                     db.commitTile(sheetId, i, r.left, r.top, r.width(), r.height(), detected);
                     tilesDone = i + 1;
                 } finally {
@@ -198,6 +201,7 @@ public class OcrService extends Service {
         } catch (Throwable t) {
             lastError = t.getMessage() != null ? t.getMessage() : "OCR error";
         } finally {
+            if (engine != null) engine.close();
             if (decoder != null && !decoder.isRecycled()) decoder.recycle();
             running = false;
             stopForeground(true);
@@ -220,14 +224,23 @@ public class OcrService extends Service {
                     out.putString("lastError", lastError != null ? lastError : "");
                     break;
                 case MSG_SCAN_SHEET: {
-                    String sid = msg.getData().getString("sheetId", "");
-                    String sp = msg.getData().getString("scanPath", "");
-                    scanSheetInternal(sid, sp);
-                    out.putBoolean("running", running);
-                    out.putInt("tilesDone", tilesDone);
-                    out.putInt("tilesTotal", tilesTotal);
-                    out.putString("lastError", lastError != null ? lastError : "");
-                    break;
+                    final String sid = msg.getData().getString("sheetId", "");
+                    final String sp = msg.getData().getString("scanPath", "");
+                    final Messenger replyTo = msg.replyTo;
+                    workerHandler.post(() -> {
+                        scanSheetInternal(sid, sp);
+                        if (replyTo != null) {
+                            Bundle rb = new Bundle();
+                            rb.putBoolean("running", running);
+                            rb.putInt("tilesDone", tilesDone);
+                            rb.putInt("tilesTotal", tilesTotal);
+                            rb.putString("lastError", lastError != null ? lastError : "");
+                            Message rep = Message.obtain(null, MSG_SCAN_SHEET);
+                            rep.setData(rb);
+                            try { replyTo.send(rep); } catch (Exception ignored) {}
+                        }
+                    });
+                    return;
                 }
                 case MSG_CANCEL:
                     cancelled.set(true);

@@ -34,7 +34,7 @@
   <a href="#/about" data-tab="about"><i>ⓘ</i>About</a>
 </nav>
 <section id="viewer" class="hidden">
-  <div class="vHead"><button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button><h2 id="vTitle"></h2><button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button><button id="vSave" class="chip">⬇ Save</button></div>
+  <div class="vHead"><button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button><h2 id="vTitle"></h2><button id="vFind" class="chip" title="Find a place name on this sheet with OCR (/ or Ctrl+F)" aria-label="Find on sheet">🔍 Find</button><button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button><button id="vSave" class="chip">⬇ Save</button></div>
   <div id="ovBar" class="ovbar compact hidden" role="toolbar" aria-label="Overlay">
     <select id="ovEra" class="ov-era" aria-label="Switch map era" title="Switch to another edition or sheet covering this spot, keeping the same centre and zoom"></select>
     <button id="ovOn" class="chip on" title="Show or hide the old sheet (O)" aria-label="Show or hide the old sheet">Sheet</button>
@@ -59,6 +59,7 @@
   <div id="vMap"><div id="ovSwipe" class="hidden" role="slider" aria-label="Swipe divider" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div id="xhair" class="xhair hidden" aria-hidden="true"><i></i><b></b></div>
     <div id="coordBox" class="coordbox hidden" aria-live="polite"><span id="coordTxt"></span><span id="coordAcc" class="acc"></span><button id="coordFmt" class="mini" title="Switch decimal / degrees-minutes-seconds">DMS</button><button id="coordCopy" class="mini" title="Copy coordinates">Copy</button><button id="coordOpen" class="mini" title="Open in another map app">Open in…</button><button id="coordSave" class="mini" title="Save this spot as a find">📌</button></div>
+    <div id="ocrPanel" class="ocrbar hidden" role="search" aria-label="Find place name on this sheet"></div>
     <div id="gotoPanel" class="panel hidden" role="dialog" aria-label="Go to coordinates"></div>
     <div id="findsPanel" class="panel hidden" role="dialog" aria-label="Saved finds"></div>
     <div id="earthPanel" class="panel hidden" role="dialog" aria-label="Open in Google Earth"></div>
