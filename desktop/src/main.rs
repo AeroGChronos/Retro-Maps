@@ -693,17 +693,9 @@ fn restore_geometry(w: &tauri::WebviewWindow, saved: Option<policy::Geometry>, f
 }
 
 fn main() {
-    {
-        let mut args = std::env::args_os();
-        let _ = args.next();
-        if args.next().as_deref() == Some(std::ffi::OsStr::new("--ocr-worker")) {
-            let models_dir = args
-                .next()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("models"));
-            ocr_engine::run_worker_loop(&models_dir);
-            return;
-        }
+    if let Some(models_dir) = std::env::var_os("RIM_OCR_WORKER_MODELS_DIR") {
+        ocr_engine::run_worker_loop(&PathBuf::from(models_dir));
+        return;
     }
     #[cfg(windows)]
     if !webview2::available() {

@@ -251,7 +251,7 @@
     } catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not display this scan: ' + ST.errText(e); return; }
     if (mine.dead || !t) return;
     const Z = t.maxZoom, w = t.width, h = t.height;
-    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
+    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 1, attributionControl: false, zoomControl: false});
     const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
     const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);

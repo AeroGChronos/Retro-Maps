@@ -313,7 +313,18 @@
     const ls = storage || (typeof G.localStorage !== 'undefined' ? G.localStorage : null);
     const def = { accepted: false, mode: 'rule', endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: 'qwen2.5:1.5b', contextLimit: 4096 };
     if (!ls) return def;
-    try { return Object.assign(def, JSON.parse(ls.getItem(CFG_KEY) || '{}')); }
+    try {
+      const raw = JSON.parse(ls.getItem(CFG_KEY) || '{}');
+      if (raw && typeof raw === 'object') {
+        if (typeof raw.accepted === 'boolean') def.accepted = raw.accepted;
+        if (typeof raw.mode === 'string') def.mode = raw.mode;
+        if (typeof raw.endpoint === 'string') def.endpoint = raw.endpoint;
+        if (typeof raw.model === 'string') def.model = raw.model;
+        if (typeof raw.contextLimit === 'number') def.contextLimit = raw.contextLimit;
+        if (typeof raw.tier === 'string') def.tier = raw.tier;
+      }
+      return def;
+    }
     catch (_) { return def; }
   }
 

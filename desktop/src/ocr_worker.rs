@@ -342,7 +342,7 @@ async fn run_worker_tile(
     if child_slot.is_none() {
         let mut cmd = Command::new(bin);
         if !use_external {
-            cmd.arg("--ocr-worker").arg(models_dir);
+            cmd.env("RIM_OCR_WORKER_MODELS_DIR", models_dir);
         }
         #[cfg(unix)]
         {
