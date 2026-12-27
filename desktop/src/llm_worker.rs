@@ -138,10 +138,25 @@ impl LlmSupervisor {
         self.stop();
         let port = pick_loopback_port()?;
         let threads = std::thread::available_parallelism()
-            .map(|n| (n.get() / 2).max(2).min(8))
+            .map(|n| (n.get() / 2).clamp(2, 8))
             .unwrap_or(4);
 
-        let child = tokio::process::Command::new(&bin)
+        let mut cmd = tokio::process::Command::new(&bin);
+        if let Some(bin_dir) = bin.parent() {
+            cmd.current_dir(bin_dir);
+            #[cfg(unix)]
+            {
+                let mut ld = bin_dir.as_os_str().to_os_string();
+                if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH") {
+                    if !prev.is_empty() {
+                        ld.push(":");
+                        ld.push(prev);
+                    }
+                }
+                cmd.env("LD_LIBRARY_PATH", ld);
+            }
+        }
+        let child = cmd
             .arg("--model")
             .arg(&model)
             .arg("--host")
@@ -167,9 +182,17 @@ impl LlmSupervisor {
             });
         }
 
-        // Wait up to 8 seconds for /health on loopback.
+        // Wait up to 25 seconds for /health on loopback (4B models take several seconds on CPU).
         let health_url = format!("http://127.0.0.1:{port}/health");
-        for _ in 0..32 {
+        for _ in 0..100 {
+            if let Ok(mut guard) = self.state.lock() {
+                if let Some(ref mut proc) = *guard {
+                    if let Ok(Some(_)) = proc.child.try_wait() {
+                        *guard = None;
+                        return Err("llama-server exited before becoming ready".into());
+                    }
+                }
+            }
             if let Ok(r) = self.client.get(&health_url).send().await {
                 if r.status().is_success() {
                     return Ok(self.status());

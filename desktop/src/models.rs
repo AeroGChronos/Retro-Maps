@@ -134,6 +134,94 @@ const EMIT_INTERVAL: Duration = Duration::from_millis(200);
 /// Automatic resume retries after a transient network error.
 const MAX_TRANSIENT_RETRIES: u32 = 2;
 
+
+/// Per-platform official MIT-licensed desktop sidecar spec: (url, filename, bytes, sha256).
+fn sidecar_llama_spec() -> (&'static str, &'static str, u64, &'static str) {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        (
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-cpu-x64.zip",
+            "llama-b13725-bin-win-cpu-x64.zip",
+            27_792_245,
+            "a7a18f8c795bfb5f80893c278eef71556d50c1b29a63efbdbcc8f43a2d9b5088",
+        )
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-cpu-arm64.zip",
+            "llama-b13725-bin-win-cpu-arm64.zip",
+            15_611_408,
+            "3bd5f47a574d46ae495a5414b13bbecd09b490164c8a46ae7f24cf7854db7dbc",
+        )
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-arm64.tar.gz",
+            "llama-b13725-bin-ubuntu-arm64.tar.gz",
+            20_266_943,
+            "45ad97885683e4e97ca7d7639776d3732d5e6e1b9312b5d0233b3aec501ba5e8",
+        )
+    }
+    #[cfg(not(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
+    {
+        (
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-x64.tar.gz",
+            "llama-b13725-bin-ubuntu-x64.tar.gz",
+            24_832_087,
+            "951bc946345dbd7a290e7eef5ef73bb9179bc305dbcb82f520fadd76ded4915d",
+        )
+    }
+}
+
+fn sidecar_ocr_spec() -> (&'static str, &'static str, u64, &'static str) {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        (
+            "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip",
+            "onnxruntime-win-x64-1.32.0.zip",
+            96_945_131,
+            "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
+        )
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-arm64-1.32.0.zip",
+            "onnxruntime-win-arm64-1.32.0.zip",
+            97_544_700,
+            "5eacf4eb3bee0cc99e280ddef563c90c561de61b1e08809fe648922326e3ce50",
+        )
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-aarch64-1.32.0.tgz",
+            "onnxruntime-linux-aarch64-1.32.0.tgz",
+            11_167_120,
+            "81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939",
+        )
+    }
+    #[cfg(not(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
+    {
+        (
+            "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz",
+            "onnxruntime-linux-x64-1.32.0.tgz",
+            13_425_244,
+            "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503",
+        )
+    }
+}
+
 /// Canonical manifest of on-demand downloadable packs (Apache-2.0 LLMs + PaddleOCR PP-OCRv5 + sidecars).
 pub fn manifest() -> Vec<ModelPack> {
     vec![
@@ -197,31 +285,37 @@ pub fn manifest() -> Vec<ModelPack> {
                 },
             ],
         },
-        ModelPack {
-            id: "sidecar-llama".into(),
-            kind: "sidecar".into(),
-            label: "llama-server Desktop Sidecar".into(),
-            licence: "MIT".into(),
-            tier: None,
-            url: "https://github.com/AeroGChronos/Retro-Maps/releases/download/v2.0.0-models/llama-server-sidecar.zip".into(),
-            filename: "llama-server-sidecar.zip".into(),
-            approx_bytes: 18_000_000,
-            sha256: String::new(),
-            warning: "Isolated local LLM runtime binary (loopback 127.0.0.1 only).".into(),
-            files: Vec::new(),
+        {
+            let (url, filename, approx_bytes, sha256) = sidecar_llama_spec();
+            ModelPack {
+                id: "sidecar-llama".into(),
+                kind: "sidecar".into(),
+                label: "llama-server Desktop Runtime (llama.cpp b13725)".into(),
+                licence: "MIT".into(),
+                tier: None,
+                url: url.into(),
+                filename: filename.into(),
+                approx_bytes,
+                sha256: sha256.into(),
+                warning: "Isolated local LLM runtime binary (loopback 127.0.0.1 only, official ggml-org/llama.cpp release).".into(),
+                files: Vec::new(),
+            }
         },
-        ModelPack {
-            id: "sidecar-ocr".into(),
-            kind: "sidecar".into(),
-            label: "rim-ocr-worker Desktop Sidecar".into(),
-            licence: "MIT".into(),
-            tier: None,
-            url: "https://github.com/AeroGChronos/Retro-Maps/releases/download/v2.0.0-models/rim-ocr-worker-sidecar.zip".into(),
-            filename: "rim-ocr-worker-sidecar.zip".into(),
-            approx_bytes: 16_000_000,
-            sha256: String::new(),
-            warning: "Isolated native OCR worker binary (stdin/stdout JSON-lines, no network socket).".into(),
-            files: Vec::new(),
+        {
+            let (url, filename, approx_bytes, sha256) = sidecar_ocr_spec();
+            ModelPack {
+                id: "sidecar-ocr".into(),
+                kind: "sidecar".into(),
+                label: "ONNX Runtime OCR Engine (v1.32.0)".into(),
+                licence: "MIT".into(),
+                tier: None,
+                url: url.into(),
+                filename: filename.into(),
+                approx_bytes,
+                sha256: sha256.into(),
+                warning: "Isolated native ONNX Runtime library for crash-safe PP-OCRv5 map text reading (stdin/stdout JSON-lines, no network socket).".into(),
+                files: Vec::new(),
+            }
         },
     ]
 }
@@ -425,7 +519,7 @@ impl ModelManager {
     }
 
     fn file_part_path(&self, pack: &ModelPack, name: &str) -> PathBuf {
-        let p = self.file_path(pack, &name);
+        let p = self.file_path(pack, name);
         p.with_file_name(format!("{name}.part"))
     }
 
@@ -628,7 +722,7 @@ impl ModelManager {
             job.file_index = i as u32 + 1;
             job.file_name = name.clone();
             job.emit(bytes, bytes, "verifying", true);
-            let actual = sha256_file(&self.file_path(pack, &name)).await?;
+            let actual = sha256_file(&self.file_path(pack, name)).await?;
             if !is_pinned_sha(pinned) {
                 mismatch.get_or_insert_with(|| format!("No pinned SHA-256 for {name}; cannot verify"));
             } else if !actual.eq_ignore_ascii_case(pinned) {
@@ -639,7 +733,20 @@ impl ModelManager {
             shas.push(actual);
         }
         let sha = combine_shas(&shas);
-        let ok = mismatch.is_none();
+        let mut ok = mismatch.is_none();
+        if ok && pack.kind == "sidecar" {
+            let archive = self.file_path(pack, &pack.filename);
+            let bin_dir = self.models_dir().join("bin");
+            let id = pack.id.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || extract_sidecar_archive(&id, &archive, &bin_dir))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            {
+                ok = false;
+                mismatch = Some(e);
+            }
+        }
         self.store_meta(&pack.id, &sha, ok, bytes);
         job.emit(bytes, bytes, if ok { "verified" } else { "error" }, true);
         Ok(VerifyResult { id: pack.id.clone(), ok, sha256: sha, bytes, verified: ok, error: mismatch })
@@ -753,7 +860,7 @@ impl ModelManager {
             } else {
                 0
             };
-            let final_path = self.file_path(pack, &name);
+            let final_path = self.file_path(pack, name);
             // Multi-file packs: keep files already installed and matching their pinned hash.
             if multi && is_pinned_sha(pinned) {
                 let present = std::fs::metadata(&final_path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
@@ -777,6 +884,15 @@ impl ModelManager {
             shas.push(sha);
         }
 
+        if pack.kind == "sidecar" {
+            let archive = self.file_path(pack, &pack.filename);
+            let bin_dir = self.models_dir().join("bin");
+            let id = pack.id.clone();
+            tokio::task::spawn_blocking(move || extract_sidecar_archive(&id, &archive, &bin_dir))
+                .await
+                .map_err(|e| DlError::Fatal(e.to_string()))?
+                .map_err(DlError::Fatal)?;
+        }
         let pack_sha = combine_shas(&shas);
         self.store_meta(&pack.id, &pack_sha, all_pinned, done_before);
 
@@ -801,11 +917,11 @@ impl ModelManager {
         hint_total: u64,
         multi: bool,
     ) -> Result<String, DlError> {
-        if let Some(parent) = self.file_path(pack, &name).parent() {
+        if let Some(parent) = self.file_path(pack, name).parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| DlError::Fatal(e.to_string()))?;
         }
-        let part = self.file_part_path(pack, &name);
-        let final_path = self.file_path(pack, &name);
+        let part = self.file_part_path(pack, name);
+        let final_path = self.file_path(pack, name);
         let mut retries = 0u32;
         let mut restarted_from_zero = false;
 
@@ -999,6 +1115,140 @@ pub async fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+
+const MAX_SIDECAR_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+
+fn is_allowed_sidecar_file(pack_id: &str, name: &str) -> bool {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    match pack_id {
+        "sidecar-llama" => {
+            lower == "llama-server"
+                || lower == "llama-server.exe"
+                || lower.ends_with(".dll")
+                || lower.ends_with(".so")
+                || lower.contains(".so.")
+        }
+        "sidecar-ocr" => {
+            lower == "onnxruntime.dll"
+                || lower == "onnxruntime_providers_shared.dll"
+                || lower.starts_with("libonnxruntime")
+                    && (lower.ends_with(".so") || lower.contains(".so."))
+        }
+        _ => false,
+    }
+}
+
+/// Safely extracts allowlisted runtime binaries/libraries from a verified sidecar archive into models/bin/.
+pub fn extract_sidecar_archive(pack_id: &str, archive_path: &Path, bin_dir: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
+    let name_lower = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let mut extracted = 0usize;
+    if name_lower.ends_with(".zip") {
+        let f = std::fs::File::open(archive_path).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("bad zip archive: {e}"))?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            if entry.is_dir() {
+                continue;
+            }
+            if entry.size() > MAX_SIDECAR_ENTRY_BYTES {
+                return Err("sidecar archive entry exceeds safety limit".into());
+            }
+            let raw_name = entry.name().map_err(|e| e.to_string())?.replace('\\', "/");
+            if raw_name.starts_with('/') || raw_name.split('/').any(|s| s == "..") {
+                return Err(format!("refused unsafe zip path: {raw_name}"));
+            }
+            let base = raw_name.rsplit('/').next().unwrap_or("");
+            if !is_allowed_sidecar_file(pack_id, base) {
+                continue;
+            }
+            let dst = bin_dir.join(base);
+            let mut out = std::fs::File::create(&dst).map_err(|e| e.to_string())?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            set_exec_perm(&dst);
+            extracted += 1;
+        }
+    } else if name_lower.ends_with(".tar.gz") || name_lower.ends_with(".tgz") {
+        let f = std::fs::File::open(archive_path).map_err(|e| e.to_string())?;
+        let gz = flate2::read::GzDecoder::new(f);
+        let mut tar = tar::Archive::new(gz);
+        let entries = tar.entries().map_err(|e| format!("bad tar.gz archive: {e}"))?;
+        let mut symlinks: Vec<(String, String)> = Vec::new();
+        for entry_res in entries {
+            let mut entry = entry_res.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?;
+            for comp in path.components() {
+                if matches!(comp, std::path::Component::ParentDir | std::path::Component::RootDir) {
+                    return Err(format!("refused unsafe tar path: {}", path.display()));
+                }
+            }
+            let base = match path.file_name().and_then(|n| n.to_str()) {
+                Some(b) => b.to_string(),
+                None => continue,
+            };
+            if !is_allowed_sidecar_file(pack_id, &base) {
+                continue;
+            }
+            let kind = entry.header().entry_type();
+            if kind.is_file() {
+                if entry.size() > MAX_SIDECAR_ENTRY_BYTES {
+                    return Err("sidecar archive entry exceeds safety limit".into());
+                }
+                let dst = bin_dir.join(&base);
+                let _ = std::fs::remove_file(&dst);
+                let mut out = std::fs::File::create(&dst).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                set_exec_perm(&dst);
+                extracted += 1;
+            } else if kind.is_symlink() {
+                if let Ok(Some(target)) = entry.link_name() {
+                    if let Some(t) = target.to_str() {
+                        if !t.is_empty() && !t.contains('/') && !t.contains('\\') && !t.contains("..") {
+                            symlinks.push((base, t.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(unix)]
+        for (link_name, target_name) in symlinks {
+            let dst = bin_dir.join(&link_name);
+            let _ = std::fs::remove_file(&dst);
+            let _ = std::os::unix::fs::symlink(&target_name, &dst);
+        }
+        #[cfg(not(unix))]
+        let _ = symlinks;
+    } else {
+        return Err(format!("unsupported sidecar archive format: {name_lower}"));
+    }
+
+    if extracted == 0 {
+        return Err(format!("sidecar archive for {pack_id} contained no expected runtime files"));
+    }
+    Ok(extracted)
+}
+
+#[cfg(unix)]
+fn set_exec_perm(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut p = meta.permissions();
+        p.set_mode(0o755);
+        let _ = std::fs::set_permissions(path, p);
+    }
+}
+
+#[cfg(not(unix))]
+fn set_exec_perm(_path: &Path) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,7 +1292,8 @@ mod tests {
         assert!(b.url.starts_with("https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/"));
         assert_eq!(b.approx_bytes, 2_497_281_120);
         assert!(pack_pinned(&a) && pack_pinned(&b) && pack_pinned(&find_pack("ocr-ppocrv5").unwrap()));
-        assert!(!pack_pinned(&find_pack("sidecar-llama").unwrap()), "sidecar hashes are not pinned yet");
+        assert!(pack_pinned(&find_pack("sidecar-llama").unwrap()), "sidecar-llama hash must be pinned");
+        assert!(pack_pinned(&find_pack("sidecar-ocr").unwrap()), "sidecar-ocr hash must be pinned");
         // Android pins the same values.
         let java = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../android/app/src/main/java/com/aerogenin/retroindiamaps/ModelManagerPlugin.java"),
@@ -1128,11 +1379,11 @@ mod tests {
             let r = mgr.verify("ocr-ppocrv5", |_| {}).await.unwrap();
             assert!(!r.ok);
 
-            // Unpinned sidecar can never be reported verified.
+            // Tampered pinned sidecar must fail verification.
             let sc = find_pack("sidecar-llama").unwrap();
-            std::fs::write(mgr.file_path(&sc, &sc.filename), b"zip").unwrap();
+            std::fs::write(mgr.file_path(&sc, &sc.filename), b"tampered-sidecar").unwrap();
             let r = mgr.verify("sidecar-llama", |_| {}).await.unwrap();
-            assert!(!r.ok && r.error.unwrap().contains("No pinned"));
+            assert!(!r.ok && r.error.unwrap().contains("mismatch"));
             assert!(mgr.verify("nope", |_| {}).await.is_err());
 
             // Delete removes verification metadata.

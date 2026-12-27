@@ -535,7 +535,7 @@ impl OcrIndex {
         let mut entries: HashMap<String, Vec<u8>> = HashMap::new();
         for i in 0..archive.len() {
             let f = archive.by_index(i).map_err(|e| e.to_string())?;
-            let name = f.name().to_string();
+            let name = f.name().map_err(|e| e.to_string())?.to_string();
             if !is_safe_zip_entry(&name) {
                 return Err(format!("unsafe or unexpected zip entry: {name}"));
             }

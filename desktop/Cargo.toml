@@ -6,7 +6,7 @@ authors = ["AeroGChronos <152822521+AeroGChronos@users.noreply.github.com>"]
 license = "MIT"
 repository = "https://github.com/AeroGChronos/Retro-Maps"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.92"
 publish = false
 
 [[bin]]
@@ -27,9 +27,12 @@ open = "5"
 zune-jpeg = "0.5.15"
 zune-core = "0.5.4"
 jpeg-encoder = "0.6.1"
-rusqlite = { version = "0.32", features = ["bundled"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
 
 # TLS for scan downloads: the system's own Schannel on Windows; rustls with the system's CA store elsewhere.
 [target.'cfg(windows)'.dependencies]

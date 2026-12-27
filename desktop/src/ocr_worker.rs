@@ -106,7 +106,16 @@ impl OcrSupervisor {
         self.root.join("models").join("bin").join(bin)
     }
 
+    pub fn worker_runtime(&self) -> PathBuf {
+        crate::ocr_engine::runtime_lib_path(&self.root.join("models"))
+    }
+
+    pub fn worker_installed(&self) -> bool {
+        self.worker_runtime().is_file() || self.worker_binary().is_file()
+    }
+
     /// models/ocr-ppocrv5/ holding ch_PP-OCRv5_det_mobile.onnx, en_PP-OCRv5_rec_mobile.onnx, ppocrv5_en_dict.txt
+    #[allow(dead_code)]
     pub fn model_pack_path(&self) -> PathBuf {
         crate::models::ocr_pack_dir(&self.root)
     }
@@ -143,7 +152,7 @@ impl OcrSupervisor {
             tiles_total: st.tiles_total,
             queued_sheets: st.queued_sheets,
             crashes: st.crashes,
-            worker_installed: self.worker_binary().is_file(),
+            worker_installed: self.worker_installed(),
             model_installed: self.model_pack_installed(),
             wifi_only_default: true,
             last_error: st.last_error,
@@ -219,10 +228,17 @@ impl OcrSupervisor {
         if !scan_path.is_file() {
             return Err("saved scan file not found on disk".into());
         }
-        let bin = self.worker_binary();
-        if !bin.is_file() {
-            return Err("rim-ocr-worker sidecar is not downloaded yet. Download it in Settings.".into());
+        let external_bin = self.worker_binary();
+        let use_external = external_bin.is_file();
+        if !use_external && !self.worker_runtime().is_file() {
+            return Err("OCR runtime sidecar is not downloaded yet. Download it in Settings.".into());
         }
+        let models_dir = self.root.join("models");
+        let spawn_bin = if use_external {
+            external_bin
+        } else {
+            std::env::current_exe().map_err(|e| format!("cannot locate app binary: {e}"))?
+        };
         let tiles = ocr_index::plan_tile_grid(full_w, full_h, TILE_SIZE_PX, TILE_OVERLAP_PX);
         let scan_sha = file_sha256_sync(scan_path)?;
 
@@ -271,7 +287,7 @@ impl OcrSupervisor {
                 max_ram_mb: Some(MAX_WORKER_RAM_MB),
             };
 
-            let resp = run_worker_tile(&bin, &mut child, &req, Duration::from_secs(TILE_TIMEOUT_SECS)).await;
+            let resp = run_worker_tile(&spawn_bin, use_external, &models_dir, &mut child, &req, Duration::from_secs(TILE_TIMEOUT_SECS)).await;
             match resp {
                 Ok(r) if r.ok => {
                     idx.commit_tile(sheet_id, tile.tile_no, &r.lines)?;
@@ -317,18 +333,36 @@ impl OcrSupervisor {
 
 async fn run_worker_tile(
     bin: &Path,
+    use_external: bool,
+    models_dir: &Path,
     child_slot: &mut Option<Child>,
     req: &WorkerRequest,
     timeout: Duration,
 ) -> Result<WorkerResponse, String> {
     if child_slot.is_none() {
-        let c = Command::new(bin)
+        let mut cmd = Command::new(bin);
+        if !use_external {
+            cmd.arg("--ocr-worker").arg(models_dir);
+        }
+        #[cfg(unix)]
+        {
+            let bin_dir = models_dir.join("bin");
+            let mut ld = bin_dir.as_os_str().to_os_string();
+            if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH") {
+                if !prev.is_empty() {
+                    ld.push(":");
+                    ld.push(prev);
+                }
+            }
+            cmd.env("LD_LIBRARY_PATH", ld);
+        }
+        let c = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| format!("failed to spawn rim-ocr-worker: {e}"))?;
+            .map_err(|e| format!("failed to spawn OCR worker: {e}"))?;
         *child_slot = Some(c);
     }
     let child = child_slot.as_mut().unwrap();

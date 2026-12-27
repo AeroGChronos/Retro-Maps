@@ -11,6 +11,7 @@ mod download;
 mod llm_worker;
 mod lookup;
 mod models;
+mod ocr_engine;
 mod ocr_index;
 mod ocr_worker;
 mod policy;
@@ -407,7 +408,7 @@ async fn model_cancel(webview: Webview, rim: State<'_, Rim>, id: String) -> Resu
 #[tauri::command]
 async fn model_delete(webview: Webview, rim: State<'_, Rim>, id: String) -> Result<bool, String> {
     guard_app(&webview)?;
-    Ok(rim.models.delete(&id)?)
+    rim.models.delete(&id)
 }
 
 #[tauri::command]
@@ -692,6 +693,18 @@ fn restore_geometry(w: &tauri::WebviewWindow, saved: Option<policy::Geometry>, f
 }
 
 fn main() {
+    {
+        let mut args = std::env::args_os();
+        let _ = args.next();
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--ocr-worker")) {
+            let models_dir = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("models"));
+            ocr_engine::run_worker_loop(&models_dir);
+            return;
+        }
+    }
     #[cfg(windows)]
     if !webview2::available() {
         return;
