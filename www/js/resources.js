@@ -10,6 +10,8 @@
    * (excluding instagram.com and facebook.com), then either paste your cx ID here or save it in About > Settings.
    * Never falls back to a multi-site OR query on google.com (which returns Instagram/Facebook noise).
    */
+  // On hold: keep curated 42-site list and Google PSE helpers recoverable, but hide all Google Search UI for now.
+  const HISTORY_SEARCH_ENABLED = false;
   const GOOGLE_PSE_CX = '';
   const PSE_STORAGE_KEY = 'rim.pse.cx';
 
@@ -143,6 +145,7 @@
   ]);
 
   const api = {
+    HISTORY_SEARCH_ENABLED,
     GOOGLE_PSE_CX,
     PSE_STORAGE_KEY,
     HISTORY_SEARCH_SITES,

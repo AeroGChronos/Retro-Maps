@@ -238,13 +238,14 @@
       return {geo: GR.Georef(bounds, corners, pins, datum ? {datum} : undefined), bounds};
     } catch (_) { return null; }
   }
-  function attachSheetInspect(s, map, w, h) {
+  function attachSheetInspect(s, map, w, h, img) {
     const MT = window.RIM_MAPTOOLS;
     if (!MT || typeof MT.attachInspect !== 'function' || !map) return null;
     const sg = sheetGeoForView(s, w, h);
     return MT.attachInspect({
       mode: 'sheet', map, sheet: s, D, toast,
       getGeo: () => sg && sg.geo,
+      getSheetSource: () => ({ kind: 'plain', img: img || null, w, h }),
       onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
       onOpenExternal: url => openExternalUrl(url),
     });
@@ -271,7 +272,7 @@
     if (!url) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
     vUrl = url;
     vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
-    const img = new Image();
+    const img = new Image(); if (!/^blob:|^data:/.test(url)) img.crossOrigin = 'anonymous';
     img.onload = async () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
       // Android WebView: have the bitmap decoded before it is put on the map, and give the map its view before the layer is added
       if (img.decode) { try { await img.decode(); } catch (e) { /* fall back to the loaded image */ } }
@@ -279,7 +280,7 @@
       vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
       const ov = sheetCanvasLayer(img, w, h, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
       if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
-      inspectApi = attachSheetInspect(s, vmap, w, h);
+      inspectApi = attachSheetInspect(s, vmap, w, h, img);
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -544,7 +545,7 @@
       if (mine.dead) { if (url && IMG.release) IMG.release(url); return; }
       if (!url) { $('#vMsg').textContent = url === false ? 'Could not fetch the sheet.' : 'Not saved on this device, and you are offline.'; return; }
       vUrl = url;
-      const im = await new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
+      const im = await new Promise(ok => { const i = new Image(); if (!/^blob:|^data:/.test(url)) i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
       if (mine.dead) return; if (!im) { $('#vMsg').textContent = 'Could not load the image.'; return; }
       // Android WebView: decode the bitmap fully before the warped tiles use it
       if (im.decode) { try { await im.decode(); } catch (e) { /* fall back to the loaded image */ } }
@@ -586,7 +587,22 @@
       layer.setSwipe(vmap.getSize().x * ovs.sx); sw.style.left = (ovs.sx * 100) + '%';
     };
     vmap.on('move zoom resize viewreset', clip);
-    const hint = () => { $('#vMsg').textContent = ovs.cn ? `Mark the border: tap the ${CORNER[ovs.cn.length]} corner of the map, where its edge lines meet (${ovs.cn.length + 1} of 4). Zoom in for precision · Esc cancels` : ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
+    let tools = null;
+    const hint = () => {
+      const oldPinBtn = $('#pinAtXhair'); if (oldPinBtn) oldPinBtn.remove();
+      if (ovs.pin > 0 && document.body.dataset.input !== 'mouse' && tools && typeof tools.crosshairLL === 'function') {
+        $('#vMsg').textContent = ovs.pin === 1 ? 'Aim crosshair (or tap) a landmark on the OLD map' : 'Now aim crosshair (or tap) that same spot on the MODERN map';
+        const b = document.createElement('button');
+        b.type = 'button'; b.id = 'pinAtXhair'; b.className = 'chip pri pin-xhair-btn';
+        b.textContent = ovs.pin === 1 ? '📍 Pin old-map spot under crosshair' : '📍 Pin modern spot under crosshair';
+        L.DomEvent.disableClickPropagation(b);
+        b.addEventListener('touchstart', e => e.stopPropagation(), {passive: true});
+        b.addEventListener('touchend', e => e.stopPropagation(), {passive: true});
+        b.onclick = () => { const c = tools.crosshairLL(); if (c) applyPinLL({ lat: c.lat, lng: c.lon }); };
+        vmap.getContainer().appendChild(b);
+        return;
+      }
+      $('#vMsg').textContent = ovs.cn ? `Mark the border: tap the ${CORNER[ovs.cn.length]} corner of the map, where its edge lines meet (${ovs.cn.length + 1} of 4). Zoom in for precision · Esc cancels` : ovs.pin === 1 ? 'Pin a spot: tap a place you can recognise on the OLD map (a bridge, a junction, a river bend)…' : ovs.pin === 2 ? '…now tap the same place on the satellite picture.' :
       (pl.found ? (pl.partialFrame && !pl.autoBounds ? 'Combined sheet: the printed border was found, but it may cover only part of the joined sheets. Tap Auto-align to read the corner figures, or pin spots. · ' : '') : 'Could not find the sheet border, so its position is approximate. Tap Auto-align, ⌗ Corners to mark the 4 corners of the map, or pin two spots. · ') + (document.body.dataset.input === 'mouse' ? 'O shows/hides the sheet · [ and ] change its opacity · scroll to zoom' : 'Pinch to zoom · drag the slider to fade the sheet'); };
     const refit = () => { geo = geoNow(); layer.setGeoref(geo); drawPins(); };
     // marking the 4 corners by hand (when the border was not found, or was found wrongly): the whole scan is shown, each tap is
@@ -602,12 +618,15 @@
       OV.saveCorners(ST, s.id, q, W); pl.corners = q.map(c => c.slice()); pl.found = true; pl.manual = true; document.body.dataset.overlay = 'manual';
       endCorners(); refit(); vmap.fitBounds(L.latLngBounds(pl.corners.map(c => geo.toLatLng(c[0], c[1]))), {padding: [12, 12]}); toast('Corners saved for this sheet');
     };
-    vmap.on('click', e => {
-      if (ovs.cn) return cornerTap(e.latlng);
-      if (ovs.pin === 1) { const p = geo.toPx(e.latlng.lat, e.latlng.lng); if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > src.height) return toast('That is outside the sheet'); ovs.pend = p; ovs.pin = 2; }
-      else if (ovs.pin === 2) { const v = store(); v.pins = (v.pins || []).concat([{p: [ovs.pend[0] / W, ovs.pend[1] / W].map(x => Math.round(x * 1e6) / 1e6), ll: [+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]}]); OV.save(ST, s.id, v); ovs.pend = null; ovs.pin = 0; refit(); toast(v.pins.length === 1 ? 'Pinned. One more pin also fixes the size and angle.' : 'Pinned'); }
+    const applyPinLL = ll => {
+      if (ovs.pin === 1) { const p = geo.toPx(ll.lat, ll.lng); if (p[0] < 0 || p[1] < 0 || p[0] > W || p[1] > src.height) return toast('That is outside the sheet'); ovs.pend = p; ovs.pin = 2; }
+      else if (ovs.pin === 2) { const v = store(); v.pins = (v.pins || []).concat([{p: [ovs.pend[0] / W, ovs.pend[1] / W].map(x => Math.round(x * 1e6) / 1e6), ll: [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]}]); OV.save(ST, s.id, v); ovs.pend = null; ovs.pin = 0; refit(); toast(v.pins.length === 1 ? 'Pinned. One more pin also fixes the size and angle.' : 'Pinned'); }
       else return;
       paint(); hint(); drawPins();
+    };
+    vmap.on('click', e => {
+      if (ovs.cn) return cornerTap(e.latlng);
+      applyPinLL(e.latlng);
     });
     // 2.0.0-beta.2 Auto-align: (1) re-detect the printed border, with the relaxed frame pass for combined sheets;
     // (2) crop the collar outside the four neatline corners and read the printed degree/minute figures (native crop OCR if
@@ -689,7 +708,7 @@
     const MT = window.RIM_MAPTOOLS;
     const jump = (() => { const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon')); return isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; })();
     viewerTouched = false;   // a new overlay: satellite reports ready synchronously, before wakeMap runs
-    const tools = MT ? MT.attach({
+    tools = MT ? MT.attach({
       map: vmap, sheet: s, src, pane, toast, jump,
       // the street map (MapLibre GL) is mounted asynchronously after the sheet: re-layer the sheet when it is ready
       onBaseReady: () => {
@@ -731,6 +750,7 @@
     inspectApi = MT2 && typeof MT2.attachInspect === 'function' ? MT2.attachInspect({
       mode: 'overlay', map: vmap, sheet: s, D, toast,
       getGeo: () => geo,
+      getSheetSource: () => ({ kind: 'overlay', img: (src && src.img) || null, srcW: (src && src.width) || 0, srcH: (src && src.height) || 0, geo }),
       onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
       onSaveFind: (lat, lon, name, note) => tools && tools.openSaveFind && tools.openSaveFind(lat, lon, name, note),
       onOpenExternal: url => openExternalUrl(url),
@@ -837,8 +857,8 @@
       ${p && window.RIM_RESOURCES ? (() => {
         const RES = window.RIM_RESOURCES;
         const cc = RES.placeMediaLinks(p.name);
-        const pseUrl = RES.buildHistorySearchUrl(p.name);
-        return `<h2>Creative Commons media &amp; history</h2><div class="card"><p class="hint" style="margin:0 0 8px">Direct links for <b>${esc(p.name)}</b> (opens in your external browser):</p><div class="ext-links">${cc.map(m => `<a class="chip" href="${esc(safeUrl(m.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} <small>(${esc(m.licence)})</small> ↗</a>`).join('')}${pseUrl ? `<a class="chip pri" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="Search exact place across 42 historical &amp; railway sites">🔎 Google History Search ↗</a>` : `<a class="chip" href="#/about" title="Configure your Google Programmable Search Engine ID in About">🔎 Configure History Search</a>`}</div></div>`;
+        const pseUrl = RES.HISTORY_SEARCH_ENABLED ? RES.buildHistorySearchUrl(p.name) : null;
+        return `<h2>Creative Commons media</h2><div class="card"><p class="hint" style="margin:0 0 8px">Direct links for <b>${esc(p.name)}</b> (opens in your external browser):</p><div class="ext-links">${cc.map(m => `<a class="chip" href="${esc(safeUrl(m.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} <small>(${esc(m.licence)})</small> ↗</a>`).join('')}${RES.HISTORY_SEARCH_ENABLED ? (pseUrl ? `<a class="chip pri" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="Search exact place across 42 historical &amp; railway sites">🔎 Google History Search ↗</a>` : `<a class="chip" href="#/about" title="Configure your Google Programmable Search Engine ID in About">🔎 Configure History Search</a>`) : ''}</div></div>`;
       })() : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
       ${near.length ? `<h2>Nearby</h2>${near.map(n => placeRow(n.p, n.d < 1 ? '<1 km' : Math.round(n.d) + ' km')).join('')}` : ''}`);
@@ -1033,7 +1053,7 @@
     let bodyHtml = (h || '') + (places.length || r.sheets.length || r.coords || idxHits.length ? '' : empty);
 
     // Single Google Search button below built-in results -> Google Programmable Search Engine across the 42 history sites (no Instagram/Facebook)
-    if (window.RIM_RESOURCES) {
+    if (window.RIM_RESOURCES && window.RIM_RESOURCES.HISTORY_SEARCH_ENABLED) {
       const RES = window.RIM_RESOURCES;
       const pseUrl = RES.buildHistorySearchUrl(q);
       bodyHtml += `<div class="card pse-card">
@@ -1301,7 +1321,7 @@
     const totalBytes = Object.values(mmState.list).reduce((a, s) => a + (Number(s && (s.bytes || s.bytesOnDisk)) || 0), 0);
     const totalStr = totalBytes ? ' · ' + fmtBytes(totalBytes) + ' on disk' : '';
     const curCx = RES ? RES.getPseCx() : '';
-    return `<h2>History Search (Google Programmable Search Engine)</h2>
+    const pseHtml = (RES && RES.HISTORY_SEARCH_ENABLED) ? `<h2>History Search (Google Programmable Search Engine)</h2>
       <div class="card">
         <p class="hint" style="margin:0 0 8px">Searches exact place names across ${RES ? RES.HISTORY_SEARCH_SITES.length : 42} curated railway, archive, historical map, and Creative Commons sites (excluding Instagram &amp; Facebook) in your external browser.</p>
         <div class="smart-cfg">
@@ -1313,7 +1333,8 @@
           </div>
           <div id="pseCxStatus" class="hint">${curCx ? 'Configured — the Google Search button below Search results and on Place pages is active.' : 'Not configured yet — create a Google Programmable Search Engine with the 42 curated sites and paste its cx ID here.'}</div>
         </div>
-      </div>
+      </div>` : '';
+    return pseHtml + `
       <h2>Localized Text Recognition (Optional OCR Pack)</h2>
       <div class="card">
         <p class="hint" style="margin:0 0 6px">Used only when you confirm a cropped spot/area in <b>Inspect</b> or run <b>Auto-align</b>. Never scans whole sheets. Stored locally${esc(totalStr)}.</p>
@@ -1477,7 +1498,7 @@
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);
     WIKI = window.RIM_WIKI.create({cache: ST.wikiCache, online: () => state.online});
-    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
+    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, inspect: () => inspectApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
     route();
   }
   boot().catch(e => { console.error(e); page(`<div class="empty">Failed to load the catalogue: ${esc(ST.errText(e))}</div>`); });

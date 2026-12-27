@@ -323,7 +323,7 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .inspect-modes{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .inspect-crop-wrap{display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:8px;border-radius:10px;background:var(--paper2);border:1px solid var(--line)}
 .inspect-crop-wrap img{max-width:130px;max-height:96px;border-radius:6px;border:1px solid var(--line);background:var(--paper3);flex:none}
-.inspect-box{position:absolute;z-index:610;border:2px dashed var(--red);background:color-mix(in srgb,var(--sepia) 18%,transparent);pointer-events:none}
+.inspect-box{position:absolute;z-index:855;border:2px dashed var(--red);background:color-mix(in srgb,var(--sepia) 18%,transparent);pointer-events:none}
 .inspect-mark{width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:3px solid var(--red);background:color-mix(in srgb,var(--brass) 35%,transparent);box-shadow:0 0 0 3px var(--paper),0 2px 8px rgba(0,0,0,.45)}
 .inspect-cues{display:flex;flex-direction:column;gap:6px;margin:8px 0}
 .inspect-cue{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--paper3);border:1px solid var(--line);font-size:13px}
@@ -341,3 +341,11 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .idx-card small{color:var(--mute);line-height:1.35}
 .pse-card{margin-top:14px;border-left:4px solid var(--sepia)}
 .ext-links{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+
+/* 2.0.0-beta: Localized Inspect full-map touch drag capture layer & slim picking bar */
+.inspect-capture{position:absolute;inset:0;z-index:850;touch-action:none;-webkit-user-select:none;user-select:none;cursor:crosshair;background:transparent}
+.inspect-panel.picking{top:8px;left:8px;right:8px;width:auto;max-width:520px;padding:7px 10px;border-radius:12px}
+.inspect-pick-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.inspect-pick-row .hint{flex:1;min-width:120px;margin:0}
+
+.pin-xhair-btn{position:absolute;z-index:860;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 4px 14px #0005;white-space:nowrap}

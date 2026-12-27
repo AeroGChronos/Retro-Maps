@@ -202,11 +202,17 @@
         on(el, 'click', e => { e.stopPropagation(); if (e.target.closest('button')) setTimeout(() => closeMenus(), 0); });
       }
     });
-    if ($('#coordBox')) { L.DomEvent.disableClickPropagation($('#coordBox')); L.DomEvent.disableScrollPropagation($('#coordBox')); on($('#coordBox'), 'touchstart', e => e.stopPropagation(), {passive: true}); }
-    if ($('#inspectPanel')) {
-      L.DomEvent.disableClickPropagation($('#inspectPanel'));
-      L.DomEvent.disableScrollPropagation($('#inspectPanel'));
-    }
+    const stopMapTouch = el => {
+      if (!el) return;
+      L.DomEvent.disableClickPropagation(el);
+      L.DomEvent.disableScrollPropagation(el);
+      on(el, 'touchstart', e => e.stopPropagation(), {passive: true});
+      on(el, 'touchend', e => e.stopPropagation(), {passive: true});
+      on(el, 'pointerdown', e => e.stopPropagation());
+      on(el, 'pointerup', e => e.stopPropagation());
+    };
+    stopMapTouch($('#coordBox'));
+    panels.forEach(id => stopMapTouch($('#' + id)));
     function closePanels(except) { panels.forEach(p => { if (p !== except) $('#' + p).classList.add('hidden'); }); }
     function panel(id, title, html) {
       closePanels(id); const p = $('#' + id);
@@ -239,7 +245,14 @@
       const p = panel('gotoPanel', 'Go to coordinates', `<input type="text" id="gotoIn" placeholder="24.869000, 92.578000  or  24°52'08&quot;N 92°34'41&quot;E" aria-label="Coordinates">
         <div class="row2"><button class="chip pri" id="gotoBtn">Go</button><span class="hint">Decimal or degrees-minutes-seconds, WGS84.</span></div><div id="gotoErr" class="hint"></div>`);
       const inp = p.querySelector('#gotoIn'); inp.focus();
-      const run = () => { const ll = C.parse(inp.value); if (!ll) { p.querySelector('#gotoErr').textContent = 'Could not read those coordinates. Try e.g. 24.869, 92.578'; return; } gotoLL(ll[0], ll[1]); p.classList.add('hidden'); };
+      const run = () => {
+        const ll = C.parse(inp.value);
+        if (!ll) { p.querySelector('#gotoErr').textContent = 'Could not read those coordinates. Try e.g. 24.869, 92.578'; return; }
+        // Prevent a quick touch tap on Go right after opening the panel from triggering Leaflet double-tap zoom on #vMap
+        if (map.doubleClickZoom && map.doubleClickZoom.enabled()) { map.doubleClickZoom.disable(); setTimeout(() => { try { if (map && map.doubleClickZoom) map.doubleClickZoom.enable(); } catch (_) {} }, 400); }
+        gotoLL(ll[0], ll[1]);
+        p.classList.add('hidden');
+      };
       p.querySelector('#gotoBtn').onclick = run; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } if (e.key === 'Escape') p.classList.add('hidden'); };
     }
     if ($('#coordGoto')) $('#coordGoto').onclick = gotoPanel;
@@ -393,68 +406,194 @@
       gpsOn: () => gps.on,
       openSaveFind: (lat, lon, name, note) => saveFindDialog(lat, lon, name, note),
       gotoLL,
+      crosshairLL,
       setCoord(lat, lon) { cur = {lat, lon}; paintCoord(); },
     };
   }
 
   /* ----- Localized Spot / Area Inspect (Text & Image Cue Recognition) -----
-     Reads ONLY the user's tapped spot or dragged selection box. Never scans the whole sheet
-     and never downloads extra tiles. Runs OCR only after the user confirms the selected crop. */
+     Reads ONLY the user's tapped/crosshair spot or dragged selection box.
+     Crops directly from the decoded sheet image using exact CRS/Georef inverse coordinates
+     (accurate after panning, zooming, rotation, skew, and alignment pins).
+     Never scans the whole sheet and never downloads extra tiles. */
   function attachInspect(ctx) {
-    const { map, sheet, mode, toast, D, getGeo, onSearchTerm, onSaveFind, onOpenExternal } = ctx;
+    const { map, sheet, mode, toast, D, getGeo, getSheetSource, onSearchTerm, onSaveFind, onOpenExternal } = ctx;
     const panelEl = $('#inspectPanel');
     const btnEl = $('#vInspect');
+    const xhEl = $('#xhair');
     if (!panelEl || !btnEl) return { open: () => {}, close: () => {}, inspectAt: () => {}, destroy: () => {} };
 
     let active = false;
     let pickMode = 'spot'; // 'spot' | 'area'
+    let picking = false;
     let marker = null;
+    let captureEl = null;
     let dragEl = null;
     let dragStart = null;
-    let lastCrop = null; // { dataUrl, imageData, lat, lon, rect }
+    let lastCrop = null;
+    let xhairWasHidden = null;
     const cleanups = [];
 
     const on = (el, ev, fn, opts) => { el.addEventListener(ev, fn, opts); cleanups.push(() => el.removeEventListener(ev, fn, opts)); };
     const clearMarker = () => { if (marker) { try { map.removeLayer(marker); } catch (_) {} marker = null; } };
-    const clearDrag = () => { if (dragEl && dragEl.parentNode) dragEl.parentNode.removeChild(dragEl); dragEl = null; dragStart = null; };
+    const clearDragBox = () => { if (dragEl && dragEl.parentNode) dragEl.parentNode.removeChild(dragEl); dragEl = null; dragStart = null; };
 
-    /** Capture ONLY the specified viewport rectangle (x, y, w, h in container px) from already-rendered sheet layers. */
-    function captureViewportCrop(x, y, w, h) {
-      const container = map.getContainer();
-      const cr = container.getBoundingClientRect();
-      const cw = Math.max(40, Math.min(480, Math.round(w)));
-      const ch = Math.max(40, Math.min(360, Math.round(h)));
+    function setMapInteractive(enabled) {
+      if (enabled) {
+        if (map.dragging) map.dragging.enable();
+        if (map.touchZoom) map.touchZoom.enable();
+        if (map.doubleClickZoom) map.doubleClickZoom.enable();
+        if (map.boxZoom) map.boxZoom.enable();
+      } else {
+        if (map.dragging) map.dragging.disable();
+        if (map.touchZoom) map.touchZoom.disable();
+        if (map.doubleClickZoom) map.doubleClickZoom.disable();
+        if (map.boxZoom) map.boxZoom.disable();
+      }
+    }
+
+    function removeCapture() {
+      clearDragBox();
+      if (captureEl && captureEl.parentNode) captureEl.parentNode.removeChild(captureEl);
+      captureEl = null;
+      setMapInteractive(true);
+    }
+
+    function showCrosshair(show) {
+      if (!xhEl) return;
+      if (show) {
+        if (xhairWasHidden === null) xhairWasHidden = xhEl.classList.contains('hidden');
+        xhEl.classList.remove('hidden');
+      } else if (xhairWasHidden !== null) {
+        if (xhairWasHidden && (mode === 'sheet' || document.body.dataset.input === 'mouse')) {
+          xhEl.classList.add('hidden');
+        }
+        xhairWasHidden = null;
+      }
+    }
+
+    /** Exact container point (px relative to #vMap) of the visible center crosshair #xhair. */
+    function crosshairContainerPoint() {
+      const mr = map.getContainer().getBoundingClientRect();
+      if (xhEl && !xhEl.classList.contains('hidden')) {
+        const xr = xhEl.getBoundingClientRect();
+        if (xr.width > 0 && xr.height > 0) {
+          return L.point(xr.left + xr.width / 2 - mr.left, xr.top + xr.height / 2 - mr.top);
+        }
+      }
+      const sz = map.getSize();
+      return L.point(sz.x / 2, sz.y / 2);
+    }
+
+    /**
+     * Exact crop of viewport rectangle (x, y, rw, rh) in #vMap container px.
+     * Primary path: crops directly from the decoded sheet image using exact inverse CRS / Georef mapping.
+     * Fallback path (e.g. desktop tile pyramid): composites visible non-basemap tiles.
+     */
+    function captureViewportCrop(x, y, rw, rh) {
+      const w = Math.max(16, rw), h = Math.max(16, rh);
+      const scaleOut = Math.min(2, Math.max(1, 360 / Math.max(w, h)));
+      const cw = Math.max(64, Math.min(640, Math.round(w * scaleOut)));
+      const ch = Math.max(64, Math.min(480, Math.round(h * scaleOut)));
       const cv = document.createElement('canvas');
       cv.width = cw; cv.height = ch;
       const g = cv.getContext('2d');
       g.fillStyle = '#f8f5ec';
       g.fillRect(0, 0, cw, ch);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
 
-      // Draw already-rendered sheet images/canvases that intersect the chosen rectangle (never fetches new tiles)
-      const nodes = container.querySelectorAll('.leaflet-pane canvas, .leaflet-pane img.leaflet-image-layer, .leaflet-pane img.leaflet-tile');
       let drew = false;
-      nodes.forEach(node => {
-        if (node.closest && node.closest('.maplibregl-map')) return; // focus on the historical sheet pane
-        const nr = node.getBoundingClientRect();
-        if (!nr.width || !nr.height) return;
-        const ix0 = Math.max(cr.left + x, nr.left);
-        const iy0 = Math.max(cr.top + y, nr.top);
-        const ix1 = Math.min(cr.left + x + w, nr.right);
-        const iy1 = Math.min(cr.top + y + h, nr.bottom);
-        if (ix1 <= ix0 || iy1 <= iy0) return;
-        const nw = node.naturalWidth || node.width || nr.width;
-        const nh = node.naturalHeight || node.height || nr.height;
-        if (!nw || !nh) return;
-        const sx = ((ix0 - nr.left) / nr.width) * nw;
-        const sy = ((iy0 - nr.top) / nr.height) * nh;
-        const sw = ((ix1 - ix0) / nr.width) * nw;
-        const sh = ((iy1 - iy0) / nr.height) * nh;
-        const dx = ((ix0 - (cr.left + x)) / w) * cw;
-        const dy = ((iy0 - (cr.top + y)) / h) * ch;
-        const dw = ((ix1 - ix0) / w) * cw;
-        const dh = ((iy1 - iy0) / h) * ch;
-        try { g.drawImage(node, sx, sy, sw, sh, dx, dy, dw, dh); drew = true; } catch (_) { /* tainted cross-origin tile skipped */ }
-      });
+      const srcInfo = typeof getSheetSource === 'function' ? getSheetSource() : null;
+
+      // Path 1A: Plain sheet viewer with decoded image (L.CRS.Simple: lng = px_x, lat = -px_y)
+      if (srcInfo && srcInfo.kind === 'plain' && srcInfo.img && srcInfo.img.naturalWidth) {
+        const im = srcInfo.img;
+        const tl = map.containerPointToLatLng(L.point(x, y));
+        const br = map.containerPointToLatLng(L.point(x + w, y + h));
+        const kx = im.naturalWidth / (srcInfo.w || im.naturalWidth);
+        const ky = im.naturalHeight / (srcInfo.h || im.naturalHeight);
+        const sx0 = tl.lng * kx, sy0 = -tl.lat * ky;
+        const sx1 = br.lng * kx, sy1 = -br.lat * ky;
+        const sw = sx1 - sx0, sh = sy1 - sy0;
+        if (sw > 1 && sh > 1) {
+          // Clamp to image bounds while preserving exact placement inside the crop canvas
+          const cx0 = Math.max(0, sx0), cy0 = Math.max(0, sy0);
+          const cx1 = Math.min(im.naturalWidth, sx1), cy1 = Math.min(im.naturalHeight, sy1);
+          if (cx1 > cx0 && cy1 > cy0) {
+            const dx = ((cx0 - sx0) / sw) * cw;
+            const dy = ((cy0 - sy0) / sh) * ch;
+            const dw = ((cx1 - cx0) / sw) * cw;
+            const dh = ((cy1 - cy0) / sh) * ch;
+            try { g.drawImage(im, cx0, cy0, cx1 - cx0, cy1 - cy0, dx, dy, dw, dh); drew = true; } catch (_) {}
+          }
+        }
+      }
+
+      // Path 1B: Overlay viewer with decoded image + exact Georef (handles pan, zoom, rotation, skew, pins!)
+      if (!drew && srcInfo && srcInfo.kind === 'overlay' && srcInfo.img && srcInfo.img.naturalWidth && srcInfo.geo && typeof srcInfo.geo.toPx === 'function') {
+        const im = srcInfo.img;
+        const geo = srcInfo.geo;
+        const kx = im.naturalWidth / (srcInfo.srcW || im.naturalWidth);
+        const ky = im.naturalHeight / (srcInfo.srcH || im.naturalHeight);
+        const llTL = map.containerPointToLatLng(L.point(x, y));
+        const llTR = map.containerPointToLatLng(L.point(x + w, y));
+        const llBL = map.containerPointToLatLng(L.point(x, y + h));
+        const pTL = geo.toPx(llTL.lat, llTL.lng);
+        const pTR = geo.toPx(llTR.lat, llTR.lng);
+        const pBL = geo.toPx(llBL.lat, llBL.lng);
+        if (pTL && pTR && pBL && [pTL[0], pTL[1], pTR[0], pTR[1], pBL[0], pBL[1]].every(Number.isFinite)) {
+          // Source image coordinates at TL, TR, BL of the destination crop canvas:
+          // p(u, v) = P0 + u * U + v * V, where u = dx/cw in [0,1], v = dy/ch in [0,1]
+          const x0 = pTL[0] * kx, y0 = pTL[1] * ky;
+          const ux = (pTR[0] - pTL[0]) * kx / cw, uy = (pTR[1] - pTL[1]) * ky / cw;
+          const vx = (pBL[0] - pTL[0]) * kx / ch, vy = (pBL[1] - pTL[1]) * ky / ch;
+          const det = ux * vy - vx * uy;
+          if (Math.abs(det) > 1e-8) {
+            // Invert 2x2 matrix [[ux, vx], [uy, vy]] to map source image (sx, sy) -> dest crop (dx, dy)
+            const a = vy / det, c = -vx / det;
+            const b = -uy / det, d = ux / det;
+            const e = -(a * x0 + c * y0);
+            const f = -(b * x0 + d * y0);
+            try {
+              g.save();
+              g.setTransform(a, b, c, d, e, f);
+              g.drawImage(im, 0, 0);
+              g.restore();
+              drew = true;
+            } catch (_) { g.restore(); }
+          }
+        }
+      }
+
+      // Path 2: Fallback for tile pyramids (e.g. desktop vTiles without a single decoded <img>)
+      if (!drew) {
+        const container = map.getContainer();
+        const cr = container.getBoundingClientRect();
+        const nodes = container.querySelectorAll('.leaflet-sheet-pane canvas, .leaflet-sheet-pane img, .leaflet-tile-pane canvas.rim-sheet-tile, .leaflet-tile-pane img.leaflet-tile');
+        nodes.forEach(node => {
+          if (node.closest && node.closest('.maplibregl-map')) return;
+          const nr = node.getBoundingClientRect();
+          if (!nr.width || !nr.height) return;
+          const ix0 = Math.max(cr.left + x, nr.left);
+          const iy0 = Math.max(cr.top + y, nr.top);
+          const ix1 = Math.min(cr.left + x + w, nr.right);
+          const iy1 = Math.min(cr.top + y + h, nr.bottom);
+          if (ix1 <= ix0 || iy1 <= iy0) return;
+          const nw = node.naturalWidth || node.width || nr.width;
+          const nh = node.naturalHeight || node.height || nr.height;
+          if (!nw || !nh) return;
+          const sx = ((ix0 - nr.left) / nr.width) * nw;
+          const sy = ((iy0 - nr.top) / nr.height) * nh;
+          const sw = ((ix1 - ix0) / nr.width) * nw;
+          const sh = ((iy1 - iy0) / nr.height) * nh;
+          const dx = ((ix0 - (cr.left + x)) / w) * cw;
+          const dy = ((iy0 - (cr.top + y)) / h) * ch;
+          const dw = ((ix1 - ix0) / w) * cw;
+          const dh = ((iy1 - iy0) / h) * ch;
+          try { g.drawImage(node, sx, sy, sw, sh, dx, dy, dw, dh); drew = true; } catch (_) {}
+        });
+      }
 
       let imageData = null;
       let dataUrl = '';
@@ -474,44 +613,58 @@
       }
       if (typeof getGeo === 'function') {
         const geo = getGeo();
-        if (geo && typeof geo.pxToLatLon === 'function') {
+        if (geo && typeof geo.toLatLng === 'function') {
           const lp = map.containerPointToLatLng(pt);
           // In plain CRS.Simple viewer, lat = -y, lng = x
-          const res = geo.pxToLatLon(lp.lng, -lp.lat);
+          const res = geo.toLatLng(lp.lng, -lp.lat);
           if (res && isFinite(res[0]) && isFinite(res[1])) return { lat: res[0], lon: res[1] };
         }
       }
       return null;
     }
 
-    function renderPanel(stateHtml) {
-      panelEl.innerHTML = `<h3><span>Inspect spot or area</span><button class="x" id="insClose" aria-label="Close">×</button></h3>
-        <p class="hint" style="margin:0 0 6px">Reads only the spot or area you pick — never scans the whole sheet.</p>
-        <div class="inspect-modes">
-          <button type="button" class="chip${pickMode === 'spot' ? ' on' : ''}" id="insModeSpot">📍 Drop marker</button>
-          <button type="button" class="chip${pickMode === 'area' ? ' on' : ''}" id="insModeArea">▭ Select area</button>
-        </div>
-        <div id="insBody">${stateHtml}</div>`;
+    /** Slim floating bar while picking/dragging so the center crosshair & map stay completely unobstructed. */
+    function renderPickingBar() {
+      picking = true;
+      panelEl.classList.add('picking');
       panelEl.classList.remove('hidden');
+      const isArea = pickMode === 'area';
+      panelEl.innerHTML = `<div class="inspect-pick-row">
+        ${!isArea ? '<button type="button" class="chip pri" id="insCrosshairBtn">📍 Read under crosshair</button>' : '<span class="hint">Drag a box over the label or symbol on the map…</span>'}
+        <button type="button" class="chip${!isArea ? ' on' : ''}" id="insModeSpot">📍 Crosshair / Tap</button>
+        <button type="button" class="chip${isArea ? ' on' : ''}" id="insModeArea">▭ Drag area</button>
+        <button type="button" class="x" id="insClose" aria-label="Close">×</button>
+      </div>`;
       panelEl.querySelector('#insClose').onclick = close;
-      panelEl.querySelector('#insModeSpot').onclick = () => { pickMode = 'spot'; setMapCursor(); renderIdle(); };
-      panelEl.querySelector('#insModeArea').onclick = () => { pickMode = 'area'; setMapCursor(); renderIdle(); };
+      const xhBtn = panelEl.querySelector('#insCrosshairBtn');
+      if (xhBtn) xhBtn.onclick = () => selectSpotAtContainerPoint(crosshairContainerPoint());
+      panelEl.querySelector('#insModeSpot').onclick = () => startSpotMode();
+      panelEl.querySelector('#insModeArea').onclick = () => startAreaMode();
     }
 
-    function renderIdle() {
-      const msg = pickMode === 'spot'
-        ? 'Tap or click any place, abbreviation, or symbol on the map to crop just that spot.'
-        : 'Drag a small box over a label or symbol on the map to crop just that area.';
-      renderPanel(`<div class="hint">${esc(msg)}</div>`);
+    function renderExpandedPanel(stateHtml) {
+      picking = false;
+      removeCapture();
+      panelEl.classList.remove('picking');
+      panelEl.classList.remove('hidden');
+      panelEl.innerHTML = `<h3><span>Inspect spot or area</span><button class="x" id="insClose" aria-label="Close">×</button></h3>
+        <div class="inspect-modes">
+          <button type="button" class="chip${pickMode === 'spot' ? ' on' : ''}" id="insModeSpot">📍 Crosshair / Tap</button>
+          <button type="button" class="chip${pickMode === 'area' ? ' on' : ''}" id="insModeArea">▭ Drag area</button>
+        </div>
+        <div id="insBody">${stateHtml}</div>`;
+      panelEl.querySelector('#insClose').onclick = close;
+      panelEl.querySelector('#insModeSpot').onclick = () => startSpotMode();
+      panelEl.querySelector('#insModeArea').onclick = () => startAreaMode();
     }
 
     function renderConfirmation(crop) {
       lastCrop = crop;
       const coordLine = crop.lat != null ? `<div class="hint">${esc(C.decimal(crop.lat, crop.lon))}</div>` : '';
       const previewHtml = crop.dataUrl
-        ? `<div class="inspect-crop-wrap"><img src="${crop.dataUrl}" alt="Selected map spot"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Confirm below to run localized text &amp; symbol recognition on this crop only.</div></div></div>`
-        : `<div class="inspect-crop-wrap"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Could not snapshot pixels from this tile (try zooming or saving the sheet offline), or type the label below to explain it.</div></div></div>`;
-      renderPanel(`${previewHtml}
+        ? `<div class="inspect-crop-wrap"><img id="insPreviewImg" src="${crop.dataUrl}" alt="Selected map spot"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Confirm below to run localized text &amp; symbol recognition on this crop only.</div></div></div>`
+        : `<div class="inspect-crop-wrap"><div><b>Spot selected</b>${coordLine}<div class="hint" style="margin-top:4px">Could not snapshot pixels from this tile, or type the label below to explain it.</div></div></div>`;
+      renderExpandedPanel(`${previewHtml}
         <div class="row2">
           <button type="button" class="chip pri" id="insRun">🔍 Read &amp; explain this spot</button>
           <button type="button" class="chip" id="insRepick">Pick another</button>
@@ -520,7 +673,7 @@
       const runBtn = panelEl.querySelector('#insRun');
       if (runBtn) runBtn.onclick = () => runRecognition(crop);
       const repick = panelEl.querySelector('#insRepick');
-      if (repick) repick.onclick = () => { clearMarker(); lastCrop = null; renderIdle(); };
+      if (repick) repick.onclick = () => { clearMarker(); lastCrop = null; if (pickMode === 'area') startAreaMode(); else startSpotMode(); };
     }
 
     function renderExplanation(crop, text, ocrNote) {
@@ -531,7 +684,6 @@
       const exp = IDX ? IDX.explainText(text) : { abbrs: [], names: [], cleanTerms: [] };
       const cues = IDX && crop.imageData ? IDX.analyzeCropVisuals(crop.imageData) : [];
 
-      // Nearby catalog places if georeferenced, plus name search if we have text
       const near = (D && crop.lat != null) ? D.nearby(crop.lat, crop.lon, 4, -1, 15) : [];
       const nameHits = (D && text.trim().length >= 3) ? (() => {
         const r = D.search(text.trim());
@@ -539,7 +691,7 @@
       })() : [];
 
       const bestTerm = (exp.cleanTerms && exp.cleanTerms.join(' ')) || text.trim() || (near[0] && near[0].p.name) || '';
-      const pseUrl = RES && bestTerm ? RES.buildHistorySearchUrl(bestTerm) : null;
+      const pseUrl = (RES && RES.HISTORY_SEARCH_ENABLED && bestTerm) ? RES.buildHistorySearchUrl(bestTerm) : null;
 
       let h = `<div style="margin-top:8px">
         <label class="hint" for="insText" style="display:block;margin-bottom:4px">Recognized text (editable):</label>
@@ -566,7 +718,7 @@
 
       h += `<div class="row2" style="margin-top:8px;flex-wrap:wrap">
         ${bestTerm ? `<button type="button" class="chip" id="insSearchApp">Search “${esc(bestTerm)}”</button>` : ''}
-        ${pseUrl ? `<button type="button" class="chip" id="insHistoryExt">Google History Search ↗</button>` : (bestTerm ? `<span class="hint">Configure Google Search ID in About to search 42 history sites.</span>` : '')}
+        ${pseUrl ? `<button type="button" class="chip" id="insHistoryExt">Google History Search ↗</button>` : ''}
         ${crop.lat != null && typeof onSaveFind === 'function' ? `<button type="button" class="chip" id="insSaveSpot">📌 Save find</button>` : ''}
       </div>`;
 
@@ -598,8 +750,8 @@
           const lines = (r && Array.isArray(r.lines)) ? r.lines : [];
           text = lines.map(l => typeof l === 'string' ? l : (l && l.text) || '').filter(Boolean).join(' ').trim();
           note = text
-            ? `Read ${lines.length} text line${lines.length === 1 ? '' : 's'} on-device (${r.engine || 'PP-OCRv5'}).${lines.length ? '' : ''}`
-            : 'No clear printed text detected in this crop. Try selecting a tighter area or type the label above.';
+            ? `Read ${lines.length} text line${lines.length === 1 ? '' : 's'} on-device (${r.engine || 'PP-OCRv5'}).`
+            : 'No clear printed text detected in this crop. Try dragging a tighter box or type the label above.';
         } catch (e) {
           note = 'On-device OCR unavailable (' + (e && e.message || e) + '). Showing visual map cues & nearby places — or type a label above.';
         }
@@ -610,65 +762,24 @@
     }
 
     function selectSpotAtContainerPoint(pt) {
-      const W = 240, H = 160;
-      const x = Math.max(0, Math.round(pt.x - W / 2));
-      const y = Math.max(0, Math.round(pt.y - H / 2));
+      const sz = map.getSize();
+      const W = Math.min(220, Math.max(120, Math.round(sz.x * 0.45)));
+      const H = Math.min(150, Math.max(96, Math.round(sz.y * 0.25)));
+      const x = Math.max(0, Math.min(sz.x - W, Math.round(pt.x - W / 2)));
+      const y = Math.max(0, Math.min(sz.y - H, Math.round(pt.y - H / 2)));
       const snap = captureViewportCrop(x, y, W, H);
       const ll = latLonForPoint(pt);
       clearMarker();
       const mapLL = map.containerPointToLatLng(pt);
       marker = L.marker(mapLL, { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
-      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, W, H] }));
+      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, W, H], centerPt: [pt.x, pt.y] }));
     }
 
-    function setMapCursor() {
-      const el = map.getContainer();
-      el.style.cursor = active ? 'crosshair' : '';
-      if (active && pickMode === 'area') map.dragging.disable();
-      else map.dragging.enable();
-    }
-
-    const onMapClick = e => {
-      if (!active || pickMode !== 'spot') return;
-      if (e.originalEvent && e.originalEvent.target && e.originalEvent.target.closest && e.originalEvent.target.closest('#inspectPanel,.ovmenu,.panel,.coordbox')) return;
-      const pt = map.latLngToContainerPoint(e.latlng);
-      selectSpotAtContainerPoint(pt);
-    };
-    map.on('click', onMapClick);
-
-    const mc = map.getContainer();
-    on(mc, 'pointerdown', e => {
-      if (!active || pickMode !== 'area') return;
-      if (e.target.closest && e.target.closest('#inspectPanel,.ovmenu,.panel,.coordbox')) return;
-      const r = mc.getBoundingClientRect();
-      dragStart = { x: e.clientX - r.left, y: e.clientY - r.top };
-      clearDrag();
-      dragEl = document.createElement('div');
-      dragEl.className = 'inspect-box';
-      dragEl.style.left = dragStart.x + 'px';
-      dragEl.style.top = dragStart.y + 'px';
-      dragEl.style.width = '0px';
-      dragEl.style.height = '0px';
-      mc.appendChild(dragEl);
-    });
-    on(mc, 'pointermove', e => {
-      if (!active || pickMode !== 'area' || !dragStart || !dragEl) return;
-      const r = mc.getBoundingClientRect();
-      const cx = e.clientX - r.left, cy = e.clientY - r.top;
-      dragEl.style.left = Math.min(dragStart.x, cx) + 'px';
-      dragEl.style.top = Math.min(dragStart.y, cy) + 'px';
-      dragEl.style.width = Math.abs(cx - dragStart.x) + 'px';
-      dragEl.style.height = Math.abs(cy - dragStart.y) + 'px';
-    });
-    on(mc, 'pointerup', e => {
-      if (!active || pickMode !== 'area' || !dragStart) return;
-      const r = mc.getBoundingClientRect();
-      const cx = e.clientX - r.left, cy = e.clientY - r.top;
-      const x = Math.min(dragStart.x, cx), y = Math.min(dragStart.y, cy);
-      const w = Math.abs(cx - dragStart.x), h = Math.abs(cy - dragStart.y);
-      clearDrag();
-      if (w < 16 || h < 16) {
-        selectSpotAtContainerPoint(L.point(cx, cy));
+    function selectAreaRect(x0, y0, x1, y1) {
+      const x = Math.min(x0, x1), y = Math.min(y0, y1);
+      const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
+      if (w < 14 || h < 14) {
+        selectSpotAtContainerPoint(L.point((x0 + x1) / 2, (y0 + y1) / 2));
         return;
       }
       const snap = captureViewportCrop(x, y, w, h);
@@ -676,28 +787,138 @@
       const ll = latLonForPoint(centerPt);
       clearMarker();
       marker = L.marker(map.containerPointToLatLng(centerPt), { icon: L.divIcon({ className: '', html: '<div class="inspect-mark"></div>' }), interactive: false, keyboard: false }).addTo(map);
-      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h] }));
-    });
+      renderConfirmation(Object.assign(snap, { lat: ll ? ll.lat : null, lon: ll ? ll.lon : null, rect: [x, y, w, h], centerPt: [centerPt.x, centerPt.y] }));
+    }
+
+    function startSpotMode() {
+      pickMode = 'spot';
+      removeCapture();
+      showCrosshair(true);
+      map.getContainer().style.cursor = 'crosshair';
+      renderPickingBar();
+    }
+
+    function startAreaMode() {
+      pickMode = 'area';
+      removeCapture();
+      showCrosshair(false);
+      setMapInteractive(false);
+      renderPickingBar();
+
+      const mc = map.getContainer();
+      captureEl = document.createElement('div');
+      captureEl.id = 'inspectCapture';
+      captureEl.className = 'inspect-capture';
+      mc.appendChild(captureEl);
+
+      const relPt = (clientX, clientY) => {
+        const r = mc.getBoundingClientRect();
+        return { x: Math.max(0, Math.min(r.width, clientX - r.left)), y: Math.max(0, Math.min(r.height, clientY - r.top)) };
+      };
+      const beginDrag = (clientX, clientY) => {
+        clearDragBox();
+        dragStart = relPt(clientX, clientY);
+        dragEl = document.createElement('div');
+        dragEl.className = 'inspect-box';
+        dragEl.style.left = dragStart.x + 'px';
+        dragEl.style.top = dragStart.y + 'px';
+        dragEl.style.width = '0px';
+        dragEl.style.height = '0px';
+        captureEl.appendChild(dragEl);
+      };
+      const moveDrag = (clientX, clientY) => {
+        if (!dragStart || !dragEl) return;
+        const p = relPt(clientX, clientY);
+        dragEl.style.left = Math.min(dragStart.x, p.x) + 'px';
+        dragEl.style.top = Math.min(dragStart.y, p.y) + 'px';
+        dragEl.style.width = Math.abs(p.x - dragStart.x) + 'px';
+        dragEl.style.height = Math.abs(p.y - dragStart.y) + 'px';
+      };
+      const endDrag = (clientX, clientY) => {
+        if (!dragStart) return;
+        const s = dragStart;
+        const p = relPt(clientX, clientY);
+        removeCapture();
+        selectAreaRect(s.x, s.y, p.x, p.y);
+      };
+
+      // Real Touch events (Android WebView priority: passive:false + preventDefault + stopPropagation stops pan/zoom/long-press!)
+      let touchDragging = false;
+      captureEl.addEventListener('touchstart', e => {
+        if (!e.touches || !e.touches.length) return;
+        e.preventDefault(); e.stopPropagation();
+        touchDragging = true;
+        beginDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      captureEl.addEventListener('touchmove', e => {
+        if (!touchDragging || !e.touches || !e.touches.length) return;
+        e.preventDefault(); e.stopPropagation();
+        moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: false });
+      captureEl.addEventListener('touchend', e => {
+        if (!touchDragging) return;
+        e.preventDefault(); e.stopPropagation();
+        touchDragging = false;
+        const t = (e.changedTouches && e.changedTouches[0]) || null;
+        if (t) endDrag(t.clientX, t.clientY); else removeCapture();
+      }, { passive: false });
+      captureEl.addEventListener('touchcancel', e => {
+        if (!touchDragging) return;
+        e.preventDefault(); e.stopPropagation();
+        touchDragging = false;
+        clearDragBox();
+      }, { passive: false });
+
+      // Desktop mouse events
+      let mouseDragging = false;
+      captureEl.addEventListener('mousedown', e => {
+        if (touchDragging || e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        mouseDragging = true;
+        beginDrag(e.clientX, e.clientY);
+      });
+      const onWinMove = e => { if (!mouseDragging) return; e.preventDefault(); moveDrag(e.clientX, e.clientY); };
+      const onWinUp = e => {
+        if (!mouseDragging) return;
+        mouseDragging = false;
+        window.removeEventListener('mousemove', onWinMove);
+        window.removeEventListener('mouseup', onWinUp);
+        endDrag(e.clientX, e.clientY);
+      };
+      captureEl.addEventListener('mousedown', () => {
+        window.addEventListener('mousemove', onWinMove);
+        window.addEventListener('mouseup', onWinUp);
+      });
+    }
+
+    const onMapClick = e => {
+      if (!active || !picking || pickMode !== 'spot') return;
+      if (e.originalEvent && e.originalEvent.target && e.originalEvent.target.closest && e.originalEvent.target.closest('#inspectPanel,.ovmenu,.panel,.coordbox')) return;
+      const pt = e.containerPoint || map.latLngToContainerPoint(e.latlng);
+      selectSpotAtContainerPoint(pt);
+    };
+    map.on('click', onMapClick);
 
     function open() {
       active = true;
       btnEl.classList.add('on');
-      setMapCursor();
-      renderIdle();
+      startSpotMode();
     }
     function close() {
       active = false;
+      picking = false;
       btnEl.classList.remove('on');
       panelEl.classList.add('hidden');
+      panelEl.classList.remove('picking');
+      removeCapture();
       clearMarker();
-      clearDrag();
-      setMapCursor();
+      showCrosshair(false);
+      map.getContainer().style.cursor = '';
     }
     function inspectAt(ll) {
       active = true;
       pickMode = 'spot';
       btnEl.classList.add('on');
-      setMapCursor();
       const pt = map.latLngToContainerPoint(ll);
       selectSpotAtContainerPoint(pt);
     }
@@ -706,8 +927,10 @@
     btnEl.onclick = () => (active ? close() : open());
 
     return {
-      open,      close,
+      open,
+      close,
       inspectAt,
+      getLastCrop: () => lastCrop,
       destroy() {
         close();
         map.off('click', onMapClick);

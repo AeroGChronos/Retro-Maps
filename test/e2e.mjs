@@ -402,7 +402,7 @@ await ctx.close();
   const sid = await w.evaluate(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1945).id);
   await w.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
   await w.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 30000 }).catch(() => {});
-  await settle(w, 1500);
+  await settle(w, 1750);
   const meas = () => w.evaluate(() => {
     const m = RIM.map(), mr = m.getContainer().getBoundingClientRect(), xr = document.querySelector('#xhair').getBoundingClientRect();
     const cx = xr.left + xr.width / 2, cy = xr.top + xr.height / 2, ll = m.containerPointToLatLng([cx - mr.left, cy - mr.top]), sz = m.getSize();
@@ -629,22 +629,159 @@ if (!process.env.NO_LIVE) {
 
   await pNew.fill('#q', 'Mailongdisa'); await pNew.press('#q', 'Enter'); await settle(pNew, 400);
   const sHtml = await pNew.evaluate(() => document.querySelector('#sres').innerHTML);
-  ok('search page renders single Google Search (History sites) card below results', /Google Search \(History sites\)/.test(sHtml) && /btnGoogleHistorySearch/.test(sHtml));
-  await shot(pNew, '33-search-history');
+  ok('search page hides Google Programmable Search UI (on hold)', !/Google Search \(History sites\)/.test(sHtml) && !/btnGoogleHistorySearch/.test(sHtml));
+  await shot(pNew, '33-search-no-pse');
 
   await pNew.evaluate(() => { location.hash = '#/place/0'; }); await settle(pNew, 400);
   const pHtml = await pNew.evaluate(() => document.querySelector('#screen').innerHTML);
-  ok('place page shows direct Creative Commons media links (Commons, Openverse, Flickr CC)', /commons\.wikimedia\.org/.test(pHtml) && /openverse\.org/.test(pHtml) && /flickr\.com/.test(pHtml));
+  ok('place page keeps Creative Commons media links and hides Google History Search',
+    /commons\.wikimedia\.org/.test(pHtml) && /openverse\.org/.test(pHtml) && /flickr\.com/.test(pHtml) && !/Google History Search|Configure History Search/.test(pHtml));
   await shot(pNew, '34-place-cc');
 
   await pNew.click('a[href="#/about"]'); await settle(pNew, 400);
   const aText = await pNew.evaluate(() => document.body.innerText);
-  ok('about page shows History Search ID config, optional OCR pack (no Qwen/LLM), and general galleries',
-    /History Search \(Google Programmable Search Engine\)/.test(aText) &&
+  ok('about page hides Google PSE config, keeps optional OCR pack (no Qwen/LLM) and general galleries',
+    !/History Search \(Google Programmable Search Engine\)/.test(aText) &&
+    !/pseCxInput/.test(await pNew.evaluate(() => document.body.innerHTML)) &&
     /Historical map & photo galleries/.test(aText) &&
     !/Qwen/i.test(aText));
   await shot(pNew, '35-about-galleries');
   await nctx.close();
+}
+
+/* ---------- v20: Real Android touch drag-and-mark & crosshair crop pixel accuracy (both plain & overlay viewers) ---------- */
+{
+  const { execFileSync } = await import('node:child_process');
+  // Generate a 4-quadrant color-coded map JPEG (800x600):
+  //   Top-Left = RED (220,30,30), Top-Right = GREEN (30,200,30),
+  //   Bottom-Left = BLUE (30,30,220), Bottom-Right = YELLOW (230,220,30)
+  const QUAD_JPG = execFileSync('python3', ['-c', `
+import io, sys
+from PIL import Image, ImageDraw
+im = Image.new('RGB', (800, 600), (245, 240, 225))
+d = ImageDraw.Draw(im)
+d.rectangle([0, 0, 399, 299], fill=(220, 30, 30))
+d.rectangle([400, 0, 799, 299], fill=(30, 200, 30))
+d.rectangle([0, 300, 399, 599], fill=(30, 30, 220))
+d.rectangle([400, 300, 799, 599], fill=(230, 220, 30))
+buf = io.BytesIO()
+im.save(buf, format='JPEG', quality=95)
+sys.stdout.buffer.write(buf.getvalue())
+`]);
+
+  const vctx = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: UA });
+  await mockWiki(vctx);
+  await vctx.route(/(zenodo\.org|maps\.lib\.utexas\.edu)\/.*\.jpg|zenodo\.org\/records\/.*\/files\//, r => r.fulfill({ status: 200, body: QUAD_JPG, contentType: 'image/jpeg', headers: CORS }));
+
+  const vp = await openApp(vctx);
+  const sid = await vp.evaluate(() => RIM.D.sheets.find(s => s.src === 'ams' && RIM.canOverlay(s)).id);
+
+  const avgCropRgb = () => vp.evaluate(async () => {
+    const img = document.querySelector('#insPreviewImg');
+    if (!img || !img.src) return null;
+    await new Promise(r => { if (img.complete) r(); else { img.onload = r; img.onerror = r; } });
+    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const g = cv.getContext('2d'); g.drawImage(img, 0, 0);
+    const d = g.getImageData(Math.floor(cv.width * 0.25), Math.floor(cv.height * 0.25), Math.max(1, Math.floor(cv.width * 0.5)), Math.max(1, Math.floor(cv.height * 0.5))).data;
+    let r = 0, gr = 0, b = 0, n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; gr += d[i + 1]; b += d[i + 2]; }
+    return [Math.round(r / n), Math.round(gr / n), Math.round(b / n)];
+  });
+  const isYellow = c => c && c[0] > 180 && c[1] > 170 && c[2] < 90;
+  const isBlue   = c => c && c[0] < 90  && c[1] < 90  && c[2] > 170;
+  const isGreen  = c => c && c[0] < 90  && c[1] > 150 && c[2] < 90;
+
+  const touchDrag = async (x0, y0, x1, y1) => {
+    const cdp = await vctx.newCDPSession(vp);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
+    for (let i = 1; i <= 6; i++) {
+      const t = i / 6;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, id: 1 }] });
+      await vp.waitForTimeout(25);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await settle(vp, 350);
+  };
+
+  // 1) Plain sheet viewer (vView)
+  await vp.evaluate(id => location.hash = '#/view/' + encodeURIComponent(id), sid);
+  await vp.waitForFunction(() => !!document.body.dataset.viewer, null, { timeout: 25000 }).catch(() => {});
+  await settle(vp, 800);
+  // Pan/zoom so bottom-right YELLOW (650, 480) is directly under center crosshair (far from top-left RED!)
+  await vp.evaluate(() => RIM.map().setView([-480, 650], 0.5, { animate: false }));
+  await settle(vp, 400);
+  await vp.tap('#vInspect'); await settle(vp, 250);
+  ok('v20 plain viewer: crosshair is visible when Inspect opens', await vp.evaluate(() => !document.querySelector('#xhair').classList.contains('hidden')));
+  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
+  const plainXhairRgb = await avgCropRgb();
+  ok('v20 plain viewer: Read under crosshair crops exact YELLOW quadrant under crosshair (not top-left RED)', isYellow(plainXhairRgb), JSON.stringify(plainXhairRgb));
+
+  // Real touch drag in plain viewer over top-right GREEN (600, 150)
+  await vp.evaluate(() => RIM.map().setView([-150, 600], 0.5, { animate: false }));
+  await settle(vp, 300);
+  await vp.tap('#insModeArea'); await settle(vp, 250);
+  const mb1 = await vp.locator('#vMap').boundingBox();
+  await touchDrag(mb1.x + mb1.width * 0.35, mb1.y + mb1.height * 0.42, mb1.x + mb1.width * 0.65, mb1.y + mb1.height * 0.58);
+  const plainDragRgb = await avgCropRgb();
+  ok('v20 plain viewer: real touch drag-and-mark crops exact GREEN area', isGreen(plainDragRgb), JSON.stringify(plainDragRgb));
+  await shot(vp, '36-v20-plain-inspect');
+
+  // 2) Overlay viewer (vOverlay)
+  await vp.evaluate(id => location.hash = '#/overlay/' + encodeURIComponent(id), sid);
+  await vp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
+  await settle(vp, 1200);
+  // Pan/zoom so bottom-right YELLOW (700, 500) is directly under center crosshair
+  await vp.evaluate(() => { const g = RIM.overlay().geo(); const ll = g.toLatLng(680, 490); RIM.map().setView(ll, 11, { animate: false }); });
+  await settle(vp, 500);
+  await vp.tap('#vInspect'); await settle(vp, 250);
+  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
+  const ovXhairRgb = await avgCropRgb();
+  ok('v20 overlay viewer: Read under crosshair crops exact YELLOW quadrant under crosshair (not top-left RED)', isYellow(ovXhairRgb), JSON.stringify(ovXhairRgb));
+
+  // Add 2 alignment pins that rotate/shift the sheet, then pan to bottom-left BLUE (150, 480)
+  await vp.evaluate(() => {
+    const id = RIM.current().id;
+    const g = RIM.overlay().geo();
+    const ll1 = g.toLatLng(200, 200), ll2 = g.toLatLng(600, 200);
+    // Rotate by ~15 deg around (200,200)
+    const dLat = ll2[0] - ll1[0], dLon = ll2[1] - ll1[1];
+    const ang = 0.25;
+    const rLat = ll1[0] + dLat * Math.cos(ang) - dLon * Math.sin(ang);
+    const rLon = ll1[1] + dLat * Math.sin(ang) + dLon * Math.cos(ang);
+    const st = JSON.parse(localStorage.getItem('rim.ov.' + id) || '{}');
+    st.pins = [{ p: [200 / 800, 200 / 800], ll: [ll1[0] + 0.02, ll1[1] - 0.02] }, { p: [600 / 800, 200 / 800], ll: [rLat + 0.02, rLon - 0.02] }];
+    localStorage.setItem('rim.ov.' + id, JSON.stringify(st));
+    RIM.route();
+  });
+  await vp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
+  await settle(vp, 1200);
+  await vp.evaluate(() => { const g = RIM.overlay().geo(); const ll = g.toLatLng(160, 480); RIM.map().setView(ll, 11, { animate: false }); });
+  await settle(vp, 500);
+  await vp.tap('#vInspect'); await settle(vp, 250);
+  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
+  const ovRotRgb = await avgCropRgb();
+  ok('v20 overlay viewer (rotated + aligned): Read under crosshair still crops exact BLUE quadrant', isBlue(ovRotRgb), JSON.stringify(ovRotRgb));
+
+  // Real touch drag in rotated overlay viewer over BLUE quadrant
+  await vp.tap('#insModeArea'); await settle(vp, 250);
+  const mb2 = await vp.locator('#vMap').boundingBox();
+  await touchDrag(mb2.x + mb2.width * 0.38, mb2.y + mb2.height * 0.44, mb2.x + mb2.width * 0.62, mb2.y + mb2.height * 0.56);
+  const ovDragRgb = await avgCropRgb();
+  ok('v20 overlay viewer (rotated + aligned): real touch drag-and-mark crops exact BLUE area', isBlue(ovDragRgb), JSON.stringify(ovDragRgb));
+  await shot(vp, '37-v20-overlay-inspect');
+
+  // Close inspect, test regular Align -> Pin spot with "Pin crosshair" on touch
+  await vp.tap('#insClose'); await settle(vp, 200);
+  const pinsBefore = await vp.evaluate(() => (JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').pins || []).length);
+  await vp.tap('#ovAlign'); await settle(vp, 200);
+  await vp.tap('#ovPin'); await settle(vp, 200);
+  await vp.tap('#pinAtXhair'); await settle(vp, 200);
+  await vp.tap('#pinAtXhair'); await settle(vp, 400);
+  const pinsAfter = await vp.evaluate(() => (JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').pins || []).length);
+  ok('v20 overlay viewer: regular Align -> Pin spot works via "Pin crosshair" on touch', pinsAfter === pinsBefore + 1, `${pinsBefore} -> ${pinsAfter}`);
+
+  await vctx.close();
 }
 await browser.close(); srv.kill();
 const failed = results.filter(r => !r.pass);
