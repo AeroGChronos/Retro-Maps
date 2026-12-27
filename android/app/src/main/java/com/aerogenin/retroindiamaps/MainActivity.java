@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ModelManagerPlugin.class);
         registerPlugin(OcrPlugin.class);
         registerPlugin(LookupPlugin.class);
+        registerPlugin(FibisViewPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

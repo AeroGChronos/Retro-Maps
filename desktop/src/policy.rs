@@ -163,6 +163,15 @@ pub fn is_external_url(u: &str) -> bool {
     })
 }
 
+/// v22: pages that may load inside the separate FIBIwiki article window: https on FIBIS hosts only.
+pub fn is_fibis_page_url(u: &Url) -> bool {
+    u.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.port().is_none()
+        && matches!(u.host_str(), Some("wiki.fibis.org") | Some("fibis.org") | Some("www.fibis.org"))
+}
+
 /// The app's own pages: tauri://localhost (Linux, macOS) and http(s)://tauri.localhost (Windows).
 pub fn is_app_url(u: &Url) -> bool {
     let host = u.host_str().unwrap_or("");

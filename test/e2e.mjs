@@ -1,3 +1,4 @@
+const SHOTS22 = '/workspace/retro-india-maps-test/screens-v22';
 // End-to-end test of the directory app in headless Chromium at a phone viewport.
 // Usage: node test/e2e.mjs [screens-dir]     Env: CHROME=/path/to/chrome   NO_LIVE=1 skips the live Wikipedia check.
 import { chromium } from 'playwright';
@@ -852,6 +853,9 @@ sys.stdout.buffer.write(buf.getvalue())
   await fctx.route(/wiki\.fibis\.org\//, r => {
     const u = new URL(r.request().url()); fib.push(u.pathname + u.search);
     if (failNet) return r.abort('failed');
+    // v22: the framed original page loads its own scripts, styles and images.
+    if (/\/load\.php$/.test(u.pathname)) return r.fulfill({ status: 200, body: u.searchParams.get('only') === 'styles' ? '/* fixture styles */' : '/* fixture script */', headers: { 'content-type': u.searchParams.get('only') === 'styles' ? 'text/css' : 'text/javascript', 'access-control-allow-origin': '*' } });
+    if (/^\/(images|resources)\//.test(u.pathname)) return r.fulfill({ status: 200, body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'), headers: { 'content-type': 'image/gif', 'access-control-allow-origin': '*' } });
     const H = { 'access-control-allow-origin': '*', 'content-type': 'text/html; charset=utf-8' };
     if (u.pathname.includes('Special:Search')) {
       const q = (u.searchParams.get('search') || '').toLowerCase();
@@ -898,22 +902,40 @@ sys.stdout.buffer.write(buf.getvalue())
   let ft = await fibText();
   ok('v21 overlay pre-1947: FIBIS summary appears for the selected name', !!ft && /Mailongdisa Trestle Viaduct/.test(ft) && /Mailongdisa is on the/.test(ft), String(ft));
   ok('v21 FIBIS summary credits FIBIwiki and CC BY-NC-SA 3.0', !!ft && /FIBIwiki/.test(ft) && /CC BY-NC-SA 3\.0/.test(ft), String(ft));
-  const pick = await fp.evaluate(() => { const s = document.querySelector('#insFibisPick'); return s ? { n: s.options.length, size: s.size, tag: s.tagName } : null; });
-  ok('v21 multiple FIBIwiki matches use a scrollable dropdown list (select)', !!pick && pick.n === 2 && pick.size >= 2, JSON.stringify(pick));
+  const pick = await fp.evaluate(() => { const s = document.querySelector('#insFibisPick'); return s ? { tag: s.tagName, expanded: s.getAttribute('aria-expanded'), list: !!document.querySelector('#insFibisList'), label: (s.querySelector('.fibis-dd-label') || {}).textContent, items: document.querySelectorAll('#insFibis .fibis-dd-item').length } : null; });
+  ok('v22 multiple FIBIwiki matches use a collapsed dropdown (closed until tapped)', !!pick && pick.tag === 'BUTTON' && pick.expanded === 'false' && !pick.list && pick.items === 0 && pick.label === 'Mailongdisa Trestle Viaduct', JSON.stringify(pick));
   ok('v21 FIBIS requests use the exact selected name', fib.some(u => /Special:Search\?search=Mailongdisa$/.test(u)), fib.join(' '));
-  fs.mkdirSync('/workspace/retro-india-maps-test/screens-v21', { recursive: true });
   await fp.locator('#insFibis').scrollIntoViewIfNeeded().catch(() => {});
-  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/01-fibis-summary-overlay.png' });
+  fs.mkdirSync(SHOTS22, { recursive: true });
+  await fp.screenshot({ path: SHOTS22 + '/01-fibis-summary-dropdown-collapsed.png' });
+  // open the dropdown
+  await fp.tap('#insFibisPick'); await settle(fp, 300);
+  const opened = await fp.evaluate(() => { const l = document.querySelector('#insFibisList'); if (!l) return null; const cs = getComputedStyle(l); return { n: l.querySelectorAll('.fibis-dd-item').length, overflowY: cs.overflowY, maxH: cs.maxHeight, expanded: document.querySelector('#insFibisPick').getAttribute('aria-expanded'), titles: [...l.querySelectorAll('.fibis-dd-item')].map(b => b.textContent) }; });
+  ok('v22 tapping the dropdown opens a scrollable list of article titles', !!opened && opened.n === 2 && opened.overflowY === 'auto' && opened.expanded === 'true', JSON.stringify(opened));
+  await fp.locator('#insFibis').scrollIntoViewIfNeeded().catch(() => {});
+  await fp.screenshot({ path: SHOTS22 + '/02-fibis-dropdown-open.png' });
   // switch article via dropdown
-  await fp.selectOption('#insFibisPick', '1', { timeout: 5000 }); await settle(fp, 900);
-  const t2 = await fp.evaluate(() => (document.querySelector('#insFibis .fibis-title') || {}).textContent);
-  ok('v21 choosing another title in the dropdown shows that article summary', t2 === 'Assam-Bengal Railway', String(t2));
-  await fp.selectOption('#insFibisPick', '0', { timeout: 5000 }); await settle(fp, 600);
+  await fp.tap('#insFibisList .fibis-dd-item[data-i="1"]', { timeout: 5000 }); await settle(fp, 900);
+  const t2 = await fp.evaluate(() => ({ t: (document.querySelector('#insFibis .fibis-title') || {}).textContent, list: !!document.querySelector('#insFibisList'), label: (document.querySelector('#insFibisPick .fibis-dd-label') || {}).textContent }));
+  ok('v22 choosing another title in the dropdown shows that article summary and closes the list', t2.t === 'Assam-Bengal Railway' && !t2.list && t2.label === 'Assam-Bengal Railway', JSON.stringify(t2));
+  await fp.tap('#insFibisPick'); await settle(fp, 200);
+  await fp.tap('#insFibisList .fibis-dd-item[data-i="0"]', { timeout: 5000 }); await settle(fp, 600);
+  const btnStyle = await fp.evaluate(() => { const b = document.querySelector('#insFibisOpen'); const ref = document.querySelector('#insSearchApp') || document.querySelector('#insSaveSpot'); if (!b) return null; const cs = getComputedStyle(b); const rs = ref ? getComputedStyle(ref) : null; return { cls: b.className, bg: cs.backgroundColor, refBg: rs && rs.backgroundColor, color: cs.color }; });
+  ok('v22 "Open full article" uses the normal chip style, not the red primary style', !!btnStyle && !/\bpri\b/.test(btnStyle.cls) && (!btnStyle.refBg || btnStyle.bg === btnStyle.refBg), JSON.stringify(btnStyle));
   // expand into in-app reader
   await fp.tap('#insFibisOpen'); await settle(fp, 500);
-  const rd = await fp.evaluate(() => { const r = document.querySelector('#fibisReader'); return r ? { txt: r.innerText.slice(0, 400), scripts: r.querySelectorAll('script,iframe').length, imgs: [...r.querySelectorAll('img')].every(i => /^https:\/\/wiki\.fibis\.org\//.test(i.src)) } : null; });
-  ok('v21 "Open full article" shows the full FIBIwiki article in an in-app reader', !!rd && /Bridge No 19/.test(await fp.evaluate(() => (document.querySelector('#fibisReader') || {}).innerText || '')) && rd.scripts === 0 && rd.imgs, JSON.stringify(rd));
-  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/02-fibis-reader.png' });
+  const rd = await fp.evaluate(() => { const r = document.querySelector('#fibisReader'); const f = r && r.querySelector('iframe#fibisFrame'); return r ? { src: f && f.getAttribute('src'), custom: r.querySelectorAll('.fibis-article').length } : null; });
+  let frameOk = false, frameInfo = '';
+  try {
+    await fp.waitForSelector('#fibisFrame', { timeout: 5000 });
+    const fh = await fp.$('#fibisFrame'); const fr = await fh.contentFrame();
+    await fr.waitForSelector('.mw-parser-output', { timeout: 10000 });
+    frameInfo = await fr.evaluate(() => ({ txt: document.body.innerText.slice(0, 3000), css: [...document.querySelectorAll('link[rel=stylesheet]')].length, imgs: [...document.images].map(i => i.getAttribute('src')), bridge: typeof window.Capacitor !== 'undefined' || typeof window.__TAURI__ !== 'undefined' }));
+    frameOk = /Bridge No 19/.test(frameInfo.txt) && frameInfo.css > 0 && !frameInfo.bridge;
+  } catch (e) { frameInfo = String(e && e.message); }
+  ok('v22 "Open full article" loads the original FIBIwiki page in an in-app web view (web build: framed original page)', !!rd && /^https:\/\/wiki\.fibis\.org\/w\//.test(rd.src || '') && rd.custom === 0 && frameOk, JSON.stringify(rd) + ' ' + JSON.stringify(frameInfo).slice(0, 400));
+  await settle(fp, 800);
+  await fp.screenshot({ path: SHOTS22 + '/03-fibis-original-article-webview.png' });
   if (await fp.$('#fibisBack')) { await fp.tap('#fibisBack'); await settle(fp, 300); }
   ok('v21 reader Back returns to the Inspect panel', !(await fp.$('#fibisReader')) && !!(await fp.$('#insFibis')));
 
@@ -949,7 +971,7 @@ sys.stdout.buffer.write(buf.getvalue())
   if (await fp.$('#insText')) await explain('Mailongdisa');
   ft = await fibText();
   ok('v21 overlay pre-1947: crosshair selection also offers FIBIS after reading', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), JSON.stringify(spotState) + ' ' + String(ft));
-  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/03-fibis-summary-crosshair.png' });
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v22/04-fibis-summary-crosshair.png' });
 
   // plain sheet viewer, pre-independence
   await fp.evaluate(id => { location.hash = '#/view/' + encodeURIComponent(id); }, ids.pre);
@@ -960,7 +982,7 @@ sys.stdout.buffer.write(buf.getvalue())
   await explain('Mailongdisa');
   ft = await fibText();
   ok('v21 plain viewer pre-1947: FIBIS summary appears', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), String(ft));
-  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v21/04-fibis-summary-plain-viewer.png' });
+  await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v22/05-fibis-summary-plain-viewer.png' });
 
   // post-independence sheet: no FIBIS, drag keeps the confirm step
   await fp.evaluate(id => { location.hash = '#/overlay/' + encodeURIComponent(id); }, ids.post);

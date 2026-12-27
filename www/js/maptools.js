@@ -770,22 +770,32 @@
       const cur = st.results[st.index] || st.results[0];
       const a = st.articles[cur.title];
       let h = head;
+      // v22: collapsed dropdown; tapping it opens a scrollable list of the matching article titles.
       if (st.results.length > 1) {
-        h += '<label class="hint fibis-pick-label" for="insFibisPick">' + st.results.length + ' matching FIBIwiki articles:</label>'
-          + '<select id="insFibisPick" class="fibis-pick" size="' + Math.min(5, st.results.length) + '" aria-label="Matching FIBIwiki articles">'
-          + st.results.map((r, i) => '<option value="' + i + '"' + (i === st.index ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select>';
+        const open = !!st.pickOpen;
+        h += '<div class="hint fibis-pick-label">' + st.results.length + ' matching FIBIwiki articles:</div>'
+          + '<div class="fibis-dd">'
+          + '<button type="button" class="fibis-dd-btn" id="insFibisPick" aria-haspopup="listbox" aria-expanded="' + open + '" aria-controls="insFibisList">'
+          + '<span class="fibis-dd-label">' + esc(cur.title) + '</span><span class="fibis-dd-caret" aria-hidden="true">' + (open ? '▴' : '▾') + '</span></button>'
+          + (open ? '<div class="fibis-dd-list" id="insFibisList" role="listbox" aria-label="Matching FIBIwiki articles">'
+            + st.results.map((r, i) => '<button type="button" class="fibis-dd-item' + (i === st.index ? ' sel' : '') + '" role="option" aria-selected="' + (i === st.index) + '" data-i="' + i + '">' + esc(r.title) + '</button>').join('')
+            + '</div>' : '')
+          + '</div>';
       }
       if (st.articleStatus === 'loading') h += '<div class="hint">Loading “' + esc(cur.title) + '”…</div>';
       else if (st.articleStatus === 'error') h += '<div class="hint">Could not load “' + esc(cur.title) + '” from FIBIwiki (' + esc(st.error || 'network error') + ').</div>';
       else if (a) {
         h += '<div class="fibis-summary"><div class="fibis-title">' + esc(a.title) + '</div><p class="fibis-text">' + esc(a.summary || 'This FIBIwiki article has no opening text; open it to read the full page.') + '</p>'
-          + '<div class="row2" style="flex-wrap:wrap"><button type="button" class="chip pri" id="insFibisOpen">📖 Open full article</button></div>' + fibisCredit(a) + '</div>';
+          + '<div class="row2" style="flex-wrap:wrap"><button type="button" class="chip" id="insFibisOpen">📖 Open full article</button></div>' + fibisCredit(a) + '</div>';
       }
       host.innerHTML = h;
       const pick = host.querySelector('#insFibisPick');
-      if (pick) pick.onchange = () => selectFibisArticle(+pick.value);
+      if (pick) pick.onclick = () => { st.pickOpen = !st.pickOpen; renderFibis(); const b = panelEl.querySelector('#insFibisPick'); if (b) b.focus({ preventScroll: true }); };
+      host.querySelectorAll('.fibis-dd-item').forEach(b => { b.onclick = () => { st.pickOpen = false; selectFibisArticle(+b.dataset.i); }; });
+      const list = host.querySelector('#insFibisList');
+      if (list) list.onkeydown = e => { if (e.key === 'Escape') { st.pickOpen = false; renderFibis(); } };
       const ob = host.querySelector('#insFibisOpen');
-      if (ob && a) ob.onclick = () => openFibisReader(a);
+      if (ob && a) ob.onclick = () => openFibisArticle(a);
     }
 
     async function selectFibisArticle(i) {
@@ -814,7 +824,7 @@
       const seq = ++fibisSeq;
       const q = String(text || '').trim().replace(/\s+/g, ' ');
       if (!q) { fibisState = null; const host = panelEl.querySelector('#insFibis'); if (host) host.innerHTML = '<div class="fibis-head"><b>FIBIS</b></div><div class="hint">No name was read from this selection. Type the printed name above and tap Explain to look it up on FIBIwiki.</div>'; return; }
-      fibisState = { query: q, results: [], articles: {}, index: 0, status: 'loading', articleStatus: 'loading' };
+      fibisState = { query: q, results: [], articles: {}, index: 0, status: 'loading', articleStatus: 'loading', pickOpen: false };
       renderFibis();
       try {
         const r = await FB().lookup(q);
@@ -832,9 +842,31 @@
       }
     }
 
-    function openFibisReader(a) {
+    const isFibisPageUrl = u => /^https:\/\/(wiki\.fibis\.org|www\.fibis\.org|fibis\.org)\//i.test(String(u || ''));
+
+    /**
+     * v22: "Open full article" shows the original FIBIwiki page (its own images and styling) in a separate,
+     * isolated native view: FibisArticleActivity on Android, a separate window on desktop.
+     * The web build (no native view) frames the original page in an in-app overlay instead.
+     */
+    async function openFibisArticle(a) {
+      const url = a && a.url;
+      if (!isFibisPageUrl(url)) { if (typeof toast === 'function') toast('This FIBIwiki link cannot be opened'); return; }
+      const cap = G.Capacitor && G.Capacitor.Plugins && G.Capacitor.Plugins.FibisView;
+      if (cap && typeof cap.open === 'function') {
+        try { await cap.open({ url, title: a.title || '' }); return; }
+        catch (e) { if (typeof toast === 'function') toast('Could not open the FIBIwiki article'); return; }
+      }
+      const DK = G.RIM_DESKTOP;
+      if (DK && typeof DK.openFibisArticle === 'function') {
+        try { await DK.openFibisArticle(url, a.title || ''); return; }
+        catch (e) { if (typeof toast === 'function') toast('Could not open the FIBIwiki article'); return; }
+      }
+      openFibisFrame(a);
+    }
+
+    function openFibisFrame(a) {
       closeFibisReader();
-      const F = FB();
       const tgt = (G.RIM_STORE && G.RIM_STORE.native) ? '' : ' target="_blank" rel="noopener"';
       const rd = document.createElement('div');
       rd.id = 'fibisReader';
@@ -842,26 +874,9 @@
       rd.setAttribute('role', 'dialog');
       rd.setAttribute('aria-label', 'FIBIwiki article: ' + a.title);
       rd.innerHTML = '<div class="fibis-reader-bar"><button type="button" class="chip" id="fibisBack">‹ Back</button><b class="fibis-reader-title">' + esc(a.title) + '</b><a class="chip" id="fibisExt" href="' + esc(a.url) + '"' + tgt + '>Open in browser ↗</a></div>'
-        + '<div class="fibis-reader-body"><h2>' + esc(a.title) + '</h2><div class="fibis-article">' + (a.html || '') + '</div>'
-        + '<div class="fibis-credit hint">Article from <a href="' + esc(a.url) + '"' + tgt + '>FIBIwiki</a>, licensed <a href="' + esc(F.LICENSE_URL) + '"' + tgt + '>' + esc(F.LICENSE) + '</a>.</div></div>';
+        + '<iframe class="fibis-frame" id="fibisFrame" src="' + esc(a.url) + '" title="FIBIwiki article: ' + esc(a.title) + '" referrerpolicy="no-referrer"></iframe>';
       document.body.appendChild(rd);
       rd.querySelector('#fibisBack').onclick = closeFibisReader;
-      // Links inside the article: other FIBIwiki articles open in this reader; everything else goes to the external browser.
-      rd.querySelector('.fibis-article').addEventListener('click', e => {
-        const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-        if (!link) return;
-        const href = link.getAttribute('href') || '';
-        e.preventDefault();
-        const m = /^https:\/\/wiki\.fibis\.org\/(?:w\/|index\.php\?title=)([^#?]+)/.exec(href);
-        let t = '';
-        if (m) { t = m[1]; try { t = decodeURIComponent(t); } catch (_) {} t = t.replace(/_/g, ' '); }
-        if (m && !/^(Special|File|Category|Talk|Image|Help|Template):/i.test(t)) {
-          const seq = fibisSeq;
-          FB().article(t).then(na => { if (seq === fibisSeq && document.getElementById('fibisReader')) openFibisReader(na); }).catch(() => { if (typeof toast === 'function') toast('Could not load that FIBIwiki article'); });
-        } else if (/^https?:\/\//i.test(href)) {
-          if (typeof onOpenExternal === 'function') onOpenExternal(href); else window.open(href, '_blank', 'noopener');
-        }
-      });
     }
     function closeFibisReader() {
       const rd = document.getElementById('fibisReader');

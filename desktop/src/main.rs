@@ -72,6 +72,18 @@ impl Rim {
             }
         }
     }
+    /// Links the user follows out of the FIBIwiki article window: any http(s) page goes to the system browser
+    /// (reference links point at many different sites), other schemes are dropped.
+    fn open_external_from_fibis(&self, url: &str) {
+        let ok = Url::parse(url).map(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some() && u.username().is_empty()).unwrap_or(false);
+        if !ok {
+            self.record("test-blocked.log", url);
+        } else if self.test {
+            self.record("test-opened.log", url);
+        } else {
+            let _ = open::that_detached(url);
+        }
+    }
     fn open_external(&self, url: &str) {
         if !policy::is_external_url(url) {
             self.record("test-blocked.log", url);
@@ -351,6 +363,63 @@ async fn lookup(webview: Webview, rim: State<'_, Rim>, source: String, query: St
 }
 
 
+/// v22: opens an original FIBIwiki article in a separate window with its own webview. That window gets no
+/// capabilities (capabilities/main.json names only "main"), so the remote page cannot call any app command.
+/// Only FIBIS https pages load there; every other link goes to the system browser.
+#[tauri::command]
+async fn open_fibis_article(app: tauri::AppHandle, webview: Webview, rim: State<'_, Rim>, url: String, title: Option<String>) -> Result<bool, String> {
+    guard_app(&webview)?;
+    let parsed = Url::parse(&url).map_err(|_| "refused".to_string())?;
+    if url.len() > 2000 || !policy::is_fibis_page_url(&parsed) {
+        rim.record("test-blocked.log", &url);
+        return Err("refused".into());
+    }
+    if let Some(w) = app.get_webview_window("fibis") {
+        w.navigate(parsed).map_err(|e| e.to_string())?;
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(true);
+    }
+    let h1 = app.clone();
+    let h2 = app.clone();
+    let root = rim.root.clone();
+    let label = title
+        .map(|t| t.chars().filter(|c| !c.is_control()).take(120).collect::<String>())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| "FIBIwiki".into());
+    WebviewWindowBuilder::new(&app, "fibis", WebviewUrl::External(parsed))
+        .title(format!("{label} - FIBIwiki"))
+        .inner_size(980.0, 820.0)
+        .min_inner_size(320.0, 400.0)
+        .data_directory(root.join("webview-fibis"))
+        .zoom_hotkeys_enabled(true)
+        .on_navigation(move |u: &Url| {
+            if policy::is_fibis_page_url(u) || u.as_str() == "about:blank" {
+                return true;
+            }
+            if matches!(u.scheme(), "https" | "http") {
+                h1.state::<Rim>().open_external_from_fibis(u.as_str());
+            } else {
+                h1.state::<Rim>().record("test-blocked.log", u.as_str());
+            }
+            false
+        })
+        .on_new_window(move |u, _features| {
+            if policy::is_fibis_page_url(&u) {
+                if let Some(w) = h2.get_webview_window("fibis") {
+                    let _ = w.navigate(u);
+                }
+            } else if matches!(u.scheme(), "https" | "http") {
+                h2.state::<Rim>().open_external_from_fibis(u.as_str());
+            }
+            NewWindowResponse::Deny
+        })
+        .on_download(|_webview, _event| false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn model_list(webview: Webview, rim: State<'_, Rim>) -> Result<models::ModelInventory, String> {
     guard_app(&webview)?;
@@ -605,7 +674,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, model_list, model_download, model_cancel, model_delete, model_verify, ocr_status, ocr_recognize_image])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, model_list, model_download, model_cancel, model_delete, model_verify, ocr_status, ocr_recognize_image, open_fibis_article])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";

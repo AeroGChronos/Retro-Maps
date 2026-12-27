@@ -27,6 +27,13 @@
 
         </activity>
 
+        <!-- v22: isolated viewer for original FIBIwiki article pages (no app bridge). -->
+        <activity
+            android:name=".FibisArticleActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
