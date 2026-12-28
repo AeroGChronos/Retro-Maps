@@ -51,11 +51,6 @@ impl OcrSupervisor {
         self.root.join("models")
     }
 
-    pub fn is_ready(&self) -> bool {
-        crate::models::ocr_pack_installed(&self.root)
-            && crate::ocr_engine::runtime_lib_path(&self.models_dir()).is_file()
-    }
-
     /// Runs PP-OCRv5 in an isolated worker process on a single cropped JPEG image.
     pub async fn recognize_crop_jpeg(&self, jpeg_bytes: &[u8]) -> Result<CropOcrResult, String> {
         if jpeg_bytes.is_empty() || jpeg_bytes.len() > 8 * 1024 * 1024 {
@@ -113,7 +108,7 @@ fn run_crop_worker(models_dir: &Path, crop_path: &Path) -> Result<CropOcrResult,
     let line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = writeln!(stdin, "{line}");
-        let _ = writeln!(stdin, "{}", r#"{"op":"cancel","scan_path":null}"#);
+        let _ = writeln!(stdin, "{{\"op\":\"cancel\",\"scan_path\":null}}");
     }
     let output = child
         .wait_with_output()

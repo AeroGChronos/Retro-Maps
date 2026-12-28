@@ -24,7 +24,7 @@
       return {
         pick(r) { return Math.max(0, Math.min(Z, Z - Math.floor(Math.log2(Math.max(r, 1))))); },
         level(z) { const f = Math.pow(2, Z - z); return {f, ts: src.tileSize, w: Math.ceil(src.width / f), h: Math.ceil(src.height / f)}; },
-        el(z, x, y, tw, th) { const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'async'; i.src = src.url.replace('{z}', z).replace('{x}', x).replace('{y}', y); i.style.width = tw + 'px'; i.style.height = th + 'px'; return i; },
+        el(z, x, y, tw, th) { const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'async'; if (!/^blob:|^data:/.test(src.url)) i.crossOrigin = 'anonymous'; i.src = src.url.replace('{z}', z).replace('{x}', x).replace('{y}', y); i.style.width = tw + 'px'; i.style.height = th + 'px'; return i; },
       };
     }
     const f = src.width / src.dispW, ts = 512;
@@ -45,7 +45,7 @@
         }
         // no decoded picture supplied: a real <img> (cropped by the tile box)
         const d = document.createElement('div'); d.style.width = tw + 'px'; d.style.height = th + 'px'; d.style.overflow = 'hidden';
-        const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'sync'; i.src = src.url;
+        const i = document.createElement('img'); i.alt = ''; i.draggable = false; i.decoding = 'sync'; if (!/^blob:|^data:/.test(src.url)) i.crossOrigin = 'anonymous'; i.src = src.url;
         i.style.position = 'absolute'; i.style.left = `${-x * ts}px`; i.style.top = `${-y * ts}px`; i.style.width = `${src.dispW}px`; i.style.height = `${src.dispH}px`; i.style.maxWidth = 'none'; i.style.maxHeight = 'none';
         d.appendChild(i); return d; },
     };

@@ -106,12 +106,13 @@ ok('street layer reports MapLibre render, load and idle', /g\.once\('render', re
 ok('map tools call onBaseReady after adding the street map, after 250 ms, and for satellite', /BM\.streetLayer\(ready\)/.test(mt) && /setTimeout\(ready, 250\)/.test(mt) && /satLayer\.addTo\(map\); ready\(\);/.test(mt));
 
 // 8. version
-ok('version is 2.0.0-beta.2 (versionCode 26)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 26/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
+ok('version is 2.0.0-beta.2 (versionCode 27)', JSON.parse(fs.readFileSync('package.json', 'utf8')).version === '2.0.0-beta.2' && /versionCode 27/.test(fs.readFileSync('android/app/build.gradle', 'utf8')));
 // 10. versionCode 17: no dropped compositor kicks, earlier street-map readiness, wake-ups through 500–2000 ms
 const wake = app.slice(app.indexOf('function wakeMap'), app.indexOf('let kickRestore'));
 ok('a compositor kick during an in-flight kick is queued, not dropped', /if \(pending\) \{ kickQueued\.set\(pane, \{map, layer\}\); return; \}/.test(kick) && !/if \(pending\) return;/.test(kick));
 ok('the queued compositor kick runs once on the next animation frame after the restore', /const again = kickQueued\.get\(pane\);/.test(kick) && /kickQueued\.delete\(pane\); requestAnimationFrame\(\(\) => kickSheetCompositor\(again\.map, again\.layer\)\)/.test(kick));
-ok('wakeMap kicks when the sheet layer finishes loading, and unhooks it on stop', /layer\.on\('load', onLayerLoad\)/.test(wake) && /if \(alive\(\)\) \{ kick\(\); kickSheetCompositor\(map, layer\); \}/.test(wake) && /layer\.off\('load', onLayerLoad\)/.test(wake));
+ok('wakeMap kicks when a non-TileLayer sheet finishes loading, unhooks on stop, and never calls redraw() on L.TileLayer', /layer\.on\('load', onLayerLoad\)/.test(wake) && /!isTileLayer/.test(wake) && /layer\.off\('load', onLayerLoad\)/.test(wake) && /L\.TileLayer/.test(kick));
+ok('desktop tiled viewer: crossOrigin=anonymous, pixelZoom passed, and .rim-warp img captured', /crossOrigin: 'anonymous'/.test(app) && /attachSheetTools\(s, vmap, w, h, null, Z\)/.test(app) && /\.rim-warp img/.test(mt) && /map\.project\(lp, pixelZoom\)/.test(mt) && /i\.crossOrigin = 'anonymous'/.test(fs.readFileSync('www/js/overlay.js', 'utf8')));
 ok('wakeMap keeps nudging at 900 ms and 1500 ms and stops at 3200 ms', /\}, 900\)\);/.test(wake) && /\}, 1500\)\);/.test(wake) && /setTimeout\(stop, 3200\)/.test(wake) && /\}, 150\)\);/.test(wake) && /\}, 450\)\);/.test(wake));
 ok('wakeMap still stops nudging on user touch, pointer, wheel or key', /const mark = \(\) => \{ touched = true; viewerTouched = true; \}/.test(wake) && /if \(touched \|\| map\._animatingZoom \|\| !map\._loaded\) return;/.test(wake));
 ok('street layer reports the first loaded source data and style data', /g\.on\('sourcedata', onSource\)/.test(bm) && /if \(e && e\.isSourceLoaded\) \{ g\.off\('sourcedata', onSource\); ready\(\); \}/.test(bm) && /g\.once\('styledata', ready\)/.test(bm));

@@ -470,12 +470,6 @@ async fn model_delete(webview: Webview, rim: State<'_, Rim>, id: String) -> Resu
 }
 
 #[tauri::command]
-async fn ocr_status(webview: Webview, rim: State<'_, Rim>) -> Result<serde_json::Value, String> {
-    guard_app(&webview)?;
-    Ok(serde_json::json!({ "ready": rim.ocr.is_ready(), "engine": ocr_worker::ENGINE_VERSION }))
-}
-
-#[tauri::command]
 async fn ocr_recognize_image(
     webview: Webview,
     rim: State<'_, Rim>,
@@ -518,20 +512,21 @@ async fn serve_file(root: PathBuf, from_main: bool, req: Request<Vec<u8>>) -> Re
         .header(header::CONTENT_TYPE, "image/jpeg")
         .header("X-Content-Type-Options", "nosniff")
         .header(header::CACHE_CONTROL, "no-cache");
-    // store.js reads the file back with fetch() to check it, so the app's own origin (and only it) may read it.
-    if let Some(origin) = req
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|o| o.to_str().ok())
-    {
-        if Url::parse(origin)
-            .map(|u| policy::is_app_url(&u))
-            .unwrap_or(false)
-        {
+    // store.js and canvas snapshots read tiles/scans cross-origin from the app's own page (and only from main).
+    // On Linux (WebKitGTK) custom-scheme <img crossorigin="anonymous"> may send Origin: tauri://localhost,
+    // Origin: null, or no Origin header; on Windows (WebView2) it sends Origin: http(s)://tauri.localhost.
+    match req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
+        Some(origin) if Url::parse(origin).map(|u| policy::is_app_url(&u)).unwrap_or(false) => {
             b = b
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
                 .header(header::VARY, "Origin");
         }
+        Some("null") | None => {
+            b = b
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::VARY, "Origin");
+        }
+        Some(_) => {}
     }
     let body = if req.method() == tauri::http::Method::HEAD {
         Vec::new()
@@ -674,7 +669,7 @@ fn main() {
     };
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, model_list, model_download, model_cancel, model_delete, model_verify, ocr_status, ocr_recognize_image, open_fibis_article])
+        .invoke_handler(tauri::generate_handler![download, stat, remove, file_url, tiles, save_export, show_exports, open_map_link, lookup, model_list, model_download, model_cancel, model_delete, model_verify, ocr_recognize_image, open_fibis_article])
         .register_asynchronous_uri_scheme_protocol(policy::FILE_SCHEME, |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             let from_main = ctx.webview_label() == "main";

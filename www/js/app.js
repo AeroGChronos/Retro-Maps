@@ -59,7 +59,7 @@
     if (!wide) $('#side').innerHTML = '';
     paneId = isList ? 'side' : 'screen';
     $('#wikiPane').innerHTML = ''; delete document.body.dataset.wiki;
-    if (isList) { $('#screen').innerHTML = `<div class="empty welcome"><img src="img/icon.svg" alt="" width="72" height="72"><br>Pick a sheet, place or station on the left.<br><span class="hint">${ST.desktop ? 'Ctrl+F or / to search · ↑ ↓ and Enter to move through a list · right-click for more' : ''}</span></div>`; $('#screen').scrollTop = 0; }
+    if (isList) { $('#screen').innerHTML = `<div class="empty welcome"><img src="img/icon.png" alt="" width="72" height="72"><br>Pick a sheet, place or station on the left.<br><span class="hint">${ST.desktop ? 'Ctrl+F or / to search · ↑ ↓ and Enter to move through a list · right-click for more' : ''}</span></div>`; $('#screen').scrollTop = 0; }
     $('#viewer').classList.add('hidden'); $('#viewer').classList.remove('ov');
     document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (TABS[r] || '')));
     const root = ROOTS.has(r);
@@ -325,14 +325,15 @@
       return {geo: GR.Georef(bounds, corners, pins, datum ? {datum} : undefined), bounds};
     } catch (_) { return null; }
   }
-  function attachSheetTools(s, map, w, h, img) {
+  function attachSheetTools(s, map, w, h, img, pixelZoom) {
     const MT = window.RIM_MAPTOOLS;
     if (!MT || !map) return;
+    const pz = Number.isFinite(pixelZoom) ? pixelZoom : 0;
     const sg = sheetGeoForView(s, w, h);
     if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
     if (measureApi) { try { measureApi.destroy(); } catch (_) {} }
     inspectApi = typeof MT.attachInspect === 'function' ? MT.attachInspect({
-      mode: 'sheet', map, sheet: s, D, toast,
+      mode: 'sheet', map, sheet: s, D, toast, pixelZoom: pz,
       getGeo: () => sg && sg.geo,
       getSheetSource: () => ({ kind: 'plain', img: img || null, w, h }),
       onOpen: () => { if (measureApi && measureApi.isActive()) measureApi.close(); },
@@ -340,7 +341,7 @@
       onOpenExternal: url => openExternalUrl(url),
     }) : null;
     measureApi = typeof MT.attachMeasure === 'function' ? MT.attachMeasure({
-      mode: 'sheet', map, sheet: s, D,
+      mode: 'sheet', map, sheet: s, D, pixelZoom: pz,
       getGeo: () => sg && sg.geo,
       onOpen: () => { if (inspectApi && inspectApi.isActive()) inspectApi.close(); },
     }) : null;
@@ -396,9 +397,9 @@
     const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
     fitSheetFn = () => vmap && vmap.fitBounds(b);
-    const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
+    const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false, crossOrigin: 'anonymous'}).addTo(vmap);
     document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, tl);
-    attachSheetTools(s, vmap, w, h);
+    attachSheetTools(s, vmap, w, h, null, Z);
     setupDpad(s, 'sheet');
     const unCtrlT = wireCtrlDrag(vmap);
     const prevCleanup = cleanup; cleanup = () => { unCtrlT(); if (prevCleanup) prevCleanup(); };
@@ -430,9 +431,11 @@
     const evs = ['pointerdown', 'touchstart', 'mousedown', 'wheel', 'keydown'];
     evs.forEach(t => el.addEventListener(t, mark, {passive: true, capture: true}));
     const alive = () => !!vmap && vmap === map && !!el.isConnected;
+    const isTileLayer = !!(layer && typeof L !== 'undefined' && L.TileLayer && layer instanceof L.TileLayer);
     // the sheet layer finishing its own load (image tiles) is another moment the compositor may need a kick
-    const onLayerLoad = () => { if (alive()) { kick(); kickSheetCompositor(map, layer); } };
-    if (layer && typeof layer.on === 'function') layer.on('load', onLayerLoad);
+    // Never call redraw() on an L.TileLayer: redraw() destroys and re-fetches every tile, looping on 'load'.
+    const onLayerLoad = () => { if (alive() && !isTileLayer) { kick(); kickSheetCompositor(map, layer); } };
+    if (layer && typeof layer.on === 'function' && !isTileLayer) layer.on('load', onLayerLoad);
     const stop = () => { if (done) return; done = true; timers.forEach(clearTimeout); evs.forEach(t => el.removeEventListener(t, mark, {capture: true})); try { if (ro) ro.disconnect(); } catch (e) {} try { if (layer && typeof layer.off === 'function') layer.off('load', onLayerLoad); } catch (e) {} };
     // re-measure (invalidateSize does nothing when the cached size is already right) and redraw the sheet layer
     const kick = () => {
@@ -440,7 +443,7 @@
       try {
         if (!el.clientWidth || !el.clientHeight) return;
         map.invalidateSize({animate: false, pan: false});
-        if (layer && typeof layer.redraw === 'function') layer.redraw();
+        if (layer && typeof layer.redraw === 'function' && !isTileLayer) layer.redraw();
       } catch (e) { /* map removed */ }
     };
     // Android WebView can leave freshly added image tiles unpainted until the map pane's transform changes (which a swipe
@@ -508,7 +511,8 @@
         if (sheet && kickRestore) kickRestore();
         else if (!sheet) pane.style.opacity = before;
         else if (!hidden) pane.style.opacity = before;
-        if (layer && typeof layer.redraw === 'function') layer.redraw();
+        const isTile = !!(layer && typeof L !== 'undefined' && L.TileLayer && layer instanceof L.TileLayer);
+        if (layer && typeof layer.redraw === 'function' && !isTile) layer.redraw();
       } catch (e) { /* map removed */ }
       const again = kickQueued.get(pane);
       if (again) { kickQueued.delete(pane); requestAnimationFrame(() => kickSheetCompositor(again.map, again.layer)); }

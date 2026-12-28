@@ -313,7 +313,7 @@ fn process_crop(
     let scale = (DET_MAX_SIDE as f32 / tw.max(th) as f32).min(1.0);
     let dw = round_mult_32((tw as f32 * scale).round() as usize);
     let dh = round_mult_32((th as f32 * scale).round() as usize);
-    let det_rgb = resize_rgb_bilinear(&tile_rgb, tw, th, dw, dh);
+    let det_rgb = resize_rgb_bilinear(tile_rgb, tw, th, dw, dh);
     let plane = dw * dh;
     let mut det_in = vec![0.0f32; 3 * plane];
     let mean = [0.485f32, 0.456, 0.406];
@@ -344,7 +344,7 @@ fn process_crop(
     for b in boxes {
         let bw = b.x1 - b.x0;
         let bh = b.y1 - b.y0;
-        let (crop, cw, ch) = crop_rgb(&tile_rgb, tw, th, b.x0, b.y0, bw, bh);
+        let (crop, cw, ch) = crop_rgb(tile_rgb, tw, th, b.x0, b.y0, bw, bh);
         if cw < 4 || ch < 4 {
             continue;
         }

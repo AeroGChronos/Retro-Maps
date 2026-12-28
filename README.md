@@ -305,7 +305,7 @@ npm run desktop:build:win     # Windows: desktop/target/release/retro-india-maps
 npx tauri build --no-bundle --target aarch64-pc-windows-msvc   # Windows on ARM (after rustup target add aarch64-pc-windows-msvc)
 npm run test:rust             # Rust unit tests
 ```
-The app is built from `www/` unchanged and takes its version from `package.json`, so Android and desktop always carry the same version. To smoke-test a packaged build (launch, browse, live Wikipedia, save a real scan, viewer, screenshots): `xvfb-run -a node tools/packaged_smoke.mjs <file>.AppImage out-dir`, or on Windows `node tools\packaged_smoke.mjs <file>-portable-x64.exe out-dir`. `tools/measure_ram.mjs` measures memory use on Linux. Icons are made from `www/img/icon.svg` with `npm run desktop:icons`.
+The app is built from `www/` unchanged and takes its version from `package.json`, so Android and desktop always carry the same version. To smoke-test a packaged build (launch, browse, live Wikipedia, save a real scan, viewer, screenshots): `xvfb-run -a node tools/packaged_smoke.mjs <file>.AppImage out-dir`, or on Windows `node tools\packaged_smoke.mjs <file>-portable-x64.exe out-dir`. `tools/measure_ram.mjs` measures memory use on Linux. Icons are made from `tools/icon-1024.png` with `npm run desktop:icons`.
 
 ### Refresh the catalogue and gazetteer
 ```bash

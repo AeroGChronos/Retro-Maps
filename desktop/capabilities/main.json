@@ -21,7 +21,6 @@
     "allow-model-cancel",
     "allow-model-delete",
     "allow-model-verify",
-    "allow-ocr-status",
     "allow-ocr-recognize-image",
     "allow-open-fibis-article"
   ]

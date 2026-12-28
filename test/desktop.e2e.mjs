@@ -155,9 +155,47 @@ ok('tiles: only the tile images are served, nothing else from the tiles folder',
   return (await st(u)) === 200 && (await st(b + '/info.json')) !== 200 && (await st(b + '/0/../info.json')) !== 200 && (await st(b + '/0/0_0.png')) !== 200 && (await st(b.replace(/s_[^/]+$/, '..%2F..%2Fwebview') + '/0/0_0.jpg')) !== 200; }, vimgs[0][0]));
 ok('rimfile: only serves saved scans', await d.eval(async u => { const base = u.replace(/sheets\/.*$/, ''); const st = async x => (await fetch(x).catch(() => ({ status: 0 }))).status;
   return (await st(u)) === 200 && (await st(base + 'sheets/..%2F..%2Fwebview')) !== 200 && (await st(base + 'etc/passwd')) !== 200; }, await d.eval(() => RIM_DESKTOP.fileUrl('DATA', 'sheets/' + RIM.ST.downloads()['ams:nc-43-03'].f))));
-await sleep(500); await shot(d, '04-viewer-saved');
+await sleep(1000); await shot(d, '04-viewer-saved');
+const tiledReg = await d.eval(async () => {
+  const imgs = [...document.querySelectorAll('#vMap img.leaflet-tile')];
+  const loaded = imgs.filter(i => i.complete && i.naturalWidth > 0);
+  const corsOk = imgs.length > 0 && imgs.every(i => i.crossOrigin === 'anonymous');
+  // Select drag on tiled plain viewer
+  document.querySelector('#vInspect').click();
+  await new Promise(ok => setTimeout(ok, 150));
+  const cap = document.querySelector('.inspect-capture');
+  const r = cap.getBoundingClientRect();
+  const x0 = r.left + r.width * 0.42, y0 = r.top + r.height * 0.42, x1 = x0 + 90, y1 = y0 + 50;
+  cap.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x0, clientY: y0, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+  await new Promise(ok => setTimeout(ok, 450));
+  const preview = document.querySelector('#insPreviewImg');
+  const hasPreview = !!(preview && /^data:image\//.test(preview.src));
+  const coordTxt = document.querySelector('#inspectPanel')?.innerText || '';
+  const cm = /(-?\d+\.\d{4,6}),\s*(-?\d+\.\d{4,6})/.exec(coordTxt);
+  document.querySelector('#insClose')?.click();
+  await new Promise(ok => setTimeout(ok, 100));
+  // Measure pencil tool on tiled plain viewer
+  document.querySelector('#vMeasure').click();
+  await new Promise(ok => setTimeout(ok, 150));
+  const mcap = document.querySelector('.measure-capture');
+  const mr = mcap.getBoundingClientRect();
+  mcap.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: mr.left + mr.width * 0.35, clientY: mr.top + mr.height * 0.5, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: mr.left + mr.width * 0.65, clientY: mr.top + mr.height * 0.5, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: mr.left + mr.width * 0.65, clientY: mr.top + mr.height * 0.5, button: 0 }));
+  await new Promise(ok => setTimeout(ok, 200));
+  const mTxt = document.querySelector('#measureBar')?.innerText || '';
+  const kmM = /([\d.]+)\s*km/.exec(mTxt);
+  document.querySelector('#vMeasure')?.click();
+  return { all: imgs.length, loaded: loaded.length, corsOk, hasPreview, lat: cm ? +cm[1] : null, lon: cm ? +cm[2] : null, km: kmM ? +kmM[1] : null, mTxt };
+});
+ok('viewer (tiled): tiles stay loaded with crossOrigin=anonymous and Select snapshots pixels', tiledReg.loaded > 0 && tiledReg.loaded === tiledReg.all && tiledReg.corsOk && tiledReg.hasPreview, JSON.stringify(tiledReg));
+ok('viewer (tiled): Select coordinates and Measure distance use pixelZoom (not shrunk by 2^Z)', tiledReg.lat != null && tiledReg.lat > 10 && tiledReg.lat < 13 && tiledReg.lon > 74 && tiledReg.lon < 77 && tiledReg.km != null && tiledReg.km > 20, JSON.stringify(tiledReg));
 await d.go('#/maps');
-ok('viewer: closing it removes the map and its tiles', await d.eval(() => !document.querySelector('#vMap img') && !document.body.dataset.viewer && document.querySelector('#viewer').classList.contains('hidden')));
+await sleep(150);
+const closedState = await d.eval(() => ({ imgs: document.querySelectorAll('#vMap img').length, ds: document.body.dataset.viewer || '', hidden: document.querySelector('#viewer').classList.contains('hidden') }));
+ok('viewer: closing it removes the map and its tiles', closedState.imgs === 0 && !closedState.ds && closedState.hidden, JSON.stringify(closedState));
 
 /* ---------- 6b. 1.3.1: wide layout and the sheet on satellite imagery ---------- */
 // The window is 1100 logical px, but Windows CI runners have a 1024 px screen and shrink it; the layout is wide from 1100 CSS px.
@@ -177,6 +215,24 @@ const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.g
   o.undo(); return { one, after: n(), op, sw }; });
 ok('overlay: pin a spot saves a pin for the sheet, undo removes it; opacity and swipe work', pin.one === 1 && pin.after === 0 && +pin.op < 0.75 && pin.sw, JSON.stringify(pin));
 await sleep(800); await shot(d, '05-overlay');
+const ovSnap = await d.eval(async () => {
+  const imgs = [...document.querySelectorAll('.rim-warp img')];
+  const corsOk = imgs.length > 0 && imgs.every(i => i.crossOrigin === 'anonymous');
+  document.querySelector('#vInspect').click();
+  await new Promise(ok => setTimeout(ok, 150));
+  const cap = document.querySelector('.inspect-capture');
+  const r = cap.getBoundingClientRect();
+  const x0 = r.left + r.width * 0.44, y0 = r.top + r.height * 0.44, x1 = x0 + 80, y1 = y0 + 44;
+  cap.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x0, clientY: y0, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+  window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+  await new Promise(ok => setTimeout(ok, 450));
+  const preview = document.querySelector('#insPreviewImg');
+  const hasPreview = !!(preview && /^data:image\//.test(preview.src));
+  document.querySelector('#insClose')?.click();
+  return { corsOk, hasPreview };
+});
+ok('overlay (tiled): warped rimfile tiles have crossOrigin=anonymous and Select snapshots pixels', ovSnap.corsOk && ovSnap.hasPreview, JSON.stringify(ovSnap));
 /* 1.3.2: coordinates, Open in…, finds export, Open in Google Earth (KMZ), bridge checks */
 {
   const r = await d.eval(() => { const m = RIM.map(), c = m.getCenter(); m.fire('mousemove', { latlng: c, containerPoint: m.latLngToContainerPoint(c) }); return document.querySelector('#coordTxt').textContent + ' ' + document.querySelector('#coordAcc').textContent; });

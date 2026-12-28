@@ -573,6 +573,7 @@
      Reads ONLY the user's dragged selection box. Never scans whole sheets and never falls back to a nearby place when no text is read. */
   function attachInspect(ctx) {
     const { map, sheet, mode, toast, D, getGeo, getSheetSource, onSearchTerm, onSaveFind, onOpenExternal } = ctx;
+    const pixelZoom = ctx && Number.isFinite(ctx.pixelZoom) ? ctx.pixelZoom : 0;
     const panelEl = $('#inspectPanel');
     const btnEl = $('#vInspect');
     if (!panelEl || !btnEl) return { open: () => {}, close: () => {}, isActive: () => false, beginDragFromEvent: () => {}, destroy: () => {} };
@@ -633,12 +634,12 @@
 
       if (srcInfo && srcInfo.kind === 'plain' && srcInfo.img && srcInfo.img.naturalWidth) {
         const im = srcInfo.img;
-        const tl = map.containerPointToLatLng(L.point(x, y));
-        const br = map.containerPointToLatLng(L.point(x + w, y + h));
+        const tl = map.project(map.containerPointToLatLng(L.point(x, y)), pixelZoom);
+        const br = map.project(map.containerPointToLatLng(L.point(x + w, y + h)), pixelZoom);
         const kx = im.naturalWidth / (srcInfo.w || im.naturalWidth);
         const ky = im.naturalHeight / (srcInfo.h || im.naturalHeight);
-        const sx0 = tl.lng * kx, sy0 = -tl.lat * ky;
-        const sx1 = br.lng * kx, sy1 = -br.lat * ky;
+        const sx0 = tl.x * kx, sy0 = tl.y * ky;
+        const sx1 = br.x * kx, sy1 = br.y * ky;
         const sw = sx1 - sx0, sh = sy1 - sy0;
         if (sw > 1 && sh > 1) {
           const cx0 = Math.max(0, sx0), cy0 = Math.max(0, sy0);
@@ -688,9 +689,10 @@
       if (!drew) {
         const container = map.getContainer();
         const cr = container.getBoundingClientRect();
-        const els = container.querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt, img.leaflet-tile-loaded, img.leaflet-image-layer');
+        const els = container.querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt, .rim-warp img, .rim-warp canvas, img.leaflet-tile-loaded, img.leaflet-image-layer');
         for (const el of els) {
           if (el.closest && el.closest('.leaflet-tile-pane') && mode === 'overlay') continue;
+          if (el.tagName === 'IMG' && (!el.complete || !el.naturalWidth)) continue;
           const er = el.getBoundingClientRect();
           if (er.width <= 0 || er.height <= 0) continue;
           const ex = er.left - cr.left, ey = er.top - cr.top;
@@ -728,7 +730,8 @@
         const geo = getGeo();
         if (geo && typeof geo.toLatLng === 'function') {
           const lp = map.containerPointToLatLng(pt);
-          const res = geo.toLatLng(lp.lng, -lp.lat);
+          const px = map.project(lp, pixelZoom);
+          const res = geo.toLatLng(px.x, px.y);
           if (res && isFinite(res[0]) && isFinite(res[1])) return { lat: res[0], lon: res[1] };
         }
       }
@@ -1152,6 +1155,7 @@
       btnEl.classList.remove('on');
       panelEl.classList.add('hidden');
       panelEl.classList.remove('picking');
+      panelEl.innerHTML = '';
       removeCapture();
       clearMarker();
       map.getContainer().style.cursor = '';
@@ -1182,6 +1186,7 @@
   /* ----- Distance Calculator (Pencil Tool) for both plain & overlay viewers ----- */
   function attachMeasure(ctx) {
     const { map, sheet, mode, D, getGeo, onOpen } = ctx;
+    const pixelZoom = ctx && Number.isFinite(ctx.pixelZoom) ? ctx.pixelZoom : 0;
     const btnEl = $('#vMeasure');
     const barEl = $('#measureBar');
     if (!btnEl || !barEl || !map) return { open: () => {}, close: () => {}, toggle: () => {}, isActive: () => false, destroy: () => {} };
@@ -1207,7 +1212,8 @@
       const geo = typeof getGeo === 'function' ? getGeo() : null;
       if (geo && typeof geo.toLatLng === 'function') {
         const lp = map.containerPointToLatLng(L.point(pt.x, pt.y));
-        const res = geo.toLatLng(lp.lng, -lp.lat);
+        const px = map.project(lp, pixelZoom);
+        const res = geo.toLatLng(px.x, px.y);
         return res && Number.isFinite(res[0]) && Number.isFinite(res[1]) ? [res[0], res[1]] : null;
       }
       return null;
