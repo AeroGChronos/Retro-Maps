@@ -71,7 +71,11 @@
   /* ---------- keyboard ---------- */
   const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   const viewerOpen = () => !$('#viewer').classList.contains('hidden');
-  const rowsIn = () => [...doc.querySelectorAll((body.classList.contains('wide') ? '#side' : '#screen') + ' [data-href]')].filter(el => el.offsetParent);
+  const rowsIn = () => { const pane = viewerOpen() ? null : (doc.activeElement && doc.activeElement.closest && doc.activeElement.closest('#side,#screen,#wikiPane')) || (body.dataset.pane === 'side' ? $('#side') : $('#screen'));
+    return pane ? [...pane.querySelectorAll('.row[data-href], .shr[data-href], .row[data-place-idx]')].filter(r => r.offsetParent) : []; };
+  const menuOpen = () => { const c = $('#ctx'); if (c && !c.classList.contains('hidden')) return true; return !!doc.querySelector('.ovmenu:not(.hidden)'); };
+  const inArrowWidget = el => !!(el && el.closest && el.closest('.split,[role="separator"],[role="slider"],[role="menu"],#ctx,.ovmenu'));
+  const inTabTrap = el => !!(el && el.closest && el.closest('#side,#wikiPane,#top,#tabs,.split,.panel:not(.hidden),.ovmenu:not(.hidden),#helpPanel:not(.hidden),#ctx:not(.hidden),[role="dialog"],[role="menu"]'));
 
   let ctrlAlone = false;
   const setCtrlHint = on => { const vm = $('#vMap'); if (vm) vm.classList.toggle('ctrl-select', !!on); };
@@ -104,10 +108,13 @@
       const ov = r && r.overlay();
       if (ov && ov.cancel && ov.cancel()) return;
       if (ov && ov.tools && ov.tools.closeTransient && ov.tools.closeTransient()) return;
-      if (viewerOpen()) { $('#vBack').click(); return; }
+      if (viewerOpen()) { e.preventDefault(); $('#vBack').click(); return; }
+      if (!['maps', 'places', 'stations', 'saved', 'about', 'search'].includes(body.dataset.route)) {
+        e.preventDefault(); history.length > 1 ? history.back() : r && r.go('#/maps');
+      }
       return;
     }
-    if (typing(t) || !r) return;
+    if (e.defaultPrevented || typing(t) || !r) return;
 
     if (e.key === '/') { e.preventDefault(); const q = $('#q'); q.focus(); q.select(); return; }
 
@@ -115,8 +122,8 @@
     const map = open ? r.map() : null;
     const ov = r.overlay();
 
-    // Tab opens the sheet/edition menu in the satellite viewer
-    if (e.key === 'Tab' && open && ov && ov.toggleSheetMenu) {
+    // Tab opens/closes the sheet/edition menu in the satellite viewer when focus is on the viewer (not Shift+Tab or inside a panel/menu/sidebar)
+    if (e.key === 'Tab' && !e.shiftKey && open && ov && ov.toggleSheetMenu && !inTabTrap(t)) {
       e.preventDefault(); ov.toggleSheetMenu(); return;
     }
 
@@ -141,12 +148,13 @@
         (e.key === '6' || e.code === 'Numpad6') ? 'e' : null;
       if (dirKey && r.switchNeighbor) { e.preventDefault(); r.switchNeighbor(dirKey); return; }
 
-      // Pan within sheet: Arrow keys and WASD
+      // Pan within sheet: Arrow keys (unless in a menu/slider/splitter) and WASD
       const step = 100;
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); map.panBy([0, -step]); return; }
-      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); map.panBy([0, step]); return; }
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); map.panBy([-step, 0]); return; }
-      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); map.panBy([step, 0]); return; }
+      const allowArrows = !menuOpen() && !inArrowWidget(t);
+      if ((allowArrows && e.key === 'ArrowUp') || e.key === 'w' || e.key === 'W') { e.preventDefault(); map.panBy([0, -step]); return; }
+      if ((allowArrows && e.key === 'ArrowDown') || e.key === 's' || e.key === 'S') { e.preventDefault(); map.panBy([0, step]); return; }
+      if ((allowArrows && e.key === 'ArrowLeft') || e.key === 'a' || e.key === 'A') { e.preventDefault(); map.panBy([-step, 0]); return; }
+      if ((allowArrows && e.key === 'ArrowRight') || e.key === 'd' || e.key === 'D') { e.preventDefault(); map.panBy([step, 0]); return; }
 
       // M: distance calculator pencil tool
       if (e.key === 'm' || e.key === 'M') {

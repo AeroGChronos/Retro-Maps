@@ -198,7 +198,7 @@
   /* ---------------- full-screen zoomable viewer ---------------- */
   let vmap = null, vCur = null, vUrl = null;
   const VIEW_MAX = 4096;
-  function updVSave(s) { if (vCur && s.id === vCur.id) { const dl = ST.isDownloaded(s.id); $('#vSave').textContent = dl ? '✓ Saved' : '⬇ Save'; $('#vSave').classList.toggle('ok', dl); } }
+  function updVSave(s) { if (vCur && s.id === vCur.id) { const dl = ST.isDownloaded(s.id), b = $('#vSave'); b.innerHTML = (dl ? '✓' : '⬇') + '<span class="lbl-mob-hide"> ' + (dl ? 'Saved' : 'Save') + '</span>'; b.title = dl ? 'Saved offline (tap to manage)' : 'Save this sheet for offline use'; b.setAttribute('aria-label', dl ? 'Saved offline' : 'Save this sheet for offline use'); b.classList.toggle('ok', dl); } }
   // Leaflet keeps finished tiles as <img> elements; blank them before removing the map so the web view can drop the decoded pixels.
   function dropViewer() { if (!vmap) return; vmap.getContainer().querySelectorAll('img').forEach(i => { i.removeAttribute('src'); });
     vmap.getContainer().querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt').forEach(c => { c.width = 0; c.height = 0; }); vmap.remove(); vmap = null; }
@@ -357,8 +357,9 @@
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.toggle('hidden', !canOverlay(s)); $('#ovBar').classList.add('hidden');
+    const xh = $('#xhair'); if (xh) xh.classList.remove('hidden');
     const mine = {dead: false}; let unCtrl = null;
-    cleanup = () => { mine.dead = true; if (unCtrl) { unCtrl(); unCtrl = null; } clearViewerTools(); dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
+    cleanup = () => { mine.dead = true; if (unCtrl) { unCtrl(); unCtrl = null; } clearViewerTools(); dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; const x = $('#xhair'); if (x) x.classList.add('hidden'); $('#viewer').classList.add('hidden'); };
     if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
     try { url = await sheetUrl(s, VIEW_MAX); }
@@ -627,7 +628,7 @@
     const s = D.byId[parts[1]]; if (!canOverlay(s)) return go(s ? '#/sheet/' + enc(s.id) : '#/maps');
     page('<div class="empty">Opening…</div>');
     const V = $('#viewer'); V.classList.remove('hidden'); V.classList.add('ov');
-    $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name} — over the modern map`; $('#vMsg').textContent = 'Loading…';
+    $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.add('hidden'); $('#ovBar').classList.remove('hidden'); ovs.pin = 0; ovs.pend = null; ovs.cn = null; ovs.margin = false;
     const mine = {dead: false};
     kickRestore = null; kickGuard = () => mine.dead;

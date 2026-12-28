@@ -384,27 +384,33 @@ body[data-input=touch] .vdpad,body[data-input=pen] .vdpad{grid-template-columns:
 /* Ctrl-drag cursor hint on desktop */
 #vMap.ctrl-select{cursor:crosshair}
 
-/* v25: viewer header actions stay grouped so narrow phones can put them on their own row */
+/* v26: compact single-row viewer header & toolbars on mobile (icons + accessible labels/tooltips) */
 .vActs{display:flex;align-items:center;gap:6px;flex:none}
-.vHead .chip .lbl-short{display:none}
+.lbl-mob-show{display:none}
 .vHead h2{min-width:0}
 @media (max-width:600px){
-  .vHead{flex-wrap:wrap;row-gap:4px;padding:4px 6px 6px}
-  .vHead h2{flex:1 1 0;min-width:0;font-size:15px;line-height:1.25;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  .vActs{flex:1 0 100%;width:100%;justify-content:stretch;gap:5px;flex-wrap:nowrap}
-  .vActs .chip{flex:1 1 auto;padding:6px 8px;font-size:13px;text-align:center}
-  #vOv .lbl-long{display:none}
-  #vOv .lbl-short{display:inline}
-  .ovbar.compact{flex-wrap:wrap;overflow-x:visible;overflow-y:visible;row-gap:4px}
-  .ovbar.compact .ov-era{max-width:min(150px,42vw)}
+  .lbl-mob-hide{display:none}
+  .lbl-mob-show{display:inline}
+  .vHead{flex-wrap:nowrap;gap:4px;padding:3px 6px;min-height:42px}
+  .vHead .ib{width:34px;height:36px;font-size:26px;flex:none}
+  .vHead h2{flex:1 1 0;min-width:0;font-size:14px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .vActs{flex:none;gap:4px;flex-wrap:nowrap}
+  .vActs .chip,body[data-input=touch] .vActs .chip,body[data-input=pen] .vActs .chip{min-height:36px;padding:4px 8px;font-size:12.5px;line-height:1.2;white-space:nowrap;flex:none}
+  .ovbar.compact{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:4px;padding:3px 5px}
+  .ovbar.compact .chip,body[data-input=touch] .ovbar.compact .chip,body[data-input=pen] .ovbar.compact .chip{min-height:34px;padding:3px 8px;font-size:12.5px;white-space:nowrap}
+  .ovbar.compact .ov-era,body[data-input=touch] .ovbar.compact .ov-era,body[data-input=pen] .ovbar.compact .ov-era{max-width:118px;min-height:34px;padding:2px 4px;font-size:12px}
+  .ovbar.compact input[type=range],body[data-input=touch] .ovbar.compact input[type=range],body[data-input=pen] .ovbar.compact input[type=range]{width:56px;height:34px}
   .vdpad{grid-template-columns:repeat(3,30px);grid-template-rows:repeat(3,30px);padding:3px;right:6px;bottom:calc(36px + var(--safe-bot))}
   body[data-input=touch] .vdpad,body[data-input=pen] .vdpad{grid-template-columns:repeat(3,32px);grid-template-rows:repeat(3,32px)}
   #viewer.ov .vdpad{bottom:calc(148px + var(--safe-bot))}
 }
 @media (max-width:380px){
-  .vActs{gap:4px}
-  .vActs .chip{padding:6px 3px;font-size:12.5px}
-}
-@media (max-width:380px){
-  body[data-input=touch] .vActs .chip,body[data-input=pen] .vActs .chip{padding:6px 6px;font-size:12.5px}
+  .vHead{gap:3px;padding:3px 4px}
+  .vHead .ib{width:30px}
+  .vActs{gap:3px}
+  .vActs .chip,body[data-input=touch] .vActs .chip,body[data-input=pen] .vActs .chip{padding:4px 7px;font-size:12px}
+  .ovbar.compact{gap:3px;padding:3px 4px}
+  .ovbar.compact .chip,body[data-input=touch] .ovbar.compact .chip,body[data-input=pen] .ovbar.compact .chip{padding:3px 7px;font-size:12px}
+  .ovbar.compact .ov-era,body[data-input=touch] .ovbar.compact .ov-era,body[data-input=pen] .ovbar.compact .ov-era{max-width:106px}
+  .ovbar.compact input[type=range],body[data-input=touch] .ovbar.compact input[type=range],body[data-input=pen] .ovbar.compact input[type=range]{width:48px}
 }
