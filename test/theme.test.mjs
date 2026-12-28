@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { ok, done } from './_t.mjs';
 const eq = (m, a, b) => ok(m, a === b, a === b ? '' : a + ' !== ' + b);
 const THEME_IDS = ['aero-bright', 'aero-dark', 'hc-bright', 'hc-dark', 'material-you'];
+const DESKTOP_IDS = ['aero-bright', 'aero-dark', 'hc-bright', 'hc-dark', 'system'];
 
 function makeEnv(opts = {}) {
   const store = new Map(Object.entries(opts.storage || {}));
@@ -35,6 +36,7 @@ function makeEnv(opts = {}) {
       addEventListener() {},
     }),
     console,
+    navigator: { userAgent: opts.android ? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36' },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -44,9 +46,12 @@ function makeEnv(opts = {}) {
 
 // 1. Exactly the 5 themes; the old "default" is gone
 {
-  const { T } = makeEnv();
+  const { T } = makeEnv({ android: true });
   const ids = T.THEMES.map(t => t.id);
-  eq('exposes the 5 themes (old default removed)', ids.join(','), THEME_IDS.join(','));
+  eq('Android exposes the 5 themes incl. Material You (old default removed)', ids.join(','), THEME_IDS.join(','));
+  const dt = makeEnv().T;
+  eq('desktop exposes the 5 themes with System instead of Material You', dt.THEMES.map(t => t.id).join(','), DESKTOP_IDS.join(','));
+  ok('desktop picker labels System, not Material You', dt.THEMES.some(t => t.label === 'System') && !dt.THEMES.some(t => /Material You/.test(t.label)));
   eq('default theme is Frutiger Aero Bright', T.DEFAULT_THEME, 'aero-bright');
   ok('isValid accepts known themes and rejects removed/unknown', T.isValid('aero-dark') && !T.isValid('default') && !T.isValid('neon-pink') && !T.isValid(null));
   ok('theme.js loads in <head> and applies the theme itself', T.get() === 'aero-bright');
@@ -100,7 +105,7 @@ function makeEnv(opts = {}) {
 
 // 4. Material You Android 12+ Monet token injection & cleanup
 {
-  const { T, root, props } = makeEnv();
+  const { T, root, props } = makeEnv({ android: true });
   const fakePlugin = {
     async getColors() {
       return {
@@ -137,7 +142,7 @@ function makeEnv(opts = {}) {
 
 // 5. Material You fallback on Android < 12 / desktop -> Frutiger Aero Bright/Dark by system setting
 {
-  const { T, root, props, store, getMeta } = makeEnv({ prefersDark: true });
+  const { T, root, props, store, getMeta } = makeEnv({ prefersDark: true, android: true });
   const unsupportedPlugin = { async getColors() { return { supported: false, isDark: true }; } };
   const res = await T.apply('material-you', { plugin: unsupportedPlugin });
   ok('Material You fallback reports supported=false cleanly', !res.monet.supported && !res.monet.applied);
@@ -149,13 +154,13 @@ function makeEnv(opts = {}) {
   eq('no inline Monet vars injected on fallback', props.size, 0);
 }
 {
-  const { T, root, getMeta } = makeEnv({ prefersDark: false });
-  await T.apply('material-you'); // no plugin at all (desktop / web)
+  const { T, root, getMeta } = makeEnv({ prefersDark: false, android: true });
+  await T.apply('material-you'); // no plugin at all (Android < 12)
   eq('fallback renders Frutiger Aero Bright on a light system', root.dataset.theme, 'aero-bright');
   eq('fallback meta theme-color is aero bright', getMeta(), '#0b6fb8');
 }
 {
-  const { T, root } = makeEnv({ prefersDark: true });
+  const { T, root } = makeEnv({ prefersDark: true, android: true });
   const failing = { async getColors() { throw new Error('boom'); } };
   await T.apply('material-you', { plugin: failing });
   eq('plugin error falls back to Frutiger Aero Dark', root.dataset.theme, 'aero-dark');
@@ -164,9 +169,11 @@ function makeEnv(opts = {}) {
 // 6. Static checks: index.html first paint, CSS palettes, no stray old-palette chrome, Android plugin
 {
   const css = fs.readFileSync('www/css/app.css', 'utf8');
-  for (const id of THEME_IDS) ok('app.css defines [data-theme=' + id + ']', css.includes('[data-theme="' + id + '"]'));
+  for (const id of THEME_IDS.concat(['system'])) ok('app.css defines [data-theme=' + id + ']', css.includes('[data-theme="' + id + '"]'));
   ok('app.css has no [data-theme="default"] rule', !css.includes('[data-theme="default"]'));
-  ok('app.css no longer follows the system dark mode for an old default palette', !/prefers-color-scheme:\s*dark/.test(css));
+  const cssNoSystem = css.replace(/@media \(prefers-color-scheme: dark\)\{\s*:root\[data-theme="system"\]\{[\s\S]*?\}\s*\}/, '');
+  ok('app.css no longer follows the system dark mode for an old default palette (only the desktop System theme does)', !/prefers-color-scheme:\s*dark/.test(cssNoSystem) && cssNoSystem.length < css.length);
+  ok('app.css System theme uses the OS accent color where supported', /@supports \(color: AccentColor\)\{\s*:root\[data-theme="system"\]/.test(css));
 
   const html = fs.readFileSync('www/index.html', 'utf8');
   ok('index.html starts with data-theme="aero-bright"', /<html[^>]*\sdata-theme="aero-bright"/.test(html));
@@ -198,7 +205,7 @@ function makeEnv(opts = {}) {
     ['#viewer', '--viewer-bg'], ['#vMap', '--viewer-bg'], ['.leaflet-container', '--map-bg'], ['#loc', '--map-bg'], ['.vHead', '--top-bg']]) {
     ok(sel + ' background uses var(' + v + ')', rule(sel).includes('background:var(' + v + ')'), rule(sel));
   }
-  for (const id of THEME_IDS) {
+  for (const id of THEME_IDS.concat(['system'])) {
     const block = new RegExp(':root\\[data-theme="' + id + '"\\]\\{([^}]*)\\}').exec(css);
     ok(id + ' defines --input-bg and chrome tokens', !!block && ['--input-bg', '--map-bg', '--viewer-bg', '--toast-bg', '--bar-bg'].every(v => block[1].includes(v + ':')));
   }
@@ -231,6 +238,40 @@ function makeEnv(opts = {}) {
   ok('floating suggestion dropdown (#qDrop) is removed: places are listed in the search body',
     !htmlAll.includes('qDrop') && !cssAll.includes('.q-drop') && !cssAll.includes('.q-sug') && !appJs.includes('qDrop') && !appJs.includes('sSug'));
   ok('search body keeps the confirmation card and badge pill styling', cssAll.includes('.confirm-card{') && cssAll.includes('.badge{'));
+}
+
+
+// 7. Desktop "System" theme: follows prefers-color-scheme; saved Material You on desktop maps to System; Android keeps Material You
+{
+  const { T, root, store, getMeta } = makeEnv({ prefersDark: true });
+  const res = await T.apply('system');
+  eq('desktop System choice is system', res.theme, 'system');
+  eq('desktop System sets data-theme system (CSS follows prefers-color-scheme)', root.dataset.theme, 'system');
+  eq('desktop System reports dark color scheme on a dark OS', root.dataset.colorScheme, 'dark');
+  eq('desktop System persists system', store.get('rim.theme'), 'system');
+  eq('desktop System meta color follows dark OS', getMeta(), '#0a2238');
+}
+{
+  const { T, root } = makeEnv({ prefersDark: false });
+  await T.apply('system');
+  eq('desktop System reports light color scheme on a light OS', root.dataset.colorScheme, 'light');
+}
+{
+  const { T, store } = makeEnv({ storage: { 'rim.theme': 'material-you' } });
+  eq('desktop: saved material-you is read back as system', T.getSaved(), 'system');
+  eq('desktop: saved material-you is initialised as system', T.init(), 'system');
+  eq('desktop: reading does not need to rewrite storage', store.get('rim.theme'), 'material-you');
+  const a = await T.apply('material-you');
+  eq('desktop: applying material-you yields system', a.theme, 'system');
+}
+{
+  const { T } = makeEnv({ android: true, storage: { 'rim.theme': 'material-you' } });
+  eq('Android: saved material-you stays material-you', T.getSaved(), 'material-you');
+  eq('Android: system maps to material-you', T.normalize('system'), 'material-you');
+}
+{
+  const { T } = makeEnv();
+  eq('desktop default is still Frutiger Aero Bright', T.init(), 'aero-bright');
 }
 
 done();

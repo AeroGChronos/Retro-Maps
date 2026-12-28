@@ -647,6 +647,13 @@ fn restore_geometry(w: &tauri::WebviewWindow, saved: Option<policy::Geometry>, f
 }
 
 fn main() {
+    // Linux: WebKitGTK's DMABUF renderer crashes at startup on some GPU/driver setups (e.g. NVIDIA).
+    // Disable it unless the user set the variable themselves. Must run before GTK/WebKit initialise;
+    // edition 2021 keeps set_var safe, and nothing else runs in this process yet.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     if let Some(models_dir) = std::env::var_os("RIM_OCR_WORKER_MODELS_DIR") {
         ocr_engine::run_worker_loop(&PathBuf::from(models_dir));
         return;

@@ -11,7 +11,21 @@
     {id: 'hc-dark', label: 'High Contrast · Dark', group: 'Accessibility', desc: 'Pure black surfaces, white ink, high-visibility accents.'},
     {id: 'material-you', label: 'Material You', group: 'System', desc: 'Blends with your phone wallpaper colors on Android 12+ (falls back to Frutiger Aero on older Android and desktop).'},
   ]);
-  const VALID = new Set(THEMES.map(t => t.id));
+  // v28: desktop (and the web app) offer "System" instead of Android's Material You.
+  const SYSTEM_THEME = Object.freeze({id: 'system', label: 'System', group: 'System', desc: 'Follows your Windows or Linux light or dark mode and the system accent color.'});
+  // Android keeps Material You: the Android app (Capacitor) or any Android browser.
+  function isAndroid() {
+    try {
+      const Cap = G.Capacitor;
+      if (Cap && typeof Cap.getPlatform === 'function' && Cap.getPlatform() === 'android') return true;
+      if (G.RIM_DESKTOP) return false;
+      return /Android/i.test((G.navigator && G.navigator.userAgent) || '');
+    } catch (_) { return false; }
+  }
+  const ANDROID = isAndroid();
+  // Themes offered in the Appearance & Theme picker on this platform.
+  const CHOICES = Object.freeze(THEMES.map(t => (!ANDROID && t.id === 'material-you') ? SYSTEM_THEME : t));
+  const VALID = new Set(THEMES.map(t => t.id).concat(['system']));
   const DEFAULT_THEME = 'aero-bright';
   // Saved ids from the earlier Phase 1 build that no longer exist -> migrate to the new default.
   const LEGACY = Object.freeze({default: DEFAULT_THEME});
@@ -35,6 +49,9 @@
   // Maps any stored/requested id to a theme that exists: legacy ids migrate, unknown/unset -> default.
   function normalize(id) {
     if (isLegacy(id)) return LEGACY[id];
+    // Backwards compatibility: a saved Material You choice on desktop becomes System (and System on Android becomes Material You).
+    if (id === 'material-you' && !ANDROID) return 'system';
+    if (id === 'system' && ANDROID) return 'material-you';
     return isValid(id) ? id : DEFAULT_THEME;
   }
 
@@ -169,10 +186,14 @@
       root.dataset.theme = next;
       clearMonetVars(root);
       const dark = prefersDark();
-      root.dataset.colorScheme = (next === 'aero-dark' || next === 'hc-dark' || (next === 'material-you' && dark)) ? 'dark' : 'light';
+      root.dataset.colorScheme = (next === 'aero-dark' || next === 'hc-dark' || ((next === 'material-you' || next === 'system') && dark)) ? 'dark' : 'light';
     }
     monetStatus = {supported: false, applied: false, isDark: false};
     let metaColor = META_COLORS[next] || META_COLORS[DEFAULT_THEME];
+    if (next === 'system') {
+      // Palette comes from CSS: prefers-color-scheme picks light/dark, AccentColor tints the accents where supported.
+      metaColor = META_COLORS[prefersDark() ? 'aero-dark' : 'aero-bright'];
+    }
     if (next === 'material-you') {
       metaColor = materialYouFallback(root);
       const plugin = (opts && opts.plugin) || getMaterialYouPlugin();
@@ -203,7 +224,7 @@
       started = true;
       try {
         const mq = G.matchMedia('(prefers-color-scheme: dark)');
-        const onChange = () => { if (current === 'material-you') apply('material-you', {persist: false}); };
+        const onChange = () => { if (current === 'material-you' || current === 'system') apply(current, {persist: false}); };
         if (mq.addEventListener) mq.addEventListener('change', onChange);
       } catch (_) {}
     }
@@ -211,7 +232,9 @@
   }
 
   G.RIM_THEME = Object.freeze({
-    THEMES,
+    THEMES: CHOICES,
+    ALL_THEMES: THEMES,
+    isAndroid: () => ANDROID,
     STORAGE_KEY,
     DEFAULT_THEME,
     isValid,

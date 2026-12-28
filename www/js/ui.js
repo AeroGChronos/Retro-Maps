@@ -22,7 +22,7 @@
   const W = {side: LS.get('rim.paneL', 380), wiki: LS.get('rim.paneR', 380)};
   const applyW = () => { const vw = G.innerWidth; W.side = Math.max(260, Math.min(W.side, vw * 0.45)); W.wiki = Math.max(260, Math.min(W.wiki, vw * 0.4));
     body.style.setProperty('--sideW', W.side + 'px'); body.style.setProperty('--wikiW', W.wiki + 'px'); };
-  const setWide = () => { const on = mqWide.matches; applyW(); if (body.classList.contains('wide') === on) return; body.classList.toggle('wide', on); const r = RIM(); if (r) r.route(); };
+  const setWide = () => { const on = mqWide.matches; applyW(); if (body.classList.contains('wide') === on) return; body.classList.toggle('wide', on); const r = RIM(); if (r) (r.layoutChanged || r.route)(); };
   body.classList.toggle('wide', mqWide.matches); applyW();
   onMq(mqWide, setWide);
   G.addEventListener('resize', applyW);

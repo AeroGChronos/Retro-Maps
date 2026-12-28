@@ -47,14 +47,38 @@
   const TABS = {maps: 'maps', src: 'maps', series: 'maps', block: 'maps', sheetno: 'maps', places: 'places', stations: 'stations', index: 'index', saved: 'saved', about: 'about'};
   const ROOTS = new Set(['maps', 'places', 'stations', 'index', 'saved', 'about', 'search']);
   let lastHash = null;
+  // Last list route shown (wide: in #side; narrow: in #screen). A wide window showing a detail route keeps this list in #side.
+  let lastListHash = '#/maps';
+  const decodeParts = path => path.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+  const views = parts => ({maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, overlay: vOverlay, place: vPlace, at: vAt,
+      places: null, stations: null, index: vIndex, search: vSearch, saved: vSaved, about: vAbout});
+  // Render the remembered list route into #side without touching #screen, the viewer or the Wikipedia pane.
+  function fillSide() {
+    const side = $('#side');
+    if (listCleanup) { try { listCleanup(); } catch (e) {} listCleanup = null; }
+    const h = (lastListHash || '#/maps').slice(1);
+    const [path, qs] = h.split('?'); const parts = decodeParts(path); const q = new URLSearchParams(qs || '');
+    let r = parts[0] || 'maps'; if (DETAIL.has(r)) { r = 'maps'; parts.length = 0; }
+    const prevPane = paneId, prevCleanup = cleanup;
+    paneId = 'side'; cleanup = null;
+    try {
+      if (r === 'places') vPlaces(parts, q, ['town'], 'places', 'Places');
+      else if (r === 'stations') vPlaces(parts, q, ['station', 'historic'], 'stations', 'Stations');
+      else (views(parts)[r] || vMaps)(parts, q);
+    } catch (e) { console.error(e); side.innerHTML = ''; }
+    listCleanup = cleanup; cleanup = prevCleanup; paneId = prevPane;
+    if (scrollMem[h] != null) side.scrollTop = scrollMem[h];
+  }
+  const sideEmpty = () => !$('#side').firstElementChild;
   function route() {
     if (!D) return;
     if (lastHash != null) scrollMem[lastHash] = scr().scrollTop;
     if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
     const h = (location.hash || '#/maps').slice(1);
-    const [path, qs] = h.split('?'); const parts = path.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+    const [path, qs] = h.split('?'); const parts = decodeParts(path);
     const q = new URLSearchParams(qs || ''); const r = parts[0] || 'maps';
     const wide = document.body.classList.contains('wide'), isList = wide && !DETAIL.has(r);
+    if (!DETAIL.has(r)) lastListHash = '#' + h;
     if (listCleanup && (isList || !wide)) { try { listCleanup(); } catch (e) {} listCleanup = null; }
     if (!wide) $('#side').innerHTML = '';
     paneId = isList ? 'side' : 'screen';
@@ -70,10 +94,27 @@
     try { V(parts, q); } catch (e) { console.error(e); page(`<div class="empty">Something went wrong: ${esc(e.message)}</div>`); }
     if (scrollMem[h] != null) scr().scrollTop = scrollMem[h];
     if (isList) { listCleanup = cleanup; cleanup = null; }
+    // Wide window on a detail route whose list pane was emptied (e.g. the window was narrowed and widened again): restore the last list.
+    if (wide && !isList && sideEmpty()) fillSide();
     lastHash = h; document.body.dataset.pane = paneId;
     document.body.dataset.route = r; document.body.dataset.at = location.hash; document.body.dataset.ready = '1';
   }
   window.addEventListener('hashchange', route);
+  // Called by ui.js when the window crosses the wide/narrow breakpoint.
+  // An open sheet viewer (view/overlay) is kept as it is (zoom, selection, overlay state); only #side is cleared or refilled.
+  // Other routes re-render, which also moves Wikipedia between the page and the right pane on place pages.
+  function layoutChanged() {
+    if (!D) return;
+    const wide = document.body.classList.contains('wide'), r = document.body.dataset.route;
+    const viewerOpen = (r === 'view' || r === 'overlay') && !$('#viewer').classList.contains('hidden');
+    if (viewerOpen) {
+      if (wide) { if (sideEmpty()) fillSide(); }
+      else { if (listCleanup) { try { listCleanup(); } catch (e) {} listCleanup = null; } $('#side').innerHTML = ''; }
+      window.dispatchEvent(new Event('resize'));
+      return;
+    }
+    route();
+  }
   const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-href]'); if (!el || e.target.closest('a[href]:not([data-href])')) return;
@@ -1627,7 +1668,7 @@
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);
     WIKI = window.RIM_WIKI.create({cache: ST.wikiCache, online: () => state.online});
-    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, inspect: () => inspectApi, measure: () => measureApi, fitSheet: () => fitSheetFn && fitSheetFn(), switchNeighbor, toggleHelp: toggleHelpPanel, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
+    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, layoutChanged, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, inspect: () => inspectApi, measure: () => measureApi, fitSheet: () => fitSheetFn && fitSheetFn(), switchNeighbor, toggleHelp: toggleHelpPanel, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
     route();
   }
   boot().catch(e => { console.error(e); page(`<div class="empty">Failed to load the catalogue: ${esc(ST.errText(e))}</div>`); });

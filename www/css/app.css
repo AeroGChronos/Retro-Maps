@@ -139,6 +139,16 @@ body.wide #toast{left:calc(50% + var(--sideW,380px) / 2)}
 body.wide #tabs{height:calc(48px + var(--safe-bot))}
 body.wide #screen,body.wide #side{bottom:calc(48px + var(--safe-bot))}
 body.wide #side,body.wide .split,body.wide #wikiPane,body.wide #viewer{bottom:calc(48px + var(--safe-bot))}
+/* v28: desktop navigation moves from the bottom bar to a compact row at the top of the left sidebar,
+   so the map, details and Wikipedia panes run all the way to the bottom edge. Narrow windows keep the bottom bar. */
+body.wide{--sideTabsH:46px}
+body.wide #tabs{left:0;right:auto;top:calc(56px + var(--safe-top));bottom:auto;width:var(--sideW,380px);height:var(--sideTabsH);padding:0;border-top:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line)}
+body.wide #tabs a{flex:1 1 0;min-width:0;gap:1px;padding:2px 0;font-size:11px;letter-spacing:0;line-height:1.15;white-space:nowrap;overflow:hidden}
+body.wide #tabs a i{font-size:16px}
+body.wide #side{top:calc(56px + var(--safe-top) + var(--sideTabsH));bottom:0}
+body.wide #screen,body.wide #wikiPane,body.wide .split,body.wide #viewer{bottom:0}
+body.wide #toast{bottom:calc(18px + var(--safe-bot))}
+/* Even at the minimum sidebar width (260 px) the six labels fit on one row at 11 px ("Stations" is ~42 px of ~43 px). */
 body.wide #loc{height:300px}
 /* ---- 1.3.2: street base map, flicker, coordinates, finds, Google Earth, GPS ---- */
 .ovbar.tools{background:var(--bar-bg)}
@@ -245,6 +255,35 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 }
 :root[data-theme="material-you"] body{font-family:system-ui,-apple-system,"Roboto",sans-serif}
 
+/* v28: "System" (desktop: Windows / Linux) replaces Material You outside Android.
+   Light and dark follow the OS setting (prefers-color-scheme) with the Frutiger Aero Bright / Dark palettes as clean fallbacks;
+   where the engine supports the CSS system color AccentColor, accents follow the OS accent. */
+:root[data-theme="system"]{
+  color-scheme:light;
+  --paper:#eaf5ff;--paper2:#d6ecff;--paper3:#f7fbff;--ink:#0f2538;--sepia:#0b6fb8;--red:#c4302b;--brass:#0ea5a0;--green:#198754;--line:#a8d4f5;--mute:#3c5b75;
+  --top-bg:linear-gradient(180deg,#2fa4e7 0%,#0b73c2 52%,#085ca3 100%);--top-ink:#ffffff;
+  --tab-bg:linear-gradient(180deg,#1a82cf 0%,#0a5ea3 100%);--tab-ink:#d7eeff;--tab-on-bg:linear-gradient(180deg,#3bc0ff 0%,#1489dc 100%);--tab-on-ink:#ffffff;
+  --card-bg:rgba(255,255,255,.78);--card-shadow:0 4px 16px rgba(11,111,184,.12),inset 0 1px 0 rgba(255,255,255,.9);--card-blur:blur(12px);
+  --chip-bg:linear-gradient(180deg,#ffffff,#dff1ff);--chip-ink:#0f2538;
+  --input-bg:rgba(255,255,255,.92);--input-border:#7ec3f2;--focus-ring:#0b6fb8;
+  --map-bg:#d6ecff;--viewer-bg:#062a4a;--toast-bg:#085ca3ee;--toast-ink:#ffffff;--bar-bg:#0a5ea3;--bar-ink:#ffffff;
+}
+@media (prefers-color-scheme: dark){
+  :root[data-theme="system"]{
+    color-scheme:dark;
+    --paper:#091726;--paper2:#10273e;--paper3:#122b44;--ink:#eaf5ff;--sepia:#2ea8e6;--red:#ff6b6b;--brass:#38bdf8;--green:#34d399;--line:#234b70;--mute:#9bc0df;
+    --top-bg:linear-gradient(180deg,#163d61 0%,#0c2640 55%,#091d33 100%);--top-ink:#eaf5ff;
+    --tab-bg:linear-gradient(180deg,#102c47 0%,#091d33 100%);--tab-ink:#8eb9dc;--tab-on-bg:linear-gradient(180deg,#1e6ea8 0%,#124a78 100%);--tab-on-ink:#ffffff;
+    --card-bg:rgba(16,39,62,.78);--card-shadow:0 6px 20px rgba(0,0,0,.38),inset 0 1px 0 rgba(160,225,255,.22);--card-blur:blur(12px);
+    --chip-bg:linear-gradient(180deg,#183a5c,#102841);--chip-ink:#eaf5ff;
+    --input-bg:rgba(9,23,38,.88);--input-border:#38bdf8;--focus-ring:#38bdf8;
+    --map-bg:#0b1e33;--viewer-bg:#050e19;--toast-bg:#124a78ee;--toast-ink:#ffffff;--bar-bg:#091d33;--bar-ink:#eaf5ff;
+  }
+}
+@supports (color: AccentColor){
+  :root[data-theme="system"]{--sepia:AccentColor;--focus-ring:AccentColor;--brass:AccentColor}
+}
+
 /* Theme picker grid */
 .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin:8px 0}
 .theme-opt{text-align:left;padding:10px;border-radius:10px;border:1.5px solid var(--line);background:var(--card-bg);color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:3px}
@@ -300,7 +339,11 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .ovmenu .chip:disabled{opacity:.45;cursor:default}
 
 /* 2.0.0-beta: Localized Inspect (spot/area text & image cue recognition) */
-.inspect-panel{max-width:440px;max-height:74vh;overflow:auto}
+/* v28: the selection panel is capped by the map pane it sits in (#vMap), not by the window height: 74vh could run past
+   the bottom of #vMap, where overflow:hidden cut it off (under the desktop bottom bar, or behind the narrow bottom tabs). */
+.inspect-panel{max-width:440px;max-height:calc(100% - 20px);overflow:auto}
+.panel{max-height:calc(100% - 20px)}
+body:not(.wide) #viewer .panel{max-height:calc(100% - 20px - var(--safe-bot))}
 .inspect-crop-wrap{display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:8px;border-radius:10px;background:var(--paper2);border:1px solid var(--line)}
 .inspect-crop-wrap img{max-width:130px;max-height:96px;border-radius:6px;border:1px solid var(--line);background:var(--paper3);flex:none}
 .inspect-box{position:absolute;z-index:855;border:2px dashed var(--red);background:color-mix(in srgb,var(--sepia) 18%,transparent);pointer-events:none}
