@@ -177,9 +177,6 @@ final class PpOcrEngine implements Closeable {
 
                     JSONObject line = new JSONObject();
                     line.put("text", dec.text);
-                    line.put("normalized_text", norm);
-                    line.put("variant_key", norm);
-                    line.put("phonetic_key", phoneticKey(norm));
                     JSONArray boxArr = new JSONArray();
                     boxArr.put(offsetX + b.x0);
                     boxArr.put(offsetY + b.y0);
@@ -341,30 +338,6 @@ final class PpOcrEngine implements Closeable {
             }
         }
         return out.toString().trim();
-    }
-
-    static String phoneticKey(String norm) {
-        StringBuilder out = new StringBuilder(norm.length());
-        char prev = 0;
-        for (int i = 0; i < norm.length(); i++) {
-            char ch = norm.charAt(i);
-            char mapped;
-            switch (ch) {
-                case 'a': case 'e': case 'i': case 'o': case 'u': case 'y': case 'h': case 'w': case ' ':
-                    continue;
-                case 'p': case 'f': case 'v': mapped = 'b'; break;
-                case 'c': case 'k': case 'q': case 'x': mapped = 'g'; break;
-                case 't': mapped = 'd'; break;
-                case 'z': mapped = 's'; break;
-                case 'n': mapped = 'm'; break;
-                default: mapped = ch; break;
-            }
-            if (mapped != prev) {
-                out.append(mapped);
-                prev = mapped;
-            }
-        }
-        return out.toString();
     }
 
     @Override

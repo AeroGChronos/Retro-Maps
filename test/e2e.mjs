@@ -712,16 +712,13 @@ sys.stdout.buffer.write(buf.getvalue())
   // Pan/zoom so bottom-right YELLOW (650, 480) is directly under center crosshair (far from top-left RED!)
   await vp.evaluate(() => RIM.map().setView([-480, 650], 0.5, { animate: false }));
   await settle(vp, 400);
-  await vp.tap('#vInspect'); await settle(vp, 250);
-  ok('v20 plain viewer: crosshair is visible when Inspect opens', await vp.evaluate(() => !document.querySelector('#xhair').classList.contains('hidden')));
-  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
-  const plainXhairRgb = await avgCropRgb();
-  ok('v20 plain viewer: Read under crosshair crops exact YELLOW quadrant under crosshair (not top-left RED)', isYellow(plainXhairRgb), JSON.stringify(plainXhairRgb));
+  ok('plain viewer: single center crosshair stays visible', await vp.evaluate(() => !document.querySelector('#xhair').classList.contains('hidden')));
+  ok('plain viewer: removed crosshair-read and mode buttons are gone', await vp.evaluate(() => !document.querySelector('#insCrosshairBtn') && !document.querySelector('#insModeArea')));
 
-  // Real touch drag in plain viewer over top-right GREEN (600, 150)
+  // Real touch drag in plain viewer over top-right GREEN (600, 150). Select starts drag-and-select directly.
   await vp.evaluate(() => RIM.map().setView([-150, 600], 0.5, { animate: false }));
   await settle(vp, 300);
-  await vp.tap('#insModeArea'); await settle(vp, 250);
+  await vp.tap('#vInspect'); await settle(vp, 250);
   const mb1 = await vp.locator('#vMap').boundingBox();
   await touchDrag(mb1.x + mb1.width * 0.35, mb1.y + mb1.height * 0.42, mb1.x + mb1.width * 0.65, mb1.y + mb1.height * 0.58);
   const plainDragRgb = await avgCropRgb();
@@ -735,11 +732,6 @@ sys.stdout.buffer.write(buf.getvalue())
   // Pan/zoom so bottom-right YELLOW (700, 500) is directly under center crosshair
   await vp.evaluate(() => { const g = RIM.overlay().geo(); const ll = g.toLatLng(680, 490); RIM.map().setView(ll, 11, { animate: false }); });
   await settle(vp, 500);
-  await vp.tap('#vInspect'); await settle(vp, 250);
-  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
-  const ovXhairRgb = await avgCropRgb();
-  ok('v20 overlay viewer: Read under crosshair crops exact YELLOW quadrant under crosshair (not top-left RED)', isYellow(ovXhairRgb), JSON.stringify(ovXhairRgb));
-
   // Add 2 alignment pins that rotate/shift the sheet, then pan to bottom-left BLUE (150, 480)
   await vp.evaluate(() => {
     const id = RIM.current().id;
@@ -759,13 +751,8 @@ sys.stdout.buffer.write(buf.getvalue())
   await settle(vp, 1200);
   await vp.evaluate(() => { const g = RIM.overlay().geo(); const ll = g.toLatLng(160, 480); RIM.map().setView(ll, 11, { animate: false }); });
   await settle(vp, 500);
+  // Real touch drag in rotated overlay viewer over BLUE quadrant. Select starts drag-and-select directly.
   await vp.tap('#vInspect'); await settle(vp, 250);
-  await vp.tap('#insCrosshairBtn'); await settle(vp, 350);
-  const ovRotRgb = await avgCropRgb();
-  ok('v20 overlay viewer (rotated + aligned): Read under crosshair still crops exact BLUE quadrant', isBlue(ovRotRgb), JSON.stringify(ovRotRgb));
-
-  // Real touch drag in rotated overlay viewer over BLUE quadrant
-  await vp.tap('#insModeArea'); await settle(vp, 250);
   const mb2 = await vp.locator('#vMap').boundingBox();
   await touchDrag(mb2.x + mb2.width * 0.38, mb2.y + mb2.height * 0.44, mb2.x + mb2.width * 0.62, mb2.y + mb2.height * 0.56);
   const ovDragRgb = await avgCropRgb();
@@ -804,8 +791,8 @@ sys.stdout.buffer.write(buf.getvalue())
     await hp.evaluate(i => { location.hash = '#/place/' + i; }, i); await settle(hp, 500);
     const b = await readBtns('#screen');
     const w = want(name);
-    ok('v21 place page ' + name + ': three site-search buttons with exact encoded URLs',
-      b.length === 3 && b.every((x, k) => x.href === w[k]) && /India Rail Info/.test(b[0].t) && /IRFCA/.test(b[1].t) && /Internet Archive/.test(b[2].t),
+    ok('v21 place page ' + name + ': India Rail Info and Web search buttons, no IRFCA or Internet Archive',
+      b.length === 2 && b[0].href === w[0] && /India Rail Info/.test(b[0].t) && /Web search/.test(b[1].t) && /duckduckgo\.com/.test(b[1].href) && !/irfca|archive\.org/.test(b.map(x => x.href).join(' ')),
       JSON.stringify(b));
     ok('v21 place page ' + name + ': buttons open in a new tab on web (target=_blank)', b.every(x => x.target === '_blank'));
     const cc = await hp.evaluate(() => [...document.querySelectorAll('#screen .ext-links a')].map(a => a.href).filter(u => /commons\.wikimedia|openverse|flickr/.test(u)).length);
@@ -821,8 +808,8 @@ sys.stdout.buffer.write(buf.getvalue())
     const cb = await readBtns('#sConfirm');
     const cname = await hp.evaluate(() => (document.querySelector('#sConfirm .confirm-card b') || {}).textContent || '');
     const nm = cname.replace(/^Confirm area:\s*/, '').trim();
-    ok('v21 search confirmation card shows the three site-search buttons for the selected place',
-      cb.length === 3 && cb.every((x, k) => x.href === want(nm)[k]), nm + ' ' + JSON.stringify(cb));
+    ok('v21 search confirmation card shows India Rail Info and Web search for the selected place',
+      cb.length === 2 && cb[0].href === want(nm)[0] && /Web search/.test(cb[1].t) && !/irfca|archive\.org/.test(cb.map(x => x.href).join(' ')), nm + ' ' + JSON.stringify(cb));
   } else ok('v21 search lists Hatighisa as a place candidate', false);
   // Inspect panel on the overlay viewer: after reading a spot, the three buttons search the recognized/best label
   try {
@@ -832,12 +819,19 @@ sys.stdout.buffer.write(buf.getvalue())
     await hp.waitForFunction(() => !!document.body.dataset.overlay, null, { timeout: 25000 }).catch(() => {});
     await settle(hp, 1200);
     await hp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 }); await hp.tap('#vInspect'); await settle(hp, 300);
-    await hp.tap('#insCrosshairBtn'); await settle(hp, 400);
-    await hp.tap('#insRun'); await settle(hp, 1500);
+    const mbI = await hp.locator('#vMap').boundingBox();
+    const cdpI = await hctx.newCDPSession(hp);
+    const ix0 = mbI.x + mbI.width * 0.35, iy0 = mbI.y + mbI.height * 0.42, ix1 = mbI.x + mbI.width * 0.65, iy1 = mbI.y + mbI.height * 0.58;
+    await cdpI.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: ix0, y: iy0, id: 1 }] });
+    for (let i = 1; i <= 6; i++) { const t = i / 6; await cdpI.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: ix0 + (ix1 - ix0) * t, y: iy0 + (iy1 - iy0) * t, id: 1 }] }); await hp.waitForTimeout(25); }
+    await cdpI.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdpI.detach();
+    await settle(hp, 1200);
+    if (!(await hp.$('#insText')) && await hp.$('#insRun')) { await hp.tap('#insRun'); await settle(hp, 1500); }
     await hp.fill('#insText', 'Hatighisa'); await hp.tap('#insExplainBtn'); await settle(hp, 400);
     const ib = await readBtns('#inspectPanel');
-    ok('v21 Inspect result shows the three site-search buttons for the inspected label',
-      ib.length === 3 && ib.every((x, k) => x.href === want('Hatighisa')[k]), JSON.stringify(ib));
+    ok('v21 Inspect result shows India Rail Info and Web search for the inspected label',
+      ib.length === 2 && ib[0].href === want('Hatighisa')[0] && /Web search/.test(ib[1].t) && !/irfca|archive\.org/.test(ib.map(x => x.href).join(' ')), JSON.stringify(ib));
   } catch (e) { ok('v21 Inspect result shows the three site-search buttons for the inspected label', false, String(e && e.message)); }
   ok('v21 no automatic requests to DuckDuckGo, India Rail Info, IRFCA, Internet Archive or Google when showing places', ext.length === 0, ext.join(' '));
   ok('v21 no page errors', hp.errs.length === 0, hp.errs.join(' | '));
@@ -878,8 +872,7 @@ sys.stdout.buffer.write(buf.getvalue())
   const dragSelect = async () => {
     await fp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 });
     await fp.tap('#vInspect'); await settle(fp, 300);
-    await fp.tap('#insModeArea'); await settle(fp, 250);
-    const mb = await fp.locator('#vMap').boundingBox();
+        const mb = await fp.locator('#vMap').boundingBox();
     const cdp = await fctx.newCDPSession(fp);
     const x0 = mb.x + mb.width * 0.35, y0 = mb.y + mb.height * 0.42, x1 = mb.x + mb.width * 0.65, y1 = mb.y + mb.height * 0.58;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0, id: 1 }] });
@@ -961,16 +954,14 @@ sys.stdout.buffer.write(buf.getvalue())
   ok('v21 FIBIwiki network error is reported without breaking Inspect', !!ft && /Could not reach FIBIwiki/.test(ft) && !!(await fp.$('#insText')), String(ft));
   failNet = false;
 
-  // crosshair / tap selection on pre-1947 sheet: FIBIS after reading
+  // drag selection on pre-1947 sheet: FIBIS after reading
   if (await fp.$('#insClose')) { await fp.$eval('#insClose', b => b.click()); await settle(fp, 300); }
-  await fp.tap('#vInspect'); await settle(fp, 300);
-  if (await fp.$('#insModeSpot')) { await fp.$eval('#insModeSpot', b => b.click()); await settle(fp, 250); }
-  if (await fp.$('#insCrosshairBtn')) { await fp.$eval('#insCrosshairBtn', b => b.click()); await settle(fp, 500); }
-  const spotState = await fp.evaluate(() => ({ run: !!document.querySelector('#insRun'), text: !!document.querySelector('#insText'), html: document.querySelector('#inspectPanel').className }));
+  await dragSelect();
+  const spotState = await fp.evaluate(() => ({ run: !!document.querySelector('#insRun'), text: !!document.querySelector('#insText'), html: document.querySelector('#inspectPanel').className, confirm: /Confirm below/.test(document.querySelector('#inspectPanel').innerText) }));
   if (spotState.run && !spotState.text) { await fp.$eval('#insRun', b => b.click()); await settle(fp, 1000); }
   if (await fp.$('#insText')) await explain('Mailongdisa');
   ft = await fibText();
-  ok('v21 overlay pre-1947: crosshair selection also offers FIBIS after reading', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), JSON.stringify(spotState) + ' ' + String(ft));
+  ok('v21 overlay pre-1947: drag selection also offers FIBIS after reading', !!ft && /Mailongdisa Trestle Viaduct/.test(ft), JSON.stringify(spotState) + ' ' + String(ft));
   await fp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v22/04-fibis-summary-crosshair.png' });
 
   // plain sheet viewer, pre-independence
@@ -1048,52 +1039,10 @@ sys.stdout.buffer.write(buf.getvalue())
     fibis: (document.querySelector('#insFibis') || {}).innerText || '',
   }));
   const closeIns = async () => { if (await sp.$('#insClose')) { await sp.$eval('#insClose', b => b.click()); await settle(sp, 250); } };
-  const crosshairRead = async () => {
+  const dragRead = async () => {
     await closeIns();
     await sp.waitForSelector('#vInspect', { state: 'visible', timeout: 25000 });
     await sp.tap('#vInspect'); await settle(sp, 300);
-    if (!(await sp.$('#insCrosshairBtn')) && await sp.$('#insModeSpot')) { await sp.$eval('#insModeSpot', b => b.click()); await settle(sp, 250); }
-    await sp.$eval('#insCrosshairBtn', b => b.click()); await settle(sp, 500);
-    if (await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
-    return state();
-  };
-  const tapRead = async () => {
-    await closeIns();
-    await sp.tap('#vInspect'); await settle(sp, 300);
-    if (!(await sp.$('#insCrosshairBtn')) && await sp.$('#insModeSpot')) { await sp.$eval('#insModeSpot', b => b.click()); await settle(sp, 250); }
-    const mb = await sp.locator('#vMap').boundingBox();
-    await sp.touchscreen.tap(mb.x + mb.width * 0.5, mb.y + mb.height * 0.5);
-    await settle(sp, 500);
-    if (await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
-    return state();
-  };
-  const only = (st, name) => st.text === name && st.links.length === 3 && st.links.every(h => h.includes(name)) && !/Silchar|Lumding|Badarpur|town/.test(st.links.join(' ') + st.search);
-  for (const [viewer, hash] of [['overlay', '#/overlay/'], ['plain', '#/view/']]) {
-    await sp.evaluate(h => { location.hash = h; }, hash + encodeURIComponent(sid));
-    await settle(sp, 1800);
-    for (const dz of [0, 1, -2]) {
-      if (dz) { await sp.evaluate(d => RIM.map().setZoom(RIM.map().getZoom() + d, { animate: false }), dz); await settle(sp, 900); }
-      const z = await sp.evaluate(() => RIM.map().getZoom());
-      await sp.evaluate(() => { window.__ocrMode = 'center'; });
-      let st = await crosshairRead();
-      ok('v23 ' + viewer + ' zoom ' + z + ': crosshair reads only the label under it', only(st, 'Mailongdisa'), JSON.stringify(st));
-      if (viewer === 'overlay' && dz === 0) {
-        ok('v23 FIBIS looks up only the label under the crosshair', fibQ.length > 0 && fibQ.every(q => q === 'Mailongdisa'), fibQ.join(' | '));
-        fs.mkdirSync('/workspace/retro-india-maps-test/screens-v23', { recursive: true });
-        await sp.screenshot({ path: '/workspace/retro-india-maps-test/screens-v23/01-crosshair-single-label.png' });
-      }
-      st = await tapRead();
-      ok('v23 ' + viewer + ' zoom ' + z + ': tap reads only the label under the tap', only(st, 'Mailongdisa'), JSON.stringify(st));
-      await sp.evaluate(() => { window.__ocrMode = 'emptycenter'; });
-      const nq = fibQ.length;
-      st = await crosshairRead();
-      ok('v23 ' + viewer + ' zoom ' + z + ': nothing under the crosshair gives no text and no searches', st.text === '' && st.links.length === 0 && !st.search && !/Lefttown|Righttown|Abovetown|Belowtown/.test(st.fibis) && fibQ.length === nq, JSON.stringify(st) + ' fibQ+' + (fibQ.length - nq));
-    }
-    // drag area keeps reading every line inside the dragged box
-    await sp.evaluate(() => { window.__ocrMode = 'center'; });
-    await closeIns();
-    await sp.tap('#vInspect'); await settle(sp, 300);
-    await sp.tap('#insModeArea'); await settle(sp, 250);
     const mb = await sp.locator('#vMap').boundingBox();
     const cdp = await sctx.newCDPSession(sp);
     const x0 = mb.x + mb.width * 0.35, y0 = mb.y + mb.height * 0.42, x1 = mb.x + mb.width * 0.65, y1 = mb.y + mb.height * 0.58;
@@ -1102,8 +1051,16 @@ sys.stdout.buffer.write(buf.getvalue())
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach(); await settle(sp, 1500);
     if (!(await sp.$('#insText')) && await sp.$('#insRun')) { await sp.$eval('#insRun', b => b.click()); await settle(sp, 900); }
-    const ds = await state();
-    ok('v23 ' + viewer + ': drag-area selection still reads all text in the box', /Mailongdisa/.test(ds.text || '') && /Silchar/.test(ds.text || '') && /Lumding/.test(ds.text || ''), JSON.stringify(ds));
+    return state();
+  };
+  for (const [viewer, hash] of [['overlay', '#/overlay/'], ['plain', '#/view/']]) {
+    await sp.evaluate(h => { location.hash = h; }, hash + encodeURIComponent(sid));
+    await settle(sp, 1800);
+    ok(viewer + ': removed crosshair and tap inspect controls are gone', await sp.evaluate(() => !document.querySelector('#insCrosshairBtn') && !document.querySelector('#insModeSpot') && !document.querySelector('#insModeArea')));
+    await sp.evaluate(() => { window.__ocrMode = 'center'; });
+    const ds = await dragRead();
+    ok(viewer + ': drag selection reads the text inside the dragged box', /Mailongdisa/.test(ds.text || ''), JSON.stringify(ds));
+    ok(viewer + ': selection panel does not keep the confirm prompt after recognition', await sp.evaluate(() => !document.querySelector('#insRun') && !/Confirm below/.test(document.querySelector('#inspectPanel').innerText)));
   }
   ok('v23 spot inspect: no page errors', sp.errs.length === 0, sp.errs.join(' | '));
   await sctx.close();

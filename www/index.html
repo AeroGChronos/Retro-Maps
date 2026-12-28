@@ -38,10 +38,12 @@
   <div class="vHead">
     <button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button>
     <h2 id="vTitle"></h2>
-    <button id="vInspect" class="chip" title="Drag a box over a printed label to read &amp; look it up (Ctrl+drag on desktop)" aria-label="Drag to select text">▭ Select</button>
-    <button id="vMeasure" class="chip" title="Draw a line with the pencil tool to measure distance (M)" aria-label="Measure distance">✏️ Measure</button>
-    <button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button>
-    <button id="vSave" class="chip">⬇ Save</button>
+    <div class="vActs" role="group" aria-label="Viewer actions">
+      <button id="vInspect" class="chip" title="Drag a box over a printed label to read &amp; look it up (Ctrl+drag on desktop)" aria-label="Drag to select text">▭ Select</button>
+      <button id="vMeasure" class="chip" title="Draw a line with the pencil tool to measure distance (M)" aria-label="Measure distance">✏️ Measure</button>
+      <button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)" aria-label="Show this sheet on satellite">🛰 <span class="lbl-long">On satellite</span><span class="lbl-short">Satellite</span></button>
+      <button id="vSave" class="chip" title="Save this sheet for offline use" aria-label="Save this sheet for offline use">⬇ Save</button>
+    </div>
   </div>
   <div id="ovBar" class="ovbar compact hidden" role="toolbar" aria-label="Overlay">
     <select id="ovEra" class="ov-era" aria-label="Switch map era" title="Switch to another edition or sheet covering this spot, keeping the same centre and zoom"></select>

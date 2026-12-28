@@ -1,4 +1,4 @@
-//! Keyless smart-search lookups and strictly-local (loopback-only) LLM bridge (MIT).
+//! Keyless place lookups for the search bar (MIT).
 //! Keeps the page CSP unchanged: external lookup hosts are contacted only from Rust through
 //! an explicit allowlist with redirect re-validation, size caps, timeouts, and per-host rate limits.
 

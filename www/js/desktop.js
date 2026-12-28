@@ -34,7 +34,7 @@
     lookup: (source, query) => call('lookup', {source: String(source), query: String(query)}),
     // v22: original FIBIwiki article in a separate, isolated desktop window.
     openFibisArticle: (url, title) => call('open_fibis_article', {url: String(url), title: title == null ? null : String(title)}),
-    // 2.0.0-beta Phase 2: on-demand model manager, local LLM sidecar supervisor, crash-safe OCR worker supervisor
+    // 2.0.0-beta: on-demand OCR pack manager and crop OCR
     modelList: () => call('model_list', {}),
     modelDownload(id, expectedSha256, onProgress) {
       const ch = new T.Channel();

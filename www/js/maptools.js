@@ -762,7 +762,7 @@
       lastCrop = crop;
       const coordLine = crop.lat != null ? `<div class="hint">${esc(C.decimal(crop.lat, crop.lon))}</div>` : '';
       const previewHtml = crop.dataUrl
-        ? `<div class="inspect-crop-wrap"><img id="insPreviewImg" src="${crop.dataUrl}" alt="Selected map area"><div><b>Area selected</b>${coordLine}<div class="hint" style="margin-top:4px">Confirm below to run localized text &amp; symbol recognition on this selection only.</div></div></div>`
+        ? `<div class="inspect-crop-wrap"><img id="insPreviewImg" src="${crop.dataUrl}" alt="Selected map area"><div><b>Area selected</b>${coordLine}<div class="hint ins-confirm-hint" style="margin-top:4px">Confirm below to run localized text &amp; symbol recognition on this selection only.</div></div></div>`
         : `<div class="inspect-crop-wrap"><div><b>Area selected</b>${coordLine}<div class="hint" style="margin-top:4px">Could not snapshot pixels from this tile, or type the label below to explain it.</div></div></div>`;
       renderExpandedPanel(`${previewHtml}
         <div class="row2">
@@ -990,7 +990,15 @@
       if (rd && rd.parentNode) rd.parentNode.removeChild(rd);
     }
 
+    function clearConfirmPrompt() {
+      const hint = panelEl.querySelector('.ins-confirm-hint');
+      if (hint) hint.remove();
+      const runBtn = panelEl.querySelector('#insRun');
+      if (runBtn) runBtn.remove();
+    }
+
     async function runRecognition(crop) {
+      clearConfirmPrompt();
       const box = panelEl.querySelector('#insResult');
       if (box) box.innerHTML = '<div class="hint" style="margin-top:8px">Reading selected area…</div>';
       let text = '';
@@ -1184,7 +1192,7 @@
     let pts = [];        // container points {x, y}
     let layerGroup = L.layerGroup().addTo(map);
     let line = null;
-    let startDot = null, endDot = null;
+    let endDot = null;
 
     const seriesScale = () => {
       const src = D && D.src && sheet ? D.src[sheet.src] : null;
@@ -1222,7 +1230,7 @@
     function clearLine() {
       pts = [];
       layerGroup.clearLayers();
-      line = null; startDot = null; endDot = null;
+      line = null; endDot = null;
       renderBar();
     }
 
@@ -1265,7 +1273,7 @@
       const latlngs = pts.map(p => map.containerPointToLatLng(L.point(p.x, p.y)));
       if (!line) {
         line = L.polyline(latlngs, { color: '#d92626', weight: 3.5, opacity: 0.92, interactive: false }).addTo(layerGroup);
-        startDot = L.circleMarker(latlngs[0], { radius: 5, color: '#fff', weight: 2, fillColor: '#d92626', fillOpacity: 1, interactive: false }).addTo(layerGroup);
+        L.circleMarker(latlngs[0], { radius: 5, color: '#fff', weight: 2, fillColor: '#d92626', fillOpacity: 1, interactive: false }).addTo(layerGroup);
         endDot = L.circleMarker(latlngs[latlngs.length - 1], { radius: 5, color: '#fff', weight: 2, fillColor: '#0b6fb8', fillOpacity: 1, interactive: false }).addTo(layerGroup);
       } else {
         line.setLatLngs(latlngs);

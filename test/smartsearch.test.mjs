@@ -1,6 +1,5 @@
-// Smart Search groundwork (2.0.0-beta Phase 1a):
-// keyless source parsers (recorded fixtures), loopback-only LLM guard, prompt-injection hygiene,
-// deterministic sheet resolver & link builder, saved chat history & context-length meter.
+// Search-bar suggestions (2.0.0-beta):
+// keyless source parsers (recorded fixtures) and the deterministic sheet resolver & link builder.
 // Run: node test/smartsearch.test.mjs
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -31,14 +30,6 @@ function loadSmart() {
 }
 
 const { SM, D, GR } = loadSmart();
-
-// 1. Colonial spelling expansion & phonetic key
-{
-  const v = SM.expandVariants('Badarpore');
-  ok('expands Badarpore -> Badarpur', v.some(x => x.toLowerCase() === 'badarpur'), v.join(', '));
-  eq('phoneticKey aligns Teesta Bazaar and Tista Bazar', SM.phoneticKey('Teesta Bazaar'), SM.phoneticKey('Tista Bazar'));
-  eq('phoneticKey aligns Badarpore and Badarpur', SM.phoneticKey('Badarpore'), SM.phoneticKey('Badarpur'));
-}
 
 // 5. Recorded fixtures for Wikipedia, Wikidata, Nominatim, DuckDuckGo
 const FIXTURES = {
@@ -114,12 +105,12 @@ const FIXTURES = {
   eq('rejects coordinates outside South Asia catalogue bounds', outOfRegion, null);
 }
 
-// 7. End-to-end rule mode + keyless fixture lookup + DuckDuckGo fallback
+// 7. Live search-bar suggestions use the same keyless parsers (no removed runSearch pipeline)
 {
   const lookupMock = async (src) => JSON.stringify(FIXTURES[src] || {});
-  const res = await SM.runSearch('Teesta Bazaar', { D, GR, lookup: lookupMock, mode: 'rule' });
-  ok('end-to-end search resolves cards & verified links without any LLM', res.cards.length >= 1 && res.cards[0].totalSheets > 0);
-
+  const res = await SM.searchSuggestions('Teesta Bazaar', D, { webEnabled: true, lookup: lookupMock });
+  ok('search suggestions resolve Teesta Bazaar without the old runSearch pipeline', res.suggestions.length >= 1 && res.suggestions.some(x => /Teesta/i.test(x.name)));
+  ok('removed runSearch pipeline is gone', typeof SM.runSearch !== 'function' && typeof SM.loadConfig !== 'function' && typeof SM.pinpointOcrHit !== 'function');
 }
 
 done();

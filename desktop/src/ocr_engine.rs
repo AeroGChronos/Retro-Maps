@@ -29,7 +29,6 @@ struct LoadedModels {
 }
 
 struct DecodedScan {
-    path: String,
     w: usize,
     h: usize,
     rgb: Vec<u8>,
@@ -104,7 +103,6 @@ fn decode_jpeg_rgb(path: &str) -> Result<DecodedScan, String> {
         return Err(format!("truncated RGB buffer for {path}"));
     }
     Ok(DecodedScan {
-        path: path.to_string(),
         w,
         h,
         rgb,
@@ -302,27 +300,6 @@ fn normalize_ocr_text(s: &str) -> String {
     out.trim().to_string()
 }
 
-fn phonetic_key(norm: &str) -> String {
-    let mut out = String::with_capacity(norm.len());
-    let mut prev = '\0';
-    for ch in norm.chars() {
-        let mapped = match ch {
-            'a' | 'e' | 'i' | 'o' | 'u' | 'y' | 'h' | 'w' | ' ' => continue,
-            'p' | 'f' | 'v' => 'b',
-            'c' | 'k' | 'q' | 'x' => 'g',
-            't' => 'd',
-            'z' => 's',
-            'n' => 'm',
-            _ => ch,
-        };
-        if mapped != prev {
-            out.push(mapped);
-            prev = mapped;
-        }
-    }
-    out
-}
-
 fn process_crop(
     models: &mut LoadedModels,
     scan: &DecodedScan,
@@ -509,9 +486,8 @@ mod tests {
     }
 
     #[test]
-    fn normalize_and_phonetic_helpers() {
+    fn normalize_helper() {
         let n = normalize_ocr_text("  Siliguri-Jn. (Old) ");
         assert_eq!(n, "siliguri jn old");
-        assert!(!phonetic_key(&n).is_empty());
     }
 }

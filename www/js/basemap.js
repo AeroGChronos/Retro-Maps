@@ -9,7 +9,6 @@
   const STREET_ATTR = 'Street map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (OpenFreeMap, © OpenMapTiles)';
   const SAT = G.RIM_OVERLAY.SAT;
   const CACHE = 'rim-basemap-v1', MAX_ENTRIES = 1500;   // ~30–60 MB of tiles; oldest first out
-  const HOSTS = ['tiles.openfreemap.org', 'tiles.maps.eox.at'];
   const supported = typeof caches !== 'undefined' && typeof fetch === 'function';
   let cacheP = null, order = null, puts = 0;
   const cache = () => cacheP || (cacheP = caches.open(CACHE));
@@ -31,14 +30,6 @@
     }
     return r;
   }
-  async function cacheStats() {
-    if (!supported) return {entries: 0, bytes: 0};
-    const c = await cache(), keys = await c.keys(); let bytes = 0;
-    for (const k of keys) { const r = await c.match(k); if (r) bytes += +(r.headers.get('content-length') || 0) || (await r.clone().blob()).size; }
-    return {entries: keys.length, bytes};
-  }
-  async function clearCache() { if (supported) { await caches.delete(CACHE); order = null; } }
-
   /* ---------- satellite (raster) with the cache ---------- */
   function satelliteLayer(L) {
     const Cached = L.TileLayer.extend({
@@ -122,5 +113,5 @@
     return l;
   }
 
-  G.RIM_BASEMAP = {satelliteLayer, streetLayer, cachedFetch, cacheStats, clearCache, STREET_ATTR, SAT, HOSTS};
+  G.RIM_BASEMAP = {satelliteLayer, streetLayer, cachedFetch, STREET_ATTR, SAT};
 })(typeof window !== 'undefined' ? window : globalThis);

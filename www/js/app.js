@@ -118,7 +118,7 @@
   }
   function vSheetNo(parts) {
     const id = parts[1], no = parts[2], eds = D.editions(id, no); if (!eds.length) return go('#/maps');
-    const s = eds[0], S = D.src[id];
+    const s = eds[0];
     page(`<h1>${esc(no)}</h1><p class="sub">${esc(s.name)} · ${esc(D.seriesLabel(id))} · ${esc(s.sc)}<br>Covers ${esc(footText(s.b))}</p>
       <h2>Editions (${eds.length})</h2>${eds.map(e => sheetRowHtml(e)).join('')}
       ${placesOnHtml(s.b, 'On this sheet')}`);
@@ -583,7 +583,7 @@
     catch (e) { toast('Could not export pins: ' + (e && e.message || e), 6000); }
   }
 
-  /* ----- Auto-align: relaxed printed frame + corner-tick OCR (+ optional local LLM cleanup) ----- */
+  /* ----- Auto-align: relaxed printed frame + corner-tick OCR  ----- */
   function collarCrops(im, corners) {
     // im: sampled RGBA image; corners TL, TR, BR, BL in the same pixels. One crop per corner covering the collar outside it.
     const W = im.width, H = im.height, out = {};
@@ -1065,8 +1065,7 @@
     }
     return null;
   }
-  // Keyless public web place lookup works whenever the device is online (no Smart Search opt-in needed).
-  // The hardware notice still gates Local LLM / OCR model downloads.
+  // Keyless public web place lookup works whenever the device is online.
   
   function webLookupAllowed() { return !!state.online && typeof getLookupFn() === 'function'; }
   function setLiveStatus(q, pills) {
@@ -1114,7 +1113,7 @@
     if (!SM) return [];
     try { return (await SM.searchSuggestions(q, D, {})).suggestions || []; } catch (_) { return []; }
   }
-  const SRC_LABEL = { gazetteer: 'Catalogue', nominatim: 'OpenStreetMap', wikipedia: 'Wikipedia', wikidata: 'Wikidata', ocr: 'OCR' };
+  const SRC_LABEL = { gazetteer: 'Catalogue', nominatim: 'OpenStreetMap', wikipedia: 'Wikipedia', wikidata: 'Wikidata' };
   function placeCandRow(c, idx) {
     const sub = [c.subtitle, c.description && c.description !== c.subtitle ? c.description : ''].filter(Boolean).join(' · ');
     const src = [c.source].concat(c.alsoFrom || []).map(s => SRC_LABEL[s] || s).filter((s, i, a) => a.indexOf(s) === i).join(' + ');
@@ -1124,7 +1123,7 @@
     const box = $('#sConfirm');
     const SM = window.RIM_SMART;
     if (!box || !SM || !cand) return;
-    const sum = SM.buildConfirmationSummary(cand, D, GR, []);
+    const sum = SM.buildConfirmationSummary(cand, D, GR);
     if (!sum) { box.innerHTML = ''; return; }
     const pSheet = sum.primarySheet;
     box.innerHTML = `<div class="card big confirm-card">
@@ -1292,7 +1291,7 @@
     return { cls: 'none', text: 'Not installed', action: 'download' };
   }
 
-  function modelRowHtml(p, cfg) {
+  function modelRowHtml(p) {
     return `<div class="model-row" data-pack-id="${esc(p.id)}">
       <div class="model-head"><b>${esc(p.label)}</b> <span class="badge">${esc(p.licence)}</span><div class="hint">${esc(p.warning)}</div></div>
       <div class="model-status"><span class="mm-badge none" data-mm="badge">Checking…</span></div>
@@ -1307,7 +1306,6 @@
         <button type="button" class="chip pri" data-model-dl="${esc(p.id)}">⬇ Download (${dlBytes(p.approxBytes)})</button>
         <button type="button" class="chip" data-model-verify="${esc(p.id)}">✓ Verify SHA-256</button>
         <button type="button" class="chip" data-model-del="${esc(p.id)}">🗑 Remove</button>
-        ${p.tier ? `<button type="button" class="chip${cfg.tier === p.tier ? ' on' : ''}" data-model-tier="${esc(p.tier)}">Use ${esc(p.tier.toUpperCase())}</button>` : ''}
       </div>
     </div>`;
   }
@@ -1315,7 +1313,6 @@
   /** Update one pack row in place (no full re-render, so live progress is smooth). */
   function paintModelRow(row, p) {
     const SM = window.RIM_SMART;
-    const cfg = SM.loadConfig();
     const s = mmStatusOf(p);
     let active = mmActive()[p.id] || null;
     // Native reports a download in flight that this page did not start (e.g. after a WebView reload).
@@ -1361,8 +1358,6 @@
     vf.disabled = busy;
     rm.classList.toggle('hidden', !(s.installed || s.partialBytes > 0));
     rm.disabled = busy && active.kind === 'verify';
-    const tier = row.querySelector('[data-model-tier]');
-    if (tier) tier.classList.toggle('on', cfg.tier === p.tier);
   }
 
   function paintModelRows() {
@@ -1446,7 +1441,6 @@
     const SM = window.RIM_SMART;
     const RES = window.RIM_RESOURCES;
     if (!SM) return '';
-    const cfg = SM.loadConfig();
     const packs = SM.MODEL_MANIFEST.filter(p => p.kind === 'ocr' || p.id === 'sidecar-ocr');
     const totalBytes = Object.values(mmState.list).reduce((a, s) => a + (Number(s && (s.bytes || s.bytesOnDisk)) || 0), 0);
     const totalStr = totalBytes ? ' · ' + fmtBytes(totalBytes) + ' on disk' : '';
@@ -1468,7 +1462,7 @@
       <h2>Localized Text Recognition (Optional OCR Pack)</h2>
       <div class="card">
         <p class="hint" style="margin:0 0 6px">Used only when you confirm a cropped spot/area in <b>Inspect</b> or run <b>Auto-align</b>. Never scans whole sheets. Stored locally${esc(totalStr)}.</p>
-        <div id="mmList">${packs.map(p => modelRowHtml(p, cfg)).join('')}</div>
+        <div id="mmList">${packs.map(p => modelRowHtml(p)).join('')}</div>
       </div>`;
   }
 

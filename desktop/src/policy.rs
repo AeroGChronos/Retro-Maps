@@ -44,7 +44,7 @@ pub const LOOKUP_HOSTS: [&str; 7] = [
     "maps.lib.utexas.edu",
     "wiki.fibis.org",
 ];
-/// Allowlisted HTTPS hosts for on-demand LLM model, OCR pack, and desktop sidecar downloads (2.0.0-beta).
+/// Allowlisted HTTPS hosts for on-demand OCR pack and desktop sidecar downloads (2.0.0-beta).
 pub const MODEL_HOSTS: [&str; 5] = [
     "huggingface.co",
     "hf.co",
@@ -60,7 +60,7 @@ pub fn is_model_host(h: &str) -> bool {
 }
 /// Maximum size for a single on-demand model/sidecar pack (4 GB).
 pub const MODEL_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-/// Response size cap for lookup and local-LLM JSON responses (2 MB).
+/// Response size cap for lookup JSON responses (2 MB).
 pub const LOOKUP_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// The largest catalogued scan is well under 100 MB.
 pub const MAX_BYTES: u64 = 400 * 1024 * 1024;

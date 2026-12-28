@@ -28,7 +28,7 @@ pub struct PackFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelPack {
     pub id: String,
-    pub kind: String, // "llm" | "ocr" | "sidecar"
+    pub kind: String, // "ocr" | "sidecar"
     pub label: String,
     pub licence: String,
     pub tier: Option<String>, // "1.5b" | "3b"
@@ -169,7 +169,7 @@ fn sidecar_ocr_spec() -> (&'static str, &'static str, u64, &'static str) {
     }
 }
 
-/// Canonical manifest of on-demand downloadable packs (Apache-2.0 LLMs + PaddleOCR PP-OCRv5 + sidecars).
+/// Canonical manifest of on-demand downloadable packs (PaddleOCR PP-OCRv5 + OCR sidecar).
 /// Canonical manifest of on-demand downloadable packs (PaddleOCR PP-OCRv5 + ONNX Runtime for localized recognition & auto-align).
 pub fn manifest() -> Vec<ModelPack> {
     vec![

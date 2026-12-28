@@ -60,19 +60,8 @@ const p4 = GR.parseCornerBoundsFromText({tl: "79° 15'", tr: '', br: '', bl: ''}
 ok('missing edges → not aligned', !p4.ok);
 ok('saneBounds rejects inverted or out-of-India bounds', !GR.saneBounds([9.5, 79.25, 9.25, 79.5]) && !GR.saneBounds([9, 20, 9.5, 21]) && GR.saneBounds([9.25, 79.25, 9.5, 79.5], nominal));
 
-// 4. calibrated OCR hit mapping
-const sheet = cat.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6');
-const hit = {bbox_px: [2000, 1500, 2100, 1540], text: 'Siliguri'};
-const raw = SM.pinpointOcrHit(hit, sheet, GR, 4000, 4400, {calibration: null});
-const shifted = SM.pinpointOcrHit(hit, sheet, GR, 4000, 4400, {calibration: {ab: [26.5, 88.25, 26.7, 88.45]}});
-ok('OCR pinpoint without calibration uses the sheet block', raw && Number.isFinite(raw.lat));
-ok('OCR pinpoint uses Auto-align bounds saved for the sheet', shifted && (Math.abs(shifted.lat - raw.lat) > 1e-4 || Math.abs(shifted.lon - raw.lon) > 1e-4), JSON.stringify({raw, shifted}));
-const o = {calibrated: false};
-const withCorners = SM.pinpointOcrHit(hit, sheet, GR, 4000, 4400, {calibration: {c: [[300, 200], [3700, 220], [3680, 4200], [280, 4180]], w: 4000}, calibrated: false});
-SM.pinpointOcrHit(hit, sheet, GR, 4000, 4400, o);
-ok('OCR pinpoint uses saved neatline/marked corners instead of the whole scan', withCorners && Math.abs(withCorners.lat - raw.lat) > 1e-4, JSON.stringify({raw, withCorners}));
-const expect = GR.Georef(GR.sheetBounds(sheet), [[300, 200], [3700, 220], [3680, 4200], [280, 4180]], [], {datum: GR.sheetDatum(sheet)}).toLatLng(2050, 1520);
-ok('calibrated OCR pinpoint equals the overlay georeference for the same pixels', withCorners && near(withCorners.lat, +expect[0].toFixed(5), 1e-5) && near(withCorners.lon, +expect[1].toFixed(5), 1e-5));
+// 4. OCR-index pinpointing was removed with the whole-sheet OCR Find feature
+ok('OCR pinpoint helper removed', typeof SM.pinpointOcrHit !== 'function');
 
 // 5. pin exports
 const pins = [{lat: 9.287654, lon: 79.312345, x: 1234.5, y: 678.9, sheetId: dhan.id, sheetNo: dhan.no, year: 1921, label: 'Pin 1 · 58 O/7 + O/8 (1921)'},

@@ -1,12 +1,10 @@
-/* Retro India Maps — Smart Search groundwork (2.0.0-beta, MIT)
+/* Retro India Maps — search-bar suggestions and place confirmation (2.0.0-beta, MIT)
    Keyless lookups (Wikipedia, Wikidata, OSM Nominatim, DuckDuckGo Instant Answer fallback),
-   strictly-local (loopback-only) LLM client (Ollama / LM Studio), rule-based no-LLM mode,
-   deterministic sheet resolver & link builder, saved chat history with context-length meter.
+   deterministic sheet resolver & link builder, and on-demand OCR pack download tracking.
    No Google or ArcGIS API keys. Never renders untrusted HTML. */
 (function (G) {
   'use strict';
 
-  const CFG_KEY = 'rim.smart.cfg.v1';
   const OV_RANK = { 'soi-1': 0, 'soi-h': 1, ams: 2, 'soi-q': 3, 'soi-m': 4 };
   const CATALOG_BOUNDS = { minLat: 4, maxLat: 40, minLon: 58, maxLon: 102 };
 
@@ -19,51 +17,13 @@
     return out;
   }
 
-  // Strip URLs or markdown links from LLM free-text output; only app code builds links.
+  // Normalize a place name for duplicate matching.
   function normalizeName(s) {
     return sanitizeText(s, 120)
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-  }
-
-  function phoneticKey(s) {
-    let n = normalizeName(s).replace(/\s+/g, '');
-    if (!n) return '';
-    n = n
-      .replace(/pore$/g, 'pur')
-      .replace(/poor$/g, 'pur')
-      .replace(/bazaar/g, 'bazar')
-      .replace(/cawn/g, 'kan')
-      .replace(/oo/g, 'u')
-      .replace(/ee/g, 'i')
-      .replace(/ph/g, 'f')
-      .replace(/sh/g, 's')
-      .replace(/v/g, 'b')
-      .replace(/([a-z])\1+/g, '$1');
-    return n.slice(0, 32);
-  }
-
-  function expandVariants(q) {
-    const raw = sanitizeText(q, 140);
-    const out = new Set();
-    if (!raw) return [];
-    out.add(raw);
-    const norm = normalizeName(raw);
-    if (norm) out.add(norm);
-    const rules = [
-      [/pore\b/gi, 'pur'], [/poor\b/gi, 'pur'], [/pur\b/gi, 'pore'],
-      [/\bbazaar\b/gi, 'bazar'], [/\bbazar\b/gi, 'bazaar'],
-      [/\bteesta\b/gi, 'tista'], [/\btista\b/gi, 'teesta'],
-      [/\bgeilekhola\b/gi, 'gielle khola'], [/\bgielle\s+khola\b/gi, 'geilekhola'],
-      [/oo/gi, 'u'], [/ee/gi, 'i'],
-    ];
-    for (const [re, rep] of rules) {
-      if (re.test(raw)) out.add(raw.replace(re, rep).trim());
-    }
-    if (norm.includes(' ')) out.add(norm.replace(/\s+/g, ''));
-    return Array.from(out).slice(0, 8);
   }
 
   // ---- Pure keyless source parsers (unit-tested on recorded fixtures) ----
@@ -180,7 +140,7 @@
 
   function resolveCandidate(cand, D, GR, opts) {
     if (!cand || !D) return null;
-    const grounded = cand.grounded === true || ['gazetteer', 'wikipedia', 'wikidata', 'nominatim', 'ocr'].includes(cand.source);
+    const grounded = cand.grounded === true || ['gazetteer', 'wikipedia', 'wikidata', 'nominatim'].includes(cand.source);
     const lat = Number(cand.lat), lon = Number(cand.lon);
     if (!grounded || !inCatalogRegion(lat, lon)) return null;
 
@@ -212,7 +172,6 @@
       lon: Number(lon.toFixed(6)),
       source: cand.source,
       snippet: sanitizeText(cand.snippet || '', 260),
-      ocrSheetId: cand.ocrSheetId || null,
       links: {
         at: '#/at/' + lat.toFixed(6) + ',' + lon.toFixed(6),
         bestOverlay: best ? best.e.links.overlay : null,
@@ -223,151 +182,10 @@
     };
   }
 
-  function loadConfig(storage) {
-    try {
-      const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
-      const raw = st && st.getItem(CFG_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          return { wifiOnlyOcr: parsed.wifiOnlyOcr !== false };
-        }
-      }
-    } catch (_) {}
-    return { wifiOnlyOcr: true };
-  }
-  function saveConfig(cfg, storage) {
-    try {
-      const st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
-      if (st) st.setItem(CFG_KEY, JSON.stringify({ wifiOnlyOcr: !(cfg && cfg.wifiOnlyOcr === false) }));
-    } catch (_) {}
-  }
-
-  // ---- End-to-end Keyless Search Pipeline (Rule Mode + Optional Local LLM) ----
-  async function runSearch(query, ctx) {
-    const q = sanitizeText(query, 200);
-    if (!q) return { answer: 'Type a place, defunct station, river or region to search.', cards: [], sourcesUsed: [], variants: [] };
-    const D = ctx && ctx.D;
-    const GR = ctx && ctx.GR;
-    const lookupFn = ctx && ctx.lookup;
-    const ocrSearchFn = ctx && ctx.ocrSearch;
-    const variants = expandVariants(q);
-    const rawCandidates = [];
-    const sourcesUsed = [];
-
-    // Step 1: Local gazetteer + local OCR index (offline, free)
-    if (D) {
-      for (const v of variants.slice(0, 4)) {
-        const local = D.search(v);
-        if (local.coords) {
-          rawCandidates.push({ source: 'gazetteer', name: v, lat: local.coords[0], lon: local.coords[1], snippet: 'Direct coordinates', grounded: true });
-        }
-        for (const p of (local.stations || []).concat(local.places || []).slice(0, 4)) {
-          rawCandidates.push({
-            source: 'gazetteer',
-            name: p.name,
-            lat: p.lat,
-            lon: p.lon,
-            snippet: [p.kind, p.district, p.state, p.note].filter(Boolean).join(' · '),
-            grounded: true,
-          });
-        }
-      }
-      if (rawCandidates.length) sourcesUsed.push('gazetteer');
-    }
-
-    if (typeof ocrSearchFn === 'function') {
-      try {
-        const hits = await ocrSearchFn(variants);
-        for (const h of (hits || []).slice(0, 6)) {
-          rawCandidates.push({
-            source: 'ocr',
-            name: h.text,
-            lat: h.lat,
-            lon: h.lon,
-            ocrSheetId: h.sheet_id,
-            snippet: 'Printed on sheet ' + h.sheet_id + ' (confidence ' + Math.round((h.confidence || 0) * 100) + '%)',
-            grounded: true,
-          });
-        }
-        if (hits && hits.length) sourcesUsed.push('ocr');
-      } catch (_) {}
-    }
-
-    // Step 3: Keyless web lookups when needed or requested
-    const notes = [];
-    if (typeof lookupFn === 'function' && rawCandidates.length < 3) {
-      const tryLookup = async (src, term) => {
-        try { const txt = await lookupFn(src, term); return typeof txt === 'string' ? JSON.parse(txt) : txt; }
-        catch (_) { return null; }
-      };
-      const [wpS, wdS, nom] = await Promise.all([
-        tryLookup('wikipedia_search', q),
-        tryLookup('wikidata_search', q),
-        tryLookup('nominatim', q),
-      ]);
-      const nomCands = parseNominatim(nom);
-      if (nomCands.length) { sourcesUsed.push('nominatim'); rawCandidates.push(...nomCands); }
-
-      const wpTitles = parseWikipediaSearch(wpS).slice(0, 3).map(x => x.title);
-      if (wpTitles.length) {
-        const wpC = await tryLookup('wikipedia_coords', wpTitles.join('|'));
-        const wpCands = parseWikipediaCoords(wpC);
-        if (wpCands.length) { sourcesUsed.push('wikipedia'); rawCandidates.push(...wpCands); }
-      }
-
-      const wdIds = parseWikidataSearch(wdS).slice(0, 3).map(x => x.id);
-      if (wdIds.length) {
-        const wdE = await tryLookup('wikidata_entities', wdIds.join('|'));
-        const wdCands = parseWikidataEntities(wdE);
-        if (wdCands.length) { sourcesUsed.push('wikidata'); rawCandidates.push(...wdCands); }
-      }
-
-      // DuckDuckGo Instant Answer API as extra fallback when primary sources return no coords
-      if (!rawCandidates.some(c => Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)))) {
-        const ddg = await tryLookup('duckduckgo', q);
-        const ddgHits = parseDuckDuckGo(ddg);
-        if (ddgHits.length) {
-          sourcesUsed.push('duckduckgo');
-          notes.push(ddgHits[0].snippet);
-        }
-      }
-    }
-
-    // Deduplicate candidates by rounded coordinate + name
-    const seen = new Set();
-    const cards = [];
-    for (const c of rawCandidates) {
-      const card = resolveCandidate(c, D, GR);
-      if (!card) continue;
-      const key = card.name.toLowerCase() + '@' + card.lat.toFixed(2) + ',' + card.lon.toFixed(2);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      cards.push(card);
-      if (cards.length >= 6) break;
-    }
-
-    let answer;
-    if (cards.length) {
-      const top = cards[0];
-      answer = `Found ${cards.length} matching place${cards.length === 1 ? '' : 's'} for “${q}”. Top match: ${top.name} (${top.lat.toFixed(4)}, ${top.lon.toFixed(4)}) via ${top.source}, covered by ${top.totalSheets} catalogued sheet${top.totalSheets === 1 ? '' : 's'}.`;
-    } else if (notes.length) {
-      answer = `No exact coordinates resolved inside the map catalogue for “${q}”. Background note: ${notes[0]}`;
-    } else {
-      answer = `No verified place coordinates found for “${q}”. Try an alternate colonial spelling, a nearby town, or scan sheets in that area once OCR is enabled.`;
-    }
-
-    return { answer, cards, sourcesUsed: Array.from(new Set(sourcesUsed)), variants };
-  }
-
-
-  const AREA_SCAN_WARN_THRESHOLD = 20;
-
   const MODEL_MANIFEST = Object.freeze([
     Object.freeze({
       id: 'ocr-ppocrv5',
       kind: 'ocr',
-      tier: null,
       label: 'PaddleOCR PP-OCRv5 Latin ONNX Pack',
       licence: 'Apache-2.0',
       approxBytes: 12693343,
@@ -609,74 +427,6 @@
     return null;
   }
 
-  // Deterministic OCR pixel-box -> WGS84 coordinate & verified overlay link pinpointing (Section 7.3).
-  // Never trusts any model-invented or bundle-imported lat/lon; always recomputes via GR.Georef.
-  // 2.0.0-beta.2: the sheet's saved calibration (rim.ov.<id>: neatline/marked corners, Auto-align bounds, pins), if any.
-  function savedCalibration(sheetId) {
-    try {
-      const ST = G.RIM_STORE;
-      const v = ST && typeof ST.get === 'function' ? ST.get('rim.ov.' + sheetId, null) : null;
-      return v && typeof v === 'object' ? v : null;
-    } catch (_) { return null; }
-  }
-  function goodQuad(c) {
-    if (!Array.isArray(c) || c.length !== 4 || !c.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(+p[0]) && Number.isFinite(+p[1]))) return false;
-    const cr = c.map((a, i) => { const b = c[(i + 1) % 4], d = c[(i + 2) % 4]; return (b[0] - a[0]) * (d[1] - b[1]) - (b[1] - a[1]) * (d[0] - b[0]); });
-    return cr.every(v => v > 0) || cr.every(v => v < 0);
-  }
-  // opts.calibration: saved overlay state to use instead of reading the store (tests); opts.calibrated receives true/false.
-  function pinpointOcrHit(hit, sheet, GR, fullW, fullH, opts) {
-    if (!hit || !sheet || !GR || typeof GR.Georef !== 'function') return null;
-    const box = hit.bbox_px || hit.bboxPx;
-    if (!Array.isArray(box) || box.length !== 4) return null;
-    const w = Number(fullW || sheet.w || 4000);
-    const h = Number(fullH || sheet.h || 4000);
-    const cx = (Number(box[0]) + Number(box[2])) / 2;
-    const cy = (Number(box[1]) + Number(box[3])) / 2;
-    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
-    try {
-      let bounds = (typeof GR.sheetBounds === 'function' && GR.sheetBounds(sheet)) || sheet.b;
-      if (!Array.isArray(bounds) || bounds.length !== 4) return null;
-      let corners = [[0, 0], [w, 0], [w, h], [0, h]], pins = [];
-      // use the alignment the user (or Auto-align / the neatline finder) settled on for this sheet, as the overlay does
-      const cal = opts && 'calibration' in opts ? opts.calibration : savedCalibration(sheet.id);
-      let calibrated = false;
-      if (cal && typeof cal === 'object') {
-        if (Array.isArray(cal.ab) && cal.ab.length === 4 && cal.ab.every(v => Number.isFinite(+v)) && (!GR.saneBounds || GR.saneBounds(cal.ab.map(Number), bounds))) { bounds = cal.ab.map(Number); calibrated = true; }
-        if (goodQuad(cal.c) && +cal.w > 0 && (cal.m || +cal.w === w || !(+cal.w > 0))) {
-          const f = w / +cal.w;   // corners are stored in the pixels of the copy that was placed (width cal.w)
-          corners = cal.c.map(p => [+p[0] * f, +p[1] * f]); calibrated = true;
-        }
-        if (Array.isArray(cal.pins)) {
-          pins = cal.pins.filter(p => p && Array.isArray(p.p) && Array.isArray(p.ll)).map(p => ({px: [+p.p[0] * w, +p.p[1] * w], ll: [+p.ll[0], +p.ll[1]]}));
-          if (pins.length) calibrated = true;
-        }
-      }
-      if (opts) opts.calibrated = calibrated;
-      const datum = typeof GR.sheetDatum === 'function' ? GR.sheetDatum(sheet) : undefined;
-      const geo = GR.Georef(bounds, corners, pins, datum ? {datum} : undefined);
-      const ll = geo.toLatLng(cx, cy);
-      if (!Array.isArray(ll) || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) return null;
-      const lat = Number(ll[0].toFixed(5));
-      const lon = Number(ll[1].toFixed(5));
-      if (lat < CATALOG_BOUNDS.minLat || lat > CATALOG_BOUNDS.maxLat || lon < CATALOG_BOUNDS.minLon || lon > CATALOG_BOUNDS.maxLon) return null;
-      return {
-        text: sanitizeText(hit.text, 160),
-        sheetId: sheet.id,
-        sheetNo: sheet.no,
-        sheetName: sheet.name,
-        confidence: Number(hit.confidence) || 0,
-        lat,
-        lon,
-        overlayHref: '#/overlay/' + encodeURIComponent(sheet.id) + '?lat=' + lat.toFixed(5) + '&lon=' + lon.toFixed(5),
-        sheetHref: '#/sheet/' + encodeURIComponent(sheet.id),
-      };
-    } catch (_) {
-      return null;
-    }
-  }
-
-
   // Proximity-aware place identity for the unified Places list (no rounding buckets, so 26.714 and 26.716 match).
   const PLACE_SUFFIX_RE = /^(?:railway )?(?:jn|jnc|junction|station|stn|halt)$/;
   function placeNamesMatch(a, b) {
@@ -703,12 +453,12 @@
   }
 
   // Search-Bar-First disambiguation suggestions (NO tile downloads and NO OCR scanning here!).
-  // Combines instant local catalog/gazetteer + local OCR index + (when enabled) keyless web lookup.
+  // Combines instant local catalog/gazetteer + (when enabled) keyless web lookup.
   async function searchSuggestions(query, D, opts) {
     let q = '';
     try { q = sanitizeText(query, 160); } catch (_) { q = ''; }
     const o = opts || {};
-    if (!q) return { query: '', suggestions: [], ocrHits: [], tilesSearched: false, sourcesUsed: [] };
+    if (!q) return { query: '', suggestions: [], sourcesUsed: [] };
 
     const suggestions = [];
     const sourcesUsed = ['local-gazetteer'];
@@ -751,13 +501,6 @@
     try { local = D.search(q) || local; } catch (_) {}
     if (!Array.isArray(local.stations)) local.stations = [];
     if (!Array.isArray(local.places)) local.places = [];
-    for (const t of (Array.isArray(o.extraTerms) ? o.extraTerms : []).slice(0, 3)) {
-      try {
-        const lt = D.search(sanitizeText(t, 120)) || {};
-        local.places = local.places.concat(lt.places || []);
-        local.stations = local.stations.concat(lt.stations || []);
-      } catch (_) {}
-    }
     for (const p of [...local.places, ...local.stations].slice(0, 40)) {
       addSuggestion({
         name: p.name || p.n,
@@ -770,23 +513,9 @@
       });
     }
 
-    // 2. Local OCR index hits (already-scanned sheets only — zero tile downloads!)
-    let ocrHits = [];
-    if (typeof o.ocrSearch === 'function') {
-      try {
-        const rawOcr = await o.ocrSearch(q);
-        if (Array.isArray(rawOcr) && rawOcr.length) {
-          sourcesUsed.push('local-ocr');
-          ocrHits = rawOcr.slice(0, 10);
-        }
-      } catch (_) {}
-    }
-
     // 3. Keyless web lookup for disambiguation when online (still zero tile downloads!).
     //    Nominatim + Wikipedia run in parallel; Wikidata + DuckDuckGo only when fewer than 3 grounded candidates.
-    const webTerms = [q].concat(Array.isArray(o.extraTerms) ? o.extraTerms : [])
-      .map(t => sanitizeText(t, 120)).filter(Boolean)
-      .filter((t, i, a) => a.findIndex(x => x.toLowerCase() === t.toLowerCase()) === i).slice(0, 3);
+    const webTerms = [q];
     if (o.webEnabled && typeof o.lookup === 'function') {
       // Native lookups (Android/desktop) return the response body as a JSON string (or {ok, body}); parsers expect objects.
       const tryL = async (src, term) => {
@@ -831,8 +560,6 @@
     return {
       query: q,
       suggestions: suggestions.slice(0, 30),
-      ocrHits,
-      tilesSearched: false,
       sourcesUsed: Array.from(new Set(sourcesUsed)),
     };
   }
@@ -852,28 +579,12 @@
     }).filter(e => e.links.sheet);
     return Object.assign({}, group, { editions });
   }
-  function normalizePinLinks(pin) {
-    const sheet = safeRoute(pin.sheetHref) || (pin.sheetId ? '#/sheet/' + encodeURIComponent(pin.sheetId) : null);
-    const ov = safeRoute(pin.overlayHref) || sheet;
-    return ov ? Object.assign({}, pin, { overlayHref: ov, sheetHref: sheet || ov }) : null;
-  }
-
   // Builds the brief confirmation summary card after the user selects a suggestion from #q.
-  function buildConfirmationSummary(suggestion, D, GR, ocrHits) {
+  function buildConfirmationSummary(suggestion, D, GR) {
     if (!suggestion) return null;
     const card = resolveCandidate(suggestion, D, GR);
     if (!card) return null;
     const allSheets = D.sheetsAt(card.lat, card.lon).slice().sort((a, b) => (OV_RANK[a.src] ?? 9) - (OV_RANK[b.src] ?? 9));
-    const pinnedOcr = [];
-    if (Array.isArray(ocrHits) && GR) {
-      for (const h of ocrHits) {
-        const s = D.byId[h.sheet_id || h.sheetId];
-        if (!s) continue;
-        const pin = pinpointOcrHit(h, s, GR, h.full_w, h.full_h);
-        const np = pin && normalizePinLinks(pin);
-        if (np) pinnedOcr.push(np);
-      }
-    }
     const primary = card.sheets[0] || null;
     return {
       name: card.name,
@@ -886,20 +597,13 @@
       atHref: safeRoute(card.links && card.links.at) || ('#/at/' + card.lat.toFixed(6) + ',' + card.lon.toFixed(6)),
       primarySheet: primary ? normalizeSheetLinks(primary) : null,
       sheets: card.sheets,
-      allSheetIds: allSheets.map(s => s.id),
       totalSheets: allSheets.length,
-      areaScanWarn: allSheets.length > AREA_SCAN_WARN_THRESHOLD,
-      areaWarnThreshold: AREA_SCAN_WARN_THRESHOLD,
-      wifiOnlyDefault: true,
-      pinnedOcr,
     };
   }
 
   G.RIM_SMART = Object.freeze({
     sanitizeText,
     normalizeName,
-    phoneticKey,
-    expandVariants,
     parseWikipediaSearch,
     parseWikipediaCoords,
     parseWikidataSearch,
@@ -907,11 +611,7 @@
     parseNominatim,
     parseDuckDuckGo,
     resolveCandidate,
-    loadConfig,
-    saveConfig,
-    runSearch,
     MODEL_MANIFEST,
-    AREA_SCAN_WARN_THRESHOLD,
     nativeApi,
     ingestModelProgress,
     subscribeModelProgress,
@@ -921,7 +621,6 @@
     progressPercent,
     isIndeterminate,
     shortSha,
-    pinpointOcrHit,
     searchSuggestions,
     samePlace,
     buildConfirmationSummary,

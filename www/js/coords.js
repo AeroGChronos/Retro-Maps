@@ -51,10 +51,7 @@
   const geoUri = (lat, lon) => `geo:${(+lat).toFixed(6)},${(+lon).toFixed(6)}?q=${(+lat).toFixed(6)},${(+lon).toFixed(6)}`;
   const gmapsUrl = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${(+lat).toFixed(6)},${(+lon).toFixed(6)}`;
 
-  // Metres per degree
-  const mPerDegLat = 110574, mPerDegLon = lat => 111320 * Math.cos(lat * Math.PI / 180);
-  function distM(a, b, c, d) { const k = Math.cos((a + c) / 2 * Math.PI / 180); return Math.hypot((c - a) * mPerDegLat, (d - b) * mPerDegLon((a + c) / 2) * (k ? 1 : 1)); }
   const fmtM = m => m == null || !isFinite(m) ? '' : m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km';
 
-  G.RIM_COORDS = {decimal, dms, format, parse, geoUri, gmapsUrl, distM, fmtM, mPerDegLat, mPerDegLon};
+  G.RIM_COORDS = {decimal, dms, format, parse, geoUri, gmapsUrl, fmtM};
 })(typeof window !== 'undefined' ? window : globalThis);
