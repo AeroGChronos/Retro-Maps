@@ -590,7 +590,6 @@
         modelCancel: id => D.modelCancel(id),
         modelDelete: id => D.modelDelete(id),
         modelVerify: (id, cb) => typeof D.modelVerify === 'function' ? D.modelVerify(id, cb) : Promise.reject(new Error('modelVerify unavailable')),
-        ocrStatus: () => D.ocrStatus(),
         ocrRecognizeImage: image => D.ocrRecognizeImage(image),
       };
       return withDownloadTracking(desktopApi, null);
@@ -603,7 +602,6 @@
         modelCancel: id => cap.ModelManager ? cap.ModelManager.cancel({ id }) : Promise.resolve(false),
         modelDelete: id => cap.ModelManager ? cap.ModelManager.delete({ id }) : Promise.resolve(false),
         modelVerify: id => cap.ModelManager && cap.ModelManager.verify ? cap.ModelManager.verify({ id }) : Promise.reject(new Error('Verification unavailable')),
-        ocrStatus: () => cap.OcrWorker ? cap.OcrWorker.getStatus() : Promise.resolve({ ready: false }),
         ocrRecognizeImage: image => cap.OcrWorker ? cap.OcrWorker.recognizeImage({ image: String(image || '') }) : Promise.reject(new Error('OcrWorker unavailable')),
       };
       return withDownloadTracking(androidApi, cap.ModelManager || null);

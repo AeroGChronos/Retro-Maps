@@ -121,54 +121,6 @@
     return text;
   }
 
-  const SAFE_TAGS = new Set(['p', 'br', 'b', 'i', 'em', 'strong', 'u', 's', 'small', 'big', 'sub', 'sup', 'a', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'blockquote', 'div', 'span', 'hr',
-    'figure', 'figcaption', 'img', 'pre', 'code', 'center', 'abbr', 'cite', 'q']);
-  const DROP_WITH_CONTENT = ['script', 'style', 'noscript', 'iframe', 'object', 'embed', 'form', 'svg', 'math', 'video', 'audio', 'template', 'select', 'textarea', 'button'];
-
-  function absUrl(u) {
-    u = decodeEntities(u || '').trim();
-    if (/^https?:\/\//i.test(u)) return u.replace(/^http:/i, 'https:');
-    if (/^\/\//.test(u)) return 'https:' + u;
-    if (/^\//.test(u)) return BASE + u;
-    return '';
-  }
-
-  /** Allowlist sanitizer for the in-app article reader. Keeps structure, links and FIBIwiki images; drops scripts and handlers. */
-  function sanitizeArticle(html) {
-    let s = contentOf(html).replace(/<!--[\s\S]*?-->/g, ' ');
-    s = dropElements(s, DROP_WITH_CONTENT);
-    s = s.replace(/<input\b[^>]*>/gi, ' ');
-    return s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (m, close, tag, attrs) => {
-      tag = tag.toLowerCase();
-      if (!SAFE_TAGS.has(tag)) return '';
-      if (close) return '</' + tag + '>';
-      const at = n => { const r = new RegExp('\\s' + n + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i').exec(' ' + attrs); return r ? (r[2] != null ? r[2] : r[3] != null ? r[3] : r[4]) : null; };
-      const escA = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-      let keep = '';
-      if (tag === 'a') {
-        const href = absUrl(at('href'));
-        if (href) keep += ' href="' + escA(href) + '"';
-        const t = at('title'); if (t) keep += ' title="' + escA(decodeEntities(t)) + '"';
-      }
-      if (tag === 'img') {
-        const src = absUrl(at('src'));
-        if (!src || !/^https:\/\/wiki\.fibis\.org\//.test(src)) return '';
-        keep += ' src="' + escA(src) + '" loading="lazy"';
-        const alt = at('alt'); if (alt) keep += ' alt="' + escA(decodeEntities(alt)) + '"';
-      }
-      if (tag === 'td' || tag === 'th') {
-        for (const n of ['colspan', 'rowspan']) { const v = at(n); if (v && /^\d{1,2}$/.test(v)) keep += ' ' + n + '="' + v + '"'; }
-      }
-      if (/^(p|div|span|table|td|th|tr|caption|figure|figcaption|center|h[1-6]|ul|ol|li)$/.test(tag)) {
-        const st = at('style');
-        if (st && !/url\s*\(|expression|javascript/i.test(st)) keep += ' style="' + escA(decodeEntities(st).replace(/float\s*:\s*(left|right)/gi, 'float:none')) + '"';
-      }
-      const selfClose = /\/$/.test(attrs.trim()) || tag === 'br' || tag === 'hr' || tag === 'img';
-      return '<' + tag + keep + (selfClose ? '>' : '>');
-    });
-  }
-
   /* ---------------- fetching ---------------- */
   function nativeLookup() {
     const D = G.RIM_DESKTOP;
@@ -221,7 +173,7 @@
     const canon = canonicalOf(html);
     let title = titleOf(html) || fallbackTitle || '';
     let url = canon && /^https:\/\/wiki\.fibis\.org\/w\//.test(canon) ? canon : articleUrl(title);
-    return { title, url, summary: extractSummary(html), html: sanitizeArticle(html) };
+    return { title, url, summary: extractSummary(html) };
   }
 
   /**
@@ -260,7 +212,7 @@
     return a;
   }
 
-  const api = { BASE, LICENSE, LICENSE_URL, isPreIndependenceSheet, searchUrl, articleUrl, parseSearchResults, extractSummary, sanitizeArticle, decodeEntities, lookup, article, _mem: mem };
+  const api = { BASE, LICENSE, LICENSE_URL, isPreIndependenceSheet, searchUrl, articleUrl, parseSearchResults, extractSummary, decodeEntities, lookup, article, _mem: mem };
   G.RIM_FIBIS = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

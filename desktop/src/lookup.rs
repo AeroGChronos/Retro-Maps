@@ -113,6 +113,25 @@ pub fn build_lookup_url(source: &str, query: &str) -> Result<(Url, &'static str)
                 .append_pair("q", q);
             (u, "nominatim.openstreetmap.org")
         }
+        "nominatim_reverse" => {
+            let parts: Vec<&str> = q.split(',').map(|s| s.trim()).collect();
+            if parts.len() != 2 {
+                return Err("nominatim_reverse requires 'lat,lon'".into());
+            }
+            let lat: f64 = parts[0].parse().map_err(|_| "invalid lat".to_string())?;
+            let lon: f64 = parts[1].parse().map_err(|_| "invalid lon".to_string())?;
+            if !lat.is_finite() || !lon.is_finite() || !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+                return Err("nominatim_reverse coordinates out of range".into());
+            }
+            let mut u = Url::parse("https://nominatim.openstreetmap.org/reverse").unwrap();
+            u.query_pairs_mut()
+                .append_pair("format", "jsonv2")
+                .append_pair("addressdetails", "1")
+                .append_pair("zoom", "10")
+                .append_pair("lat", &format!("{lat:.5}"))
+                .append_pair("lon", &format!("{lon:.5}"));
+            (u, "nominatim.openstreetmap.org")
+        }
         "duckduckgo" => {
             let mut u = Url::parse("https://api.duckduckgo.com/").unwrap();
             u.query_pairs_mut()

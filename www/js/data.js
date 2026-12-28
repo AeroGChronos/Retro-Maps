@@ -36,6 +36,52 @@
     D.blockLabel = (s, b) => s.src === 'ams' ? 'Zone ' + b : 'Degree sheet ' + b;
     D.seriesSheets = id => cat.sheets.filter(s => s.src === id);
     D.editions = (src, no) => cat.sheets.filter(s => s.src === src && s.no === no).sort((a, b) => (a.y || 0) - (b.y || 0));
+    D.neighbors = (sheet, boundsOf) => {
+      const out = { n: null, s: null, w: null, e: null };
+      if (!sheet) return out;
+      const bOf = x => (typeof boundsOf === 'function' ? boundsOf(x) : null) || x.b;
+      const b = bOf(sheet);
+      if (!Array.isArray(b) || b.length !== 4) return out;
+      const [S, W, N, E] = b, h = Math.max(0.01, N - S), w = Math.max(0.01, E - W);
+      const cy = (S + N) / 2, cx = (W + E) / 2, sy = Number(sheet.y) || 0;
+      const best = { n: null, s: null, w: null, e: null };
+      const consider = (dir, cand, gap, align) => {
+        const yDiff = sy && cand.y ? Math.abs(cand.y - sy) : 500;
+        const score = gap * 1000 + align * 100 + yDiff * 0.01;
+        if (!best[dir] || score < best[dir].score) best[dir] = { sheet: cand, score };
+      };
+      for (const c of cat.sheets) {
+        if (c.id === sheet.id || c.src !== sheet.src || c.no === sheet.no) continue;
+        const cb = bOf(c);
+        if (!Array.isArray(cb) || cb.length !== 4) continue;
+        const [cS, cW, cN, cE] = cb, ch = Math.max(0.01, cN - cS), cw = Math.max(0.01, cE - cW);
+        const ccy = (cS + cN) / 2, ccx = (cW + cE) / 2;
+        const xOv = Math.min(E, cE) - Math.max(W, cW);
+        const yOv = Math.min(N, cN) - Math.max(S, cS);
+        // North (up): candidate south edge near current north edge, overlapping horizontally
+        if (ccy > cy && xOv > Math.min(w, cw) * 0.2) {
+          const gap = Math.abs(cS - N);
+          if (gap <= Math.max(h, ch) * 0.6) consider('n', c, gap, Math.abs(ccx - cx) / Math.max(w, cw));
+        }
+        // South (down): candidate north edge near current south edge, overlapping horizontally
+        if (ccy < cy && xOv > Math.min(w, cw) * 0.2) {
+          const gap = Math.abs(cN - S);
+          if (gap <= Math.max(h, ch) * 0.6) consider('s', c, gap, Math.abs(ccx - cx) / Math.max(w, cw));
+        }
+        // East (right): candidate west edge near current east edge, overlapping vertically
+        if (ccx > cx && yOv > Math.min(h, ch) * 0.2) {
+          const gap = Math.abs(cW - E);
+          if (gap <= Math.max(w, cw) * 0.6) consider('e', c, gap, Math.abs(ccy - cy) / Math.max(h, ch));
+        }
+        // West (left): candidate east edge near current west edge, overlapping vertically
+        if (ccx < cx && yOv > Math.min(h, ch) * 0.2) {
+          const gap = Math.abs(cE - W);
+          if (gap <= Math.max(w, cw) * 0.6) consider('w', c, gap, Math.abs(ccy - cy) / Math.max(h, ch));
+        }
+      }
+      for (const k of ['n', 's', 'w', 'e']) out[k] = best[k] ? best[k].sheet : null;
+      return out;
+    };
     D.numCmp = (a, b) => String(a).localeCompare(String(b), 'en', {numeric: true});
     D.blocks = id => {
       const m = new Map();

@@ -181,7 +181,7 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 :root:not([data-theme]) body,:root[data-theme="aero-bright"] body{background:radial-gradient(circle at 12% 10%,#ffffff 0%,#dff2ff 45%,#cde9ff 100%);font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
 :root:not([data-theme]) #top,:root[data-theme="aero-bright"] #top{box-shadow:0 3px 12px rgba(8,92,163,.28),inset 0 1px 0 rgba(255,255,255,.45)}
 :root:not([data-theme]) .chip,:root[data-theme="aero-bright"] .chip{box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 1px 3px rgba(11,111,184,.14)}
-:root:not([data-theme]) .panel,:root:not([data-theme]) .coordbox,:root:not([data-theme]) .ocrbar,:root[data-theme="aero-bright"] .panel,:root[data-theme="aero-bright"] .coordbox,:root[data-theme="aero-bright"] .ocrbar{background:rgba(247,251,255,.92);color:#0f2538;border:1px solid #91c8f2;backdrop-filter:blur(12px)}
+:root:not([data-theme]) .panel,:root:not([data-theme]) .coordbox,:root[data-theme="aero-bright"] .panel,:root[data-theme="aero-bright"] .coordbox{background:rgba(247,251,255,.92);color:#0f2538;border:1px solid #91c8f2;backdrop-filter:blur(12px)}
 
 /* Frutiger Aero — Dark: deep oceanic glass with luminous cyan highlights */
 :root[data-theme="aero-dark"]{
@@ -195,7 +195,7 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 }
 :root[data-theme="aero-dark"] body{background:radial-gradient(circle at 18% 8%,#14385c 0%,#0b1e33 48%,#071320 100%);font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
 :root[data-theme="aero-dark"] .chip{box-shadow:inset 0 1px 0 rgba(160,225,255,.2),0 1px 4px rgba(0,0,0,.35)}
-:root[data-theme="aero-dark"] .panel,:root[data-theme="aero-dark"] .coordbox,:root[data-theme="aero-dark"] .ocrbar{background:rgba(11,28,46,.92);color:#eaf5ff;border:1px solid #2b5c8a;backdrop-filter:blur(12px)}
+:root[data-theme="aero-dark"] .panel,:root[data-theme="aero-dark"] .coordbox{background:rgba(11,28,46,.92);color:#eaf5ff;border:1px solid #2b5c8a;backdrop-filter:blur(12px)}
 :root[data-theme="aero-dark"] .panel input[type=text],:root[data-theme="aero-dark"] .panel input[type=search],:root[data-theme="aero-dark"] .panel textarea{background:#091726;color:#eaf5ff;border-color:#2b5c8a}
 
 /* High Contrast — Bright (WCAG AAA focused) */
@@ -252,24 +252,6 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 .theme-opt small{font-size:12px;color:var(--mute);line-height:1.3}
 .theme-opt.on{border-color:var(--sepia);box-shadow:0 0 0 2px var(--focus-ring)}
 
-/* ---- 2.0.0-beta: Smart Search chat & context-length meter ---- */
-.smart-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:8px 0}
-.ctx-meter{margin:6px 0 10px;padding:8px 10px;border-radius:10px;background:var(--card-bg);border:1px solid var(--line);font-size:12.5px}
-.ctx-meter .ctx-track{height:6px;border-radius:4px;background:var(--paper2);overflow:hidden;margin-top:4px}
-.ctx-meter .ctx-fill{height:100%;background:var(--green);transition:width .2s ease}
-.ctx-meter.warn .ctx-fill{background:var(--brass)}
-.ctx-meter.evicting .ctx-fill{background:var(--red)}
-.chat-log{display:flex;flex-direction:column;gap:10px;margin:10px 0 14px}
-.chat-turn{padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card-bg)}
-.chat-turn.user{background:var(--paper2);align-self:flex-end;max-width:88%}
-.chat-turn.assistant{align-self:stretch}
-.chat-turn .meta{font-size:11.5px;color:var(--mute);margin-bottom:4px}
-.chat-turn .body{white-space:pre-wrap;word-break:break-word}
-.smart-form{display:flex;gap:8px;margin:10px 0}
-.smart-form input[type="text"]{flex:1;padding:9px 12px;border-radius:18px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--ink)}
-.smart-cfg{display:grid;gap:6px;margin-top:8px;font-size:13px}
-.smart-cfg input,.smart-cfg select{padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--input-bg);color:var(--ink)}
-
 /* 2.0.0-beta Phase 2: search confirmation card & model manager */
 .confirm-card{border-left:4px solid var(--sepia)}
 .confirm-card .badge{flex:none;margin-right:0;white-space:nowrap}
@@ -306,7 +288,6 @@ body[data-input=touch] .coordbox .mini,body[data-input=pen] .coordbox .mini{padd
 .ovbar.compact input[type=range]{width:84px}
 .ovbar.compact .seg{flex:none;border-radius:12px}
 .ov-era{flex:none;max-width:190px;min-height:32px;padding:2px 6px;font-size:12.5px;border-radius:12px;border:1px solid var(--sepia);background:var(--paper2);color:var(--ink);cursor:pointer}
-.ov-exp{max-width:84px}
 body[data-input=mouse] .ovbar.compact .chip{padding:2px 8px;font-size:12.5px;min-height:28px}
 body[data-input=touch] .ovbar.compact .chip,body[data-input=pen] .ovbar.compact .chip{min-height:36px;padding:4px 9px}
 body[data-input=touch] .ovbar.compact input[type=range],body[data-input=pen] .ovbar.compact input[type=range]{height:36px}
@@ -320,7 +301,6 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 
 /* 2.0.0-beta: Localized Inspect (spot/area text & image cue recognition) */
 .inspect-panel{max-width:440px;max-height:74vh;overflow:auto}
-.inspect-modes{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .inspect-crop-wrap{display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:8px;border-radius:10px;background:var(--paper2);border:1px solid var(--line)}
 .inspect-crop-wrap img{max-width:130px;max-height:96px;border-radius:6px;border:1px solid var(--line);background:var(--paper3);flex:none}
 .inspect-box{position:absolute;z-index:855;border:2px dashed var(--red);background:color-mix(in srgb,var(--sepia) 18%,transparent);pointer-events:none}
@@ -348,9 +328,9 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .inspect-pick-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .inspect-pick-row .hint{flex:1;min-width:120px;margin:0}
 
-.pin-xhair-btn{position:absolute;z-index:860;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 4px 14px #0005;white-space:nowrap}
+.pin-xhair-btn{position:absolute;z-index:860;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 4px 14px rgba(0,0,0,.33);white-space:nowrap}
 
-/* v21: compact history-site search buttons (India Rail Info, IRFCA, Internet Archive via DuckDuckGo) */
+/* compact site & web search buttons (India Rail Info + generic district/state search via DuckDuckGo) */
 .site-search .chip{padding:4px 11px;font-size:13px;text-decoration:none;display:inline-flex;align-items:center}
 .site-search-confirm .card{margin:0;padding:8px 10px}
 .site-search-confirm .site-search{margin:4px 0 0}
@@ -368,16 +348,38 @@ body[data-input=touch] .ov-era,body[data-input=pen] .ov-era{min-height:36px}
 .fibis-dd-item{display:block;width:100%;text-align:left;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer;white-space:normal}
 .fibis-dd-item.sel{background:var(--paper2);font-weight:700}
 .fibis-dd-item:hover,.fibis-dd-item:focus-visible{background:var(--paper2)}
-.fibis-frame{flex:1;width:100%;border:0;background:#fff}
+.fibis-frame{flex:1;width:100%;border:0;background:var(--paper3)}
 .fibis-title{font-weight:700;margin:4px 0 2px}
 .fibis-text{margin:0 0 6px;font-size:14px;line-height:1.4}
 .fibis-credit{margin-top:6px;font-size:12px}
 .fibis-reader{position:fixed;inset:0;z-index:5000;display:flex;flex-direction:column;background:var(--paper);color:var(--ink)}
 .fibis-reader-bar{display:flex;align-items:center;gap:8px;padding:calc(8px + var(--safe-top)) 10px 8px;border-bottom:1px solid var(--line);background:var(--bar-bg);color:var(--bar-ink)}
 .fibis-reader-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fibis-reader-body{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 28px}
-.fibis-article{font-size:15px;line-height:1.5;overflow-wrap:anywhere}
-.fibis-article img{max-width:100%;height:auto}
-.fibis-article table{max-width:100%;border-collapse:collapse;margin:6px 0;font-size:13px}
-.fibis-article td,.fibis-article th{border:1px solid var(--line);padding:3px 6px}
-.fibis-article figure{margin:8px 0}
+
+/* Directional pad for neighboring sheets (plain & overlay viewers) */
+.vdpad{position:absolute;right:10px;bottom:14px;z-index:610;display:grid;grid-template-columns:repeat(3,32px);grid-template-rows:repeat(3,32px);gap:2px;padding:4px;border-radius:14px;background:var(--card-bg);border:1px solid var(--line);box-shadow:var(--card-shadow);backdrop-filter:var(--card-blur,none)}
+#viewer.ov .vdpad{bottom:62px}
+.vdpad .dpad-btn{display:flex;align-items:center;justify-content:center;padding:0;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--paper2);color:var(--ink);font-size:12px;line-height:1;cursor:pointer}
+.vdpad .dpad-btn:hover:not(:disabled),.vdpad .dpad-btn:focus-visible:not(:disabled){border-color:var(--sepia);box-shadow:0 0 0 2px var(--focus-ring)}
+.vdpad .dpad-btn:disabled{opacity:.3;cursor:default}
+.vdpad .dpad-n{grid-column:2;grid-row:1}
+.vdpad .dpad-w{grid-column:1;grid-row:2}
+.vdpad .dpad-c{grid-column:2;grid-row:2}
+.vdpad .dpad-e{grid-column:3;grid-row:2}
+.vdpad .dpad-s{grid-column:2;grid-row:3}
+body[data-input=touch] .vdpad,body[data-input=pen] .vdpad{grid-template-columns:repeat(3,36px);grid-template-rows:repeat(3,36px)}
+@media (max-width:520px){#viewer.ov .vdpad{bottom:136px;right:6px}.vdpad{right:6px;bottom:10px}.vHead .chip{padding:4px 8px;font-size:12.5px}}
+
+/* Distance calculator (pencil tool) */
+.measure-capture{position:absolute;inset:0;z-index:845;touch-action:none;-webkit-user-select:none;user-select:none;cursor:crosshair;background:transparent}
+.measure-bar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:860;display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:calc(100% - 16px);padding:6px 10px;border-radius:12px;background:var(--paper);color:var(--ink);border:1px solid var(--sepia);box-shadow:0 6px 20px rgba(0,0,0,.28);font-size:13px}
+.measure-bar b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.measure-bar .hint{margin:0;font-size:12px}
+
+/* Keyboard shortcuts help panel */
+.help-panel{max-width:460px;max-height:76vh;overflow:auto}
+.kbd-grid{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:baseline;margin:8px 0;font-size:13px}
+.kbd-grid kbd{display:inline-block;padding:2px 6px;border-radius:6px;border:1px solid var(--line);background:var(--paper2);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:nowrap}
+
+/* Ctrl-drag cursor hint on desktop */
+#vMap.ctrl-select{cursor:crosshair}

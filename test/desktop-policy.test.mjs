@@ -31,7 +31,7 @@ function loadBridge(ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
   return {B: ctx.RIM_DESKTOP, calls, ctx};
 }
 { const {B, calls, ctx} = loadBridge();
-  ok('bridge: a small frozen API, not writable', Object.isFrozen(B) && Object.keys(B).sort().join() === 'download,fileUrl,lookup,modelCancel,modelDelete,modelDownload,modelList,modelVerify,ocrRecognizeImage,ocrStatus,onProgress,openFibisArticle,openMapLink,platform,remove,saveExport,showExports,stat,tiles' && !Object.getOwnPropertyDescriptor(ctx, 'RIM_DESKTOP').writable);
+  ok('bridge: a small frozen API, not writable', Object.isFrozen(B) && Object.keys(B).sort().join() === 'download,fileUrl,lookup,modelCancel,modelDelete,modelDownload,modelList,modelVerify,ocrRecognizeImage,onProgress,openFibisArticle,openMapLink,platform,remove,saveExport,showExports,stat,tiles' && !Object.getOwnPropertyDescriptor(ctx, 'RIM_DESKTOP').writable);
   const seen = []; const off = B.onProgress(p => seen.push(p));
   const r = await B.download('https://zenodo.org/x.jpg', 'DATA', 'sheets/s_1.jpg');
   ok('bridge: download calls the download command with a progress channel', calls[0][0] === 'download' && calls[0][1].directory === 'DATA' && calls[0][1].path === 'sheets/s_1.jpg' && r.size === 10);

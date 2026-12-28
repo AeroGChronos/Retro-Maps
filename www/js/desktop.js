@@ -48,7 +48,6 @@
       ch.onmessage = p => { if (typeof onProgress === 'function') { try { onProgress(p); } catch (_) {} } };
       return call('model_verify', {id: String(id), onProgress: ch});
     },
-    ocrStatus: () => call('ocr_status', {}),
     ocrRecognizeImage: image => call('ocr_recognize_image', {image: String(image || '')}),
     onProgress(cb) {
       if (typeof cb !== 'function') return () => {};

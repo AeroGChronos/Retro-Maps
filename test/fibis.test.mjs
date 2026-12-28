@@ -37,14 +37,6 @@ const ds = F.extractSummary(fx('article-darjeeling.html'));
 ok('Darjeeling summary skips the infobox table', /^Darjeeling was a hill station/.test(ds), ds);
 ok('summaries are short', ms.length <= 421 && ds.length <= 421, ms.length + '/' + ds.length);
 
-// sanitizer
-const dirty = F.sanitizeArticle('<div class="mw-parser-output"><p onclick="x()">a<script>bad()<\/script><a href="javascript:alert(1)">j</a><a href="/w/Foo">f</a><img src="/images/x.png" onerror="e()"><img src="https://evil.example/x.png"><iframe src="x"></iframe><form><input></form></p></div><!-- end --><div class="printfooter">x</div>');
-ok('sanitizer drops scripts, handlers, javascript: links, foreign images, iframes and forms',
-  !/script|onclick|onerror|javascript:|evil\.example|iframe|<form|<input/i.test(dirty), dirty);
-ok('sanitizer keeps FIBIwiki links and images as absolute https URLs', /href="https:\/\/wiki\.fibis\.org\/w\/Foo"/.test(dirty) && /src="https:\/\/wiki\.fibis\.org\/images\/x\.png"/.test(dirty), dirty);
-const art = F.sanitizeArticle(fx('article-darjeeling.html'));
-ok('full Darjeeling article is kept for the reader', art.length > 5000 && /<table/.test(art), String(art.length));
-
 // cache + lookup flow with a stubbed native bridge
 {
   const calls = [];

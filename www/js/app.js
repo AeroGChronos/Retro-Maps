@@ -18,13 +18,14 @@
   // the Tauri (Rust) side blocks the navigation and opens allow-listed https links in the system browser.
   const ext = (url, text) => `<a href="${esc(safeUrl(url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'}>${esc(text || url)}</a>`;
 
-  // v21: three compact history-site search buttons (DuckDuckGo restricted to one site each), opened in the external browser.
-  function siteSearchHtml(name, heading) {
+  // Dedicated India Rail Info + generic district/state web search (opens in external browser).
+  function siteSearchHtml(name, heading, region) {
     const RES = window.RIM_RESOURCES;
-    const links = RES && typeof RES.placeSiteSearchLinks === 'function' ? RES.placeSiteSearchLinks(name) : [];
+    const links = RES && typeof RES.placeSiteSearchLinks === 'function' ? RES.placeSiteSearchLinks(name, region) : [];
     if (!links.length) return '';
-    const q = String(name).trim();
-    return (heading ? '<h2>Search history sites</h2>' : '') + '<div class="card site-search-card"><p class="hint" style="margin:0 0 6px">Search DuckDuckGo for <b>' + esc(q) + '</b> on each site (opens in your external browser):</p><div class="ext-links site-search">' + links.map(m => '<a class="chip" data-site="' + esc(m.id) + '" href="' + esc(safeUrl(m.url)) + '"' + (ST.native ? '' : ' target="_blank" rel="noopener"') + ' title="' + esc(m.desc) + '">' + esc(m.label) + ' ↗</a>').join('') + '</div></div>';
+    const generic = links.find(l => l.id === 'generic');
+    const q = (generic && generic.query) || String(name).trim();
+    return (heading ? '<h2>Web &amp; railway search</h2>' : '') + '<div class="card site-search-card"><p class="hint" style="margin:0 0 6px">Search DuckDuckGo for <b>' + esc(q) + '</b> (opens in your external browser):</p><div class="ext-links site-search">' + links.map(m => '<a class="chip" data-site="' + esc(m.id) + '" href="' + esc(safeUrl(m.url)) + '"' + (ST.native ? '' : ' target="_blank" rel="noopener"') + ' title="' + esc(m.desc) + '">' + esc(m.label) + ' ↗</a>').join('') + '</div></div>';
   }
 
   /* ---------------- tiny view helpers ---------------- */
@@ -65,7 +66,7 @@
     $('#btnBack').classList.toggle('hidden', root); $('#logo').classList.toggle('hidden', !root);
     const V = {maps: vMaps, src: vSrc, series: vSeries, block: vBlock, sheetno: vSheetNo, sheet: vSheet, view: vView, overlay: vOverlay, place: vPlace, at: vAt,
       places: () => vPlaces(parts, q, ['town'], 'places', 'Places'), stations: () => vPlaces(parts, q, ['station', 'historic'], 'stations', 'Stations'),
-      index: vIndex, search: vSearch, smart: vAbout, saved: vSaved, about: vAbout}[r] || vMaps;
+      index: vIndex, search: vSearch, saved: vSaved, about: vAbout}[r] || vMaps;
     try { V(parts, q); } catch (e) { console.error(e); page(`<div class="empty">Something went wrong: ${esc(e.message)}</div>`); }
     if (scrollMem[h] != null) scr().scrollTop = scrollMem[h];
     if (isList) { listCleanup = cleanup; cleanup = null; }
@@ -150,7 +151,7 @@
     const s = D.byId[parts[1]]; if (!s) return go('#/maps'); const S = D.src[s.src];
     const eds = D.editions(s.src, s.no);
     page(`<h1>${esc(s.no)} · ${s.y || ''}</h1><p class="sub">${esc(s.name)}</p>
-      <div class="btns"><button class="chip pri" data-act="view" title="Open the scan (V)">🔍 View map</button>${canOverlay(s) ? '<button class="chip" data-act="overlay" title="Lay this sheet over today\'s satellite picture (O)">🛰 On satellite</button>' : ''}<button class="chip" id="saveBtn" data-act="save"></button><button class="chip" id="ocrBtn" data-act="ocr" title="Scan printed labels on this saved sheet (explicit on-demand OCR)">🔎 Scan text (OCR)</button></div>
+      <div class="btns"><button class="chip pri" data-act="view" title="Open the scan (V)">🔍 View map</button>${canOverlay(s) ? '<button class="chip" data-act="overlay" title="Lay this sheet over today\'s satellite picture (O)">🛰 On satellite</button>' : ''}<button class="chip" id="saveBtn" data-act="save"></button></div>
       <div id="saveProg"></div>
       ${s.y && s.y >= 1966 ? `<div class="card hint"><b>Copyright note.</b> “${esc(S.licence)}” is the scan uploader's label. This map was published in ${s.y}, so the underlying Survey of India / Government of India copyright may still apply. For personal and research use; any reuse is your own responsibility.</div>` : ''}
       <div class="card"><table class="kv">
@@ -225,7 +226,84 @@
     });
     return new Layer({tileSize: TS, bounds: b, noWrap: true, updateWhenIdle: false, updateWhenZooming: false, minZoom: -6, maxZoom: 3});
   }
-  let inspectApi = null;
+  let inspectApi = null, measureApi = null, fitSheetFn = null, curNeighbors = null, curViewerMode = null;
+  function clearViewerTools() {
+    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} inspectApi = null; }
+    if (measureApi) { try { measureApi.destroy(); } catch (_) {} measureApi = null; }
+    fitSheetFn = null; curNeighbors = null; curViewerMode = null;
+    const dp = $('#vDpad'); if (dp) dp.classList.add('hidden');
+    const hp = $('#helpPanel'); if (hp) hp.classList.add('hidden');
+    const sm = $('#sheetMenu'); if (sm) sm.classList.add('hidden');
+  }
+  function setupDpad(sheet, mode) {
+    const dp = $('#vDpad');
+    if (!dp || !D || typeof D.neighbors !== 'function') return;
+    curViewerMode = mode;
+    curNeighbors = D.neighbors(sheet, GR && GR.sheetBounds);
+    const DIR_LABEL = { n: ['North', '8'], s: ['South', '2'], w: ['West', '4'], e: ['East', '6'] };
+    dp.querySelectorAll('[data-dir]').forEach(btn => {
+      const d = btn.dataset.dir, nb = curNeighbors[d], [name, key] = DIR_LABEL[d];
+      btn.disabled = !nb;
+      btn.title = nb ? `${name}: ${nb.no}${nb.y ? ' (' + nb.y + ')' : ''} · ${nb.name} (${key})` : `No neighboring sheet to the ${name.toLowerCase()}`;
+      btn.onclick = () => switchNeighbor(d);
+    });
+    dp.classList.remove('hidden');
+    L.DomEvent.disableClickPropagation(dp);
+    L.DomEvent.disableScrollPropagation(dp);
+  }
+  function switchNeighbor(dir) {
+    if (!curNeighbors || !curViewerMode) return false;
+    const nb = curNeighbors[dir];
+    if (!nb) {
+      const names = { n: 'north', s: 'south', w: 'west', e: 'east' };
+      toast('No neighboring sheet to the ' + (names[dir] || dir), 2000);
+      return false;
+    }
+    const prefix = curViewerMode === 'overlay' ? '#/overlay/' : '#/view/';
+    go(prefix + enc(nb.id));
+    return true;
+  }
+  function wireCtrlDrag(map) {
+    const mc = map && map.getContainer ? map.getContainer() : null;
+    if (!mc) return () => {};
+    const onDown = e => {
+      if (e.button !== 0 || !e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target && e.target.closest && e.target.closest('.panel,.ovmenu,.coordbox,.vdpad,.measure-bar,#ctx,button,input,select,textarea')) return;
+      if (!inspectApi || typeof inspectApi.beginDragFromEvent !== 'function') return;
+      e.preventDefault(); e.stopPropagation();
+      inspectApi.beginDragFromEvent(e);
+    };
+    mc.addEventListener('mousedown', onDown, true);
+    return () => mc.removeEventListener('mousedown', onDown, true);
+  }
+  function toggleHelpPanel() {
+    const hp = $('#helpPanel'); if (!hp) return;
+    if (!hp.classList.contains('hidden')) { hp.classList.add('hidden'); return; }
+    const isOv = curViewerMode === 'overlay';
+    hp.innerHTML = `<h3><span>Keyboard &amp; Mouse Shortcuts</span><button class="x" aria-label="Close">×</button></h3>
+      <div class="kbd-grid">
+        <kbd>Arrows / WASD</kbd><span>Pan within the sheet</span>
+        <kbd>+ / - / Scroll</kbd><span>Zoom in / out</span>
+        <kbd>8 / 2 / 4 / 6</kbd><span>Switch to North / South / West / East neighbor sheet (top row or numpad)</span>
+        <kbd>Home</kbd><span>Fit whole sheet in view</span>
+        <kbd>Ctrl + Drag</kbd><span>Drag &amp; select printed text on the sheet (or tap Ctrl)</span>
+        <kbd>M</kbd><span>Toggle distance calculator pencil tool</span>
+        ${isOv ? `<kbd>Tab</kbd><span>Open sheet / edition menu</span>
+        <kbd>C</kbd><span>Cycle focus (pins → searched → GPS)</span>
+        <kbd>B</kbd><span>Switch Street / Satellite base map</span>
+        <kbd>P</kbd><span>Drop a pin (Save find) at center crosshair</span>
+        <kbd>O</kbd><span>Show / hide old sheet</span>
+        <kbd>F</kbd><span>Flicker compare</span>
+        <kbd>[ / ]</kbd><span>Decrease / increase sheet opacity</span>
+        <kbd>Right-click</kbd><span>Crosshair actions menu</span>
+        <kbd>Middle-click</kbd><span>Coordinate menu at clicked spot</span>` : ''}
+        <kbd>/ or Ctrl+F</kbd><span>Search places, stations, sheets</span>
+        <kbd>?</kbd><span>Show / hide this shortcuts list</span>
+        <kbd>Esc</kbd><span>Cancel active tool or menu, then close viewer</span>
+      </div>`;
+    hp.classList.remove('hidden');
+    hp.querySelector('.x').onclick = () => hp.classList.add('hidden');
+  }
   function sheetGeoForView(s, w, h) {
     if (!canOverlay(s)) return null;
     try {
@@ -247,17 +325,25 @@
       return {geo: GR.Georef(bounds, corners, pins, datum ? {datum} : undefined), bounds};
     } catch (_) { return null; }
   }
-  function attachSheetInspect(s, map, w, h, img) {
+  function attachSheetTools(s, map, w, h, img) {
     const MT = window.RIM_MAPTOOLS;
-    if (!MT || typeof MT.attachInspect !== 'function' || !map) return null;
+    if (!MT || !map) return;
     const sg = sheetGeoForView(s, w, h);
-    return MT.attachInspect({
+    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
+    if (measureApi) { try { measureApi.destroy(); } catch (_) {} }
+    inspectApi = typeof MT.attachInspect === 'function' ? MT.attachInspect({
       mode: 'sheet', map, sheet: s, D, toast,
       getGeo: () => sg && sg.geo,
       getSheetSource: () => ({ kind: 'plain', img: img || null, w, h }),
+      onOpen: () => { if (measureApi && measureApi.isActive()) measureApi.close(); },
       onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
       onOpenExternal: url => openExternalUrl(url),
-    });
+    }) : null;
+    measureApi = typeof MT.attachMeasure === 'function' ? MT.attachMeasure({
+      mode: 'sheet', map, sheet: s, D,
+      getGeo: () => sg && sg.geo,
+      onOpen: () => { if (inspectApi && inspectApi.isActive()) inspectApi.close(); },
+    }) : null;
   }
   function openExternalUrl(url) {
     if (!url) return;
@@ -271,7 +357,8 @@
     page('<div class="empty">Opening…</div>');
     $('#viewer').classList.remove('hidden'); $('#vTitle').textContent = `${s.no} · ${s.y || ''} · ${s.name}`; $('#vMsg').textContent = 'Loading…';
     vCur = s; updVSave(s); $('#vOv').classList.toggle('hidden', !canOverlay(s)); $('#ovBar').classList.add('hidden');
-    const mine = {dead: false}; cleanup = () => { mine.dead = true; if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} inspectApi = null; } dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
+    const mine = {dead: false}; let unCtrl = null;
+    cleanup = () => { mine.dead = true; if (unCtrl) { unCtrl(); unCtrl = null; } clearViewerTools(); dropViewer(); if (vUrl && IMG.release) { IMG.release(vUrl); vUrl = null; } vCur = null; delete document.body.dataset.viewer; $('#viewer').classList.add('hidden'); };
     if (ST.tilesAvailable) return vTiles(s, mine);
     let url;
     try { url = await sheetUrl(s, VIEW_MAX); }
@@ -280,16 +367,17 @@
     if (url === false) { $('#vMsg').textContent = 'Could not fetch the sheet.'; return; }
     if (!url) { $('#vMsg').textContent = 'Not saved on this device, and you are offline.'; return; }
     vUrl = url;
-    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false});
+    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -6, maxZoom: 3, zoomSnap: 0.25, attributionControl: false, zoomControl: false, keyboard: false}); unCtrl = wireCtrlDrag(vmap);
     const img = new Image(); if (!/^blob:|^data:/.test(url)) img.crossOrigin = 'anonymous';
     img.onload = async () => { if (mine.dead || !vmap) return; const w = img.naturalWidth, h = img.naturalHeight, b = [[-h, 0], [0, w]];
       // Android WebView: have the bitmap decoded before it is put on the map, and give the map its view before the layer is added
       if (img.decode) { try { await img.decode(); } catch (e) { /* fall back to the loaded image */ } }
       if (mine.dead || !vmap) return;
       vmap.fitBounds(b); vmap.setMaxBounds(L.latLngBounds(b).pad(0.5));
+      fitSheetFn = () => vmap && vmap.fitBounds(b);
       const ov = sheetCanvasLayer(img, w, h, b).addTo(vmap); document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, ov);
-      if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
-      inspectApi = attachSheetInspect(s, vmap, w, h, img);
+      attachSheetTools(s, vmap, w, h, img);
+      setupDpad(s, 'sheet');
       $('#vMsg').textContent = `${w}×${h}px${IMG.displayUrl && url.startsWith('blob:') ? ' (reduced for display)' : ''} · ${ST.desktop ? 'scroll or double-click' : 'pinch or double-tap'} to zoom`; };
     img.onerror = () => { $('#vMsg').textContent = s.src === 'ams' && !ST.isDownloaded(s.id) && !ST.native ? 'UT Austin blocks in-browser image loading with a bot check. Save the sheet in the app first.' : 'Could not load the image.'; };
     img.src = url;
@@ -303,13 +391,16 @@
     } catch (e) { if (!mine.dead) $('#vMsg').textContent = 'Could not display this scan: ' + ST.errText(e); return; }
     if (mine.dead || !t) return;
     const Z = t.maxZoom, w = t.width, h = t.height;
-    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 1, attributionControl: false, zoomControl: false});
+    vmap = L.map('vMap', {crs: L.CRS.Simple, minZoom: -2, maxZoom: Z + 2, zoomSnap: 1, attributionControl: false, zoomControl: false, keyboard: false});
     const b = L.latLngBounds(vmap.unproject([0, h], Z), vmap.unproject([w, 0], Z));
     vmap.fitBounds(b); vmap.setMaxBounds(b.pad(0.5));
+    fitSheetFn = () => vmap && vmap.fitBounds(b);
     const tl = L.tileLayer(t.url, {tileSize: t.tileSize, bounds: b, noWrap: true, minNativeZoom: 0, maxNativeZoom: Z, minZoom: -2, maxZoom: Z + 2, keepBuffer: 1, updateWhenZooming: false}).addTo(vmap);
     document.body.dataset.viewer = w + 'x' + h; wakeMap(vmap, tl);
-    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} }
-    inspectApi = attachSheetInspect(s, vmap, w, h);
+    attachSheetTools(s, vmap, w, h);
+    setupDpad(s, 'sheet');
+    const unCtrlT = wireCtrlDrag(vmap);
+    const prevCleanup = cleanup; cleanup = () => { unCtrlT(); if (prevCleanup) prevCleanup(); };
     $('#vMsg').textContent = `${w}×${h}px · scroll or double-click to zoom`;
   }
 
@@ -568,7 +659,7 @@
     const geoNow = () => GR.Georef(pl.bounds, pl.corners, pinsPx(), {datum: pl.datum});
     let geo = geoNow();
     // 3. the map: satellite underneath, the sheet in its own pane above
-    vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false});
+    vmap = L.map('vMap', {zoomSnap: 0.25, zoomControl: false, attributionControl: true, minZoom: 4, maxZoom: 18, worldCopyJump: false, keyboard: false});
     vmap.attributionControl.setPrefix(false);
     // 1.3.2: the modern base map (OpenStreetMap street map by default, satellite as a toggle) is added by RIM_MAPTOOLS.
     const pane = vmap.createPane('sheet'); pane.style.zIndex = '350'; pane.style.pointerEvents = 'none'; pane.style.transform = 'translate3d(0, 0, 0)'; pane.style.willChange = 'transform, opacity'; pane.style.isolation = 'isolate';
@@ -667,24 +758,19 @@
           const got = await ocrCropTexts(crops, s, src, pl); texts = got.texts; source = got.source;
         }
         if (im) im.data = null;
-        let parsed = Object.values(texts).some(t => t && t.trim()) ? GR.parseCornerBoundsFromText(texts, nominal) : {ok: false, why: 'no corner figures read'};
-        let viaLlm = false;
-        if (!parsed.ok && Object.values(texts).some(t => t && t.trim())) {
-          const cleaned = await llmCleanTicks(texts, nominal);
-          if (cleaned) { const p2 = GR.parseCornerBoundsFromText(cleaned, nominal); if (p2.ok) { parsed = p2; viaLlm = true; } }
-        }
+        const parsed = Object.values(texts).some(t => t && t.trim()) ? GR.parseCornerBoundsFromText(texts, nominal) : {ok: false, why: 'no corner figures read'};
         if (parsed.ok) {
           const v = store(); v.ab = parsed.bounds; OV.save(ST, s.id, v);
           pl.bounds = parsed.bounds.slice(); pl.autoBounds = true;
           refit(); paint(); drawPins();
           const b = parsed.bounds, f = x => { const d = Math.floor(x), m = Math.round((x - d) * 60); return d + '°' + String(m).padStart(2, '0') + "'"; };
-          const msg = frameNote + 'Auto-aligned from the corner figures' + (viaLlm ? ' (cleaned up by the local LLM)' : '') + ': ' + f(b[0]) + '–' + f(b[2]) + ' N, ' + f(b[1]) + '–' + f(b[3]) + ' E.';
+          const msg = frameNote + 'Auto-aligned from the corner figures: ' + f(b[0]) + '–' + f(b[2]) + ' N, ' + f(b[1]) + '–' + f(b[3]) + ' E.';
           $('#vMsg').textContent = msg; toast(msg, 7000);
           document.body.dataset.overlay = pl.manual ? 'manual' : 'auto';
         } else {
           refit(); paint(); drawPins();
-          const why = source === 'none' ? 'On-device text reading is not available here.' : source === 'index-empty' ? 'No text has been read from this sheet yet.' : 'The corner figures could not be read reliably (' + parsed.why + ').';
-          const msg = frameNote + 'Auto-align: ' + why + ' Download the OCR pack in About → Settings and scan this sheet, or tap 📍 Pin on three spots that are not in a straight line.';
+          const why = source === 'none' ? 'On-device text reading is not available here.' : 'The corner figures could not be read reliably (' + parsed.why + ').';
+          const msg = frameNote + 'Auto-align: ' + why + ' Download the optional OCR pack in About → Settings, or tap 📍 Pin on three spots that are not in a straight line.';
           $('#vMsg').textContent = msg; toast(msg, 8000);
         }
         fillEraSelect(s);
@@ -709,6 +795,29 @@
         v.pins = []; OV.save(ST, s.id, v); if (pl.manual) { OV.clearCorners(ST, s.id); return route(); } refit(); paint(); },
       cancel() { if (ovs.cn) { endCorners(); return true; } if (!ovs.pin) return false; ovs.pin = 0; ovs.pend = null; paint(); hint(); drawPins(); return true; },
       dragSwipe(fx) { ovs.sx = Math.min(0.98, Math.max(0.02, fx)); clip(); },
+      toggleSheetMenu() {
+        const m = $('#sheetMenu'); if (!m || !vmap) return;
+        const opening = m.classList.contains('hidden');
+        if (tools && tools.closeTransient) tools.closeTransient();
+        if (!opening) return;
+        const c = vmap.getCenter();
+        const list = eraCandidates(c.lat, c.lng, s);
+        m.innerHTML = list.map(x => `<button type="button" class="chip${x.id === s.id ? ' on' : ''}" role="menuitem" data-sheet-id="${esc(x.id)}">${esc(eraLabel(x))}${x.id === s.id ? ' ✓' : ''}</button>`).join('');
+        m.classList.remove('hidden');
+        const sel = $('#ovEra'), vr = $('#vMap').getBoundingClientRect();
+        if (sel) { const br = sel.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(br.left - vr.left, Math.max(8, vr.width - m.offsetWidth - 8))) + 'px'; }
+        m.querySelectorAll('[data-sheet-id]').forEach(b => {
+          b.onclick = () => {
+            m.classList.add('hidden');
+            const id = b.dataset.sheetId;
+            if (!id || id === s.id || !vmap) return;
+            const ct = vmap.getCenter();
+            go(`#/overlay/${enc(id)}?lat=${ct.lat.toFixed(5)}&lon=${ct.lng.toFixed(5)}&z=${vmap.getZoom().toFixed(2)}`);
+          };
+        });
+        const curBtn = m.querySelector('.on') || m.querySelector('button');
+        if (curBtn) curBtn.focus();
+      },
     };
     paint(); hint(); drawPins();
     kickRestore = () => { if (!mine.dead) paint(); };
@@ -740,11 +849,9 @@
       baseErr: !pl.found ? 1000 : s.src === 'soi-1' ? 100 : s.src === 'soi-h' ? 150 : s.src === 'soi-m' ? 800 : 300,
       geo: () => geo,
       pins: () => (store().pins || []).length,
-      placesOnSheet: query => {
-        const b = pl.bounds, fq = GEO.fold(query);
-        return D.places.filter(p => p.lat >= b[0] && p.lat <= b[2] && p.lon >= b[1] && p.lon <= b[3] && (GEO.fold(p.name).includes(fq) || (p.alts || '').includes(fq)))
-          .sort((a, b2) => (b2.pop || 0) - (a.pop || 0)).map(p => ({name: p.name, lat: p.lat, lon: p.lon, sub: placeSub(p)}));
-      },
+      alignPins: () => store().pins || [],
+      searchLoc: jump ? { lat: jump[0], lon: jump[1], name: '' } : (state.lastSearchLoc || null),
+      onPinAlign: () => ovApi && ovApi.pin(),
       sheetImageBlob: async () => {
         // the full-resolution scan file (saved, cached, or fetched), not the downscaled display copy
         let u = await ST.localUrl(s.id);
@@ -754,20 +861,30 @@
         return r.blob();
       },
     }) : null;
-    if (inspectApi) { try { inspectApi.destroy(); } catch (_) {} inspectApi = null; }
+    clearViewerTools();
     const MT2 = window.RIM_MAPTOOLS;
     inspectApi = MT2 && typeof MT2.attachInspect === 'function' ? MT2.attachInspect({
       mode: 'overlay', map: vmap, sheet: s, D, toast,
       getGeo: () => geo,
       getSheetSource: () => ({ kind: 'overlay', img: (src && src.img) || null, srcW: (src && src.width) || 0, srcH: (src && src.height) || 0, geo }),
+      onOpen: () => { if (measureApi && measureApi.isActive()) measureApi.close(); },
       onSearchTerm: term => { state.q = term; $('#q').value = term; go('#/search'); },
       onSaveFind: (lat, lon, name, note) => tools && tools.openSaveFind && tools.openSaveFind(lat, lon, name, note),
       onOpenExternal: url => openExternalUrl(url),
     }) : null;
-    if (tools || inspectApi) {
+    measureApi = MT2 && typeof MT2.attachMeasure === 'function' ? MT2.attachMeasure({
+      mode: 'overlay', map: vmap, sheet: s, D,
+      getGeo: () => geo,
+      onOpen: () => { if (inspectApi && inspectApi.isActive()) inspectApi.close(); },
+    }) : null;
+    fitSheetFn = () => vmap && vmap.fitBounds([[pl.bounds[0], pl.bounds[1]], [pl.bounds[2], pl.bounds[3]]], {padding: [16, 16]});
+    setupDpad(s, 'overlay');
+    const unCtrlOv = wireCtrlDrag(vmap);
+    {
       const prev = cleanup;
       cleanup = () => {
-        if (inspectApi) { try { inspectApi.destroy(); } catch (e) {} inspectApi = null; }
+        unCtrlOv();
+        clearViewerTools();
         if (tools) { try { tools.destroy(); } catch (e) {} }
         prev();
       };
@@ -854,6 +971,7 @@
     return out;
   }
   function placePage(p, lat, lon) {
+    if (Number.isFinite(lat) && Number.isFinite(lon)) state.lastSearchLoc = { lat, lon, name: p ? p.name : '' };
     const key = p ? D.placeKey(p) : null, title = p ? p.name : GEO.fmtLL(lat, lon);
     const covering = D.sheetsAt(lat, lon), near = D.nearby(lat, lon, p ? 8 : 10, p ? p.i : -1, 40);
     const kind = p ? (p.kind === 'historic' ? '<span class="badge hist">historic site</span>' : p.kind === 'station' ? '<span class="badge st">station</span>' : '<span class="badge">place</span>') : '<span class="badge">location</span>';
@@ -869,7 +987,7 @@
         const pseUrl = RES.HISTORY_SEARCH_ENABLED ? RES.buildHistorySearchUrl(p.name) : null;
         return `<h2>Creative Commons media</h2><div class="card"><p class="hint" style="margin:0 0 8px">Direct links for <b>${esc(p.name)}</b> (opens in your external browser):</p><div class="ext-links">${cc.map(m => `<a class="chip" href="${esc(safeUrl(m.url))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="${esc(m.desc)}">${esc(m.label)} <small>(${esc(m.licence)})</small> ↗</a>`).join('')}${RES.HISTORY_SEARCH_ENABLED ? (pseUrl ? `<a class="chip pri" href="${esc(safeUrl(pseUrl))}"${ST.native ? '' : ' target="_blank" rel="noopener"'} title="Search exact place across 42 historical &amp; railway sites">🔎 Google History Search ↗</a>` : `<a class="chip" href="#/about" title="Configure your Google Programmable Search Engine ID in About">🔎 Configure History Search</a>`) : ''}</div></div>`;
       })() : ''}
-      ${p ? siteSearchHtml(p.name, true) : ''}
+      ${p ? siteSearchHtml(p.name, true, { district: p.district, state: p.state }) : ''}
       <h2>Old sheets covering this place (${covering.length})</h2><div id="cover">${coveringHtml(covering)}</div>
       ${near.length ? `<h2>Nearby</h2>${near.map(n => placeRow(n.p, n.d < 1 ? '<1 km' : Math.round(n.d) + ' km')).join('')}` : ''}`);
     if (p && document.body.classList.contains('wide')) {   // wide window: Wikipedia gets its own pane on the right
@@ -1020,7 +1138,7 @@
         ${pSheet && pSheet.editions && pSheet.editions[0] ? `<a class="chip pri" href="${esc(pSheet.editions[0].links.overlay || pSheet.editions[0].links.sheet)}">✓ Yes — Open ${esc(pSheet.no)}</a>` : ''}
         <a class="chip" href="${esc(sum.atHref || ('#/at/' + sum.lat.toFixed(6) + ',' + sum.lon.toFixed(6)))}">All ${sum.totalSheets} sheets here</a>
       </div>
-      ${(() => { const h = siteSearchHtml(sum.name, false); return h ? `<div class="site-search-confirm" style="margin-top:8px">${h}</div>` : ''; })()}
+      ${(() => { const h = siteSearchHtml(sum.name, false, { district: cand.district || '', state: cand.state || '' }); return h ? `<div class="site-search-confirm" style="margin-top:8px">${h}</div>` : ''; })()}
     </div>`;
   }
   function vSearch() {
@@ -1086,6 +1204,7 @@
     const cand = qBodyPlaces[idx];
     if (!cand) return;
     qSelectedCandidate = cand;
+    if (Number.isFinite(cand.lat) && Number.isFinite(cand.lon)) state.lastSearchLoc = { lat: cand.lat, lon: cand.lon, name: cand.name || '' };
     if (document.body.dataset.route !== 'search') { go('#/search'); return; }
     renderConfirmationCard(cand);
     runSearch();
@@ -1146,7 +1265,7 @@
   }
   $('#btnNear').onclick = locate;
 
-  /* ---------------- Smart Search & OCR Settings / Model Manager (in About & #/smart) ---------------- */
+  /* ---------------- OCR Pack Settings / Model Manager (in About) ---------------- */
   // Model Manager state: last modelList() result per pack, plus the module-level active-download map in smartsearch.js.
   const mmState = { list: Object.create(null), listed: false };
   let mmUnsub = null;
@@ -1249,7 +1368,7 @@
   function paintModelRows() {
     const SM = window.RIM_SMART;
     if (!SM) return;
-    document.querySelectorAll('#modelList .model-row').forEach(row => {
+    document.querySelectorAll('#mmList .model-row').forEach(row => {
       const p = SM.MODEL_MANIFEST.find(x => x.id === row.dataset.packId);
       if (p) paintModelRow(row, p);
     });
@@ -1406,7 +1525,7 @@
     if (mmList) mmList.onclick = async e => {
       const btn = e.target.closest('button'); if (!btn) return;
       const ds = btn.dataset;
-      if (ds.modelDl) return startDownload(ds.modelDl);
+      if (ds.modelDl || ds.modelRetry) return startDownload(ds.modelDl || ds.modelRetry);
       if (ds.modelCancel) {
         const id = ds.modelCancel;
         if (!api) return;
@@ -1509,7 +1628,7 @@
     const [c, g] = await Promise.all([fetch('data/catalog.json').then(r => r.json()), fetch('data/gazetteer.json').then(r => r.json())]);
     D = window.RIM_DATA.init(c, g);
     WIKI = window.RIM_WIKI.create({cache: ST.wikiCache, online: () => state.online});
-    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, inspect: () => inspectApi, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
+    window.RIM = {eraCandidates, eraLabel, collectPins, D, ST, WIKI, state, go, route, search: q => D.search(q), map: () => vmap, overlay: () => ovApi, inspect: () => inspectApi, measure: () => measureApi, fitSheet: () => fitSheetFn && fitSheetFn(), switchNeighbor, toggleHelp: toggleHelpPanel, current: () => vCur, canOverlay, toggleSave: s => toggleSave(s, document.createElement('button'), null), toast};
     route();
   }
   boot().catch(e => { console.error(e); page(`<div class="empty">Failed to load the catalogue: ${esc(ST.errText(e))}</div>`); });

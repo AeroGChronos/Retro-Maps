@@ -78,6 +78,22 @@ public class LookupPlugin extends Plugin {
             case "nominatim":
                 url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=in%2Cbd%2Cpk%2Cnp%2Cbt%2Cmm%2Clk&q=" + e;
                 break;
+            case "nominatim_reverse": {
+                String[] parts = q.split(",", -1);
+                if (parts.length != 2) throw new IllegalArgumentException("nominatim_reverse requires 'lat,lon'");
+                double lat, lon;
+                try {
+                    lat = Double.parseDouble(parts[0].trim());
+                    lon = Double.parseDouble(parts[1].trim());
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("invalid lat,lon");
+                }
+                if (!Double.isFinite(lat) || !Double.isFinite(lon) || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+                    throw new IllegalArgumentException("nominatim_reverse coordinates out of range");
+                }
+                url = String.format(Locale.ROOT, "https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=10&lat=%.5f&lon=%.5f", lat, lon);
+                break;
+            }
             case "wikipedia_search":
                 url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&utf8=1&srsearch=" + e;
                 break;
@@ -123,7 +139,8 @@ public class LookupPlugin extends Plugin {
 
     static String fetchBody(String source, String query) throws IOException {
         String current = buildLookupUrl(source, query);
-        if ("nominatim".equals(canonicalSource(source))) throttleNominatim();
+        String cs = canonicalSource(source);
+        if ("nominatim".equals(cs) || "nominatim_reverse".equals(cs)) throttleNominatim();
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!isAllowedUrl(current)) throw new IOException("refused redirect to non-allowlisted host");
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();

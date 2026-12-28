@@ -38,7 +38,8 @@
   <div class="vHead">
     <button id="vBack" class="ib" aria-label="Back" title="Back (Esc)">‹</button>
     <h2 id="vTitle"></h2>
-    <button id="vInspect" class="chip" title="Inspect &amp; explain a spot or selected area on this sheet" aria-label="Inspect spot or area">🔍 Inspect</button>
+    <button id="vInspect" class="chip" title="Drag a box over a printed label to read &amp; look it up (Ctrl+drag on desktop)" aria-label="Drag to select text">▭ Select</button>
+    <button id="vMeasure" class="chip" title="Draw a line with the pencil tool to measure distance (M)" aria-label="Measure distance">✏️ Measure</button>
     <button id="vOv" class="chip hidden" title="Lay this sheet over today's satellite picture (O)">🛰 On satellite</button>
     <button id="vSave" class="chip">⬇ Save</button>
   </div>
@@ -53,6 +54,7 @@
     <span class="seg" role="group" aria-label="Modern base map"><button id="bmStreet" class="chip on" title="OpenStreetMap street map (OpenFreeMap)">Street</button><button id="bmSat" class="chip" title="Satellite imagery (EOxCloudless)">Satellite</button></span>
     <button id="ovFinds" class="chip" title="Saved finds and places on this device">&#128204; Saved</button>
     <button id="ovExport" class="chip" aria-haspopup="menu" aria-expanded="false" title="Export Google Earth KMZ or alignment pins">Export ▾</button>
+    <button id="ovFocus" class="chip" title="Cycle focus between pinned locations, searched location, and your location (C)" aria-label="Cycle focus">🎯 Focus</button>
     <button id="ovGps" class="chip" title="Show where I am (stays on this device)">&#9678; Me</button>
   </div>
   <div id="vMap">
@@ -88,7 +90,17 @@
       <button class="chip" role="menuitem" data-pin-exp="all-gpx">All sheets' pins · GPX</button>
       <button class="chip" role="menuitem" data-pin-exp="all-geojson">All sheets' pins + alignments · GeoJSON</button>
     </div>
-    <div id="inspectPanel" class="panel inspect-panel hidden" role="dialog" aria-label="Inspect spot or area"></div>
+    <div id="sheetMenu" class="ovmenu hidden" role="menu" aria-label="Switch sheet or edition"></div>
+    <div id="measureBar" class="measure-bar hidden" role="region" aria-label="Distance calculator"></div>
+    <div id="vDpad" class="vdpad hidden" role="group" aria-label="Neighboring sheets">
+      <button type="button" class="dpad-btn dpad-n" data-dir="n" aria-label="North sheet" title="North sheet (8)">▲</button>
+      <button type="button" class="dpad-btn dpad-w" data-dir="w" aria-label="West sheet" title="West sheet (4)">◀</button>
+      <span class="dpad-c" aria-hidden="true"></span>
+      <button type="button" class="dpad-btn dpad-e" data-dir="e" aria-label="East sheet" title="East sheet (6)">▶</button>
+      <button type="button" class="dpad-btn dpad-s" data-dir="s" aria-label="South sheet" title="South sheet (2)">▼</button>
+    </div>
+    <div id="inspectPanel" class="panel inspect-panel hidden" role="dialog" aria-label="Select and inspect map text"></div>
+    <div id="helpPanel" class="panel help-panel hidden" role="dialog" aria-label="Keyboard shortcuts"></div>
     <div id="gotoPanel" class="panel hidden" role="dialog" aria-label="Go to coordinates"></div>
     <div id="findsPanel" class="panel hidden" role="dialog" aria-label="Saved locations"></div>
     <div id="earthPanel" class="panel hidden" role="dialog" aria-label="Open in Google Earth"></div>

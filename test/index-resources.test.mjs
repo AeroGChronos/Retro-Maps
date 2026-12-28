@@ -76,20 +76,21 @@ ok('buildHistorySearchUrl returns null when cx is not configured (no multi-site 
 }
 ok('ABOUT_GALLERIES holds general collections for About page only', RES.ABOUT_GALLERIES.length >= 8);
 
-// ---- v21: three dedicated DuckDuckGo history-site search buttons ----
+// ---- v24: India Rail Info + generic web search with district & state (IRFCA & Internet Archive removed) ----
 ok('Google PSE UI stays disabled', RES.HISTORY_SEARCH_ENABLED === false);
 {
-  const l = RES.placeSiteSearchLinks('Mailongdisa');
-  eq('placeSiteSearchLinks returns three buttons', l.length, 3);
-  eq('button order: India Rail Info, IRFCA, Internet Archive', l.map(x => x.label).join('|'), 'India Rail Info|IRFCA|Internet Archive');
+  const l = RES.placeSiteSearchLinks('Mailongdisa', { district: 'Dima Hasao', state: 'Assam' });
+  eq('placeSiteSearchLinks returns two buttons', l.length, 2);
+  eq('button order: India Rail Info, Web search', l.map(x => x.label).join('|'), 'India Rail Info|Web search');
   eq('India Rail Info DuckDuckGo URL', l[0].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Aindiarailinfo.com%2Fstation');
-  eq('IRFCA DuckDuckGo URL', l[1].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Airfca.org');
-  eq('Internet Archive DuckDuckGo URL', l[2].url, 'https://duckduckgo.com/?q=Mailongdisa%20site%3Aarchive.org');
-  const sp = RES.placeSiteSearchLinks('  New   Delhi & Co ');
+  eq('Generic web search combines place, district, state', l[1].query, 'Mailongdisa, Dima Hasao, Assam');
+  eq('Generic web search DuckDuckGo URL', l[1].url, 'https://duckduckgo.com/?q=' + encodeURIComponent('Mailongdisa, Dima Hasao, Assam'));
+  ok('IRFCA and Internet Archive removed from SITE_SEARCHES', !RES.SITE_SEARCHES.some(s => s.id === 'irfca' || s.id === 'archive'));
+  const sp = RES.placeSiteSearchLinks('  New   Delhi & Co ', { district: 'New Delhi District', state: 'Delhi' });
   ok('place name is trimmed, whitespace collapsed and URL-encoded',
-    sp[1].url === 'https://duckduckgo.com/?q=New%20Delhi%20%26%20Co%20site%3Airfca.org', sp[1].url);
-  const uni = RES.placeSiteSearchLinks('শিলিগুড়ি');
-  ok('non-ASCII place names are percent-encoded', uni[2].url === 'https://duckduckgo.com/?q=' + encodeURIComponent('শিলিগুড়ি site:archive.org'), uni[2].url);
+    sp[0].url === 'https://duckduckgo.com/?q=New%20Delhi%20%26%20Co%20site%3Aindiarailinfo.com%2Fstation', sp[0].url);
+  const uni = RES.placeSiteSearchLinks('শিলিগুড়ি', { district: 'Darjeeling', state: 'West Bengal' });
+  ok('non-ASCII place names are percent-encoded', uni[1].url === 'https://duckduckgo.com/?q=' + encodeURIComponent('শিলিগুড়ি, Darjeeling, West Bengal'), uni[1].url);
   ok('empty place name gives no buttons', RES.placeSiteSearchLinks('   ').length === 0 && RES.placeSiteSearchLinks(null).length === 0);
   ok('all site-search links are https duckduckgo.com', l.every(x => x.url.startsWith('https://duckduckgo.com/?q=')));
 }

@@ -100,13 +100,11 @@
   }
 
   /**
-   * Three dedicated history-site searches (v21). Each opens a DuckDuckGo search for the exact place,
-   * restricted to one site, in the user's external browser. Nothing is fetched by the app itself.
+   * Dedicated site search (India Rail Info) plus a generic web search combining the selected place name
+   * with the district and state at that location on the underlying street map. Opens in the user's external browser.
    */
   const SITE_SEARCHES = Object.freeze([
     { id: 'indiarailinfo', label: 'India Rail Info', site: 'indiarailinfo.com/station', desc: 'Search India Rail Info station pages for ' },
-    { id: 'irfca', label: 'IRFCA', site: 'irfca.org', desc: 'Search IRFCA railway history pages for ' },
-    { id: 'archive', label: 'Internet Archive', site: 'archive.org', desc: 'Search Internet Archive books, gazetteers & records for ' },
   ]);
 
   function ddgSiteSearchUrl(placeName, site) {
@@ -115,10 +113,39 @@
     return 'https://duckduckgo.com/?q=' + encodeURIComponent(q + ' site:' + site);
   }
 
-  function placeSiteSearchLinks(placeName) {
+  function formatGenericSearchQuery(placeName, district, state) {
+    const q = String(placeName || '').trim().replace(/\s+/g, ' ');
+    if (!q) return '';
+    const d = String(district || '').trim().replace(/\s+/g, ' ').replace(/\s+district$/i, '');
+    const st = String(state || '').trim().replace(/\s+/g, ' ');
+    const ql = q.toLowerCase();
+    const parts = [q];
+    if (d && d.toLowerCase() !== ql && !ql.includes(d.toLowerCase())) parts.push(d);
+    if (st && st.toLowerCase() !== ql && st.toLowerCase() !== d.toLowerCase() && !ql.includes(st.toLowerCase())) parts.push(st);
+    return parts.join(', ');
+  }
+
+  function genericSearchUrl(placeName, district, state) {
+    const full = formatGenericSearchQuery(placeName, district, state);
+    if (!full) return null;
+    return 'https://duckduckgo.com/?q=' + encodeURIComponent(full);
+  }
+
+  function placeSiteSearchLinks(placeName, region) {
     const q = String(placeName || '').trim().replace(/\s+/g, ' ');
     if (!q) return [];
-    return SITE_SEARCHES.map(s => ({ id: s.id, label: s.label, desc: s.desc + q, url: ddgSiteSearchUrl(q, s.site) }));
+    const district = region && region.district ? String(region.district).trim() : '';
+    const state = region && region.state ? String(region.state).trim() : '';
+    const full = formatGenericSearchQuery(q, district, state);
+    const out = SITE_SEARCHES.map(s => ({ id: s.id, label: s.label, desc: s.desc + q, url: ddgSiteSearchUrl(q, s.site) }));
+    out.push({
+      id: 'generic',
+      label: 'Web search',
+      query: full,
+      desc: 'Search DuckDuckGo for ' + full,
+      url: genericSearchUrl(q, district, state),
+    });
+    return out;
   }
 
   /** Direct, place-specific Creative Commons image & media links (for Place pages only). */
@@ -179,6 +206,8 @@
     placeMediaLinks,
     SITE_SEARCHES,
     ddgSiteSearchUrl,
+    formatGenericSearchQuery,
+    genericSearchUrl,
     placeSiteSearchLinks,
   };
   G.RIM_RESOURCES = api;
