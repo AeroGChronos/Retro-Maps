@@ -51,6 +51,57 @@
     };
   }
 
+  // Linux desktop (Tauri + WebKitGTK): WebKitGTK mispaints CSS matrix3d-transformed tile <img>s at some zoom levels (the
+  // sheet breaks into shifted blocks, e.g. SoI 78 B/6 in Satellite view at zoom 11.5). There the tiles are painted into one
+  // plain <canvas> instead. Android and Windows keep the CSS matrix3d path.
+  const CANVAS_WARP = !!(G.RIM_DESKTOP && G.RIM_DESKTOP.platform === 'linux');
+
+  // Affine map (canvas order [a, b, c, d, e, f]) taking the triangle s onto the triangle d.
+  function triAffine(s, d) {
+    const [x0, y0] = s[0], x1 = s[1][0] - x0, y1 = s[1][1] - y0, x2 = s[2][0] - x0, y2 = s[2][1] - y0;
+    const det = x1 * y2 - x2 * y1; if (!det) return null;
+    const [u0, v0] = d[0], u1 = d[1][0] - u0, v1 = d[1][1] - v0, u2 = d[2][0] - u0, v2 = d[2][1] - v0;
+    const a = (u1 * y2 - u2 * y1) / det, c = (x1 * u2 - x2 * u1) / det;
+    const b = (v1 * y2 - v2 * y1) / det, dd = (x1 * v2 - x2 * v1) / det;
+    return [a, b, c, dd, u0 - a * x0 - c * y0, v0 - b * x0 - dd * y0];
+  }
+  // Triangle pushed out by px pixels on every side (its clip, so antialiased shared edges overlap and leave no hairlines).
+  function growTri(p, px) {
+    const cx = (p[0][0] + p[1][0] + p[2][0]) / 3, cy = (p[0][1] + p[1][1] + p[2][1]) / 3, L = [];
+    for (let i = 0; i < 3; i++) {
+      const a = p[i], b = p[(i + 1) % 3]; let nx = b[1] - a[1], ny = a[0] - b[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      if (((a[0] + b[0]) / 2 - cx) * nx + ((a[1] + b[1]) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny; }
+      L.push([a[0] + nx * px, a[1] + ny * px, b[0] - a[0], b[1] - a[1]]);
+    }
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      const [ax, ay, dx, dy] = L[(i + 2) % 3], [bx, by, ex, ey] = L[i], den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) { out.push(p[i]); continue; }
+      const t = ((bx - ax) * ey - (by - ay) * ex) / den; out.push([ax + dx * t, ay + dy * t]);
+    }
+    return out;
+  }
+  // How many pieces per side a tile needs: the projective warp inside a piece is replaced by two affine triangles; split
+  // until that differs from the true projective map by less than ~0.2 px.
+  function warpSteps(H, w, h) {
+    for (const n of [1, 2, 4, 8]) {
+      let err = 0;
+      for (let j = 0; j < n && err < 0.2; j++) for (let i = 0; i < n && err < 0.2; i++) {
+        const sx = w / n, sy = h / n, x = i * sx, y = j * sy;
+        const P = [[x, y], [x + sx, y], [x + sx, y + sy], [x, y + sy]], D = P.map(p => GR.hApply(H, p[0], p[1]));
+        for (const [tri, mids] of [[[0, 1, 2], [[0.5, 0], [1, 0.5], [0.5, 0.5]]], [[0, 2, 3], [[0.5, 1], [0, 0.5], [0.5, 0.5]]]]) {
+          const S = tri.map(k => P[k]), T = triAffine(S, tri.map(k => D[k])); if (!T) continue;
+          for (const [fx, fy] of mids) {
+            const px = x + fx * sx, py = y + fy * sy, q = GR.hApply(H, px, py);
+            err = Math.max(err, Math.hypot(T[0] * px + T[2] * py + T[4] - q[0], T[1] * px + T[3] * py + T[5] - q[1]));
+          }
+        }
+      }
+      if (err < 0.2) return n;
+    }
+    return 8;
+  }
+
   function makeLayer(L) {
     return L.Layer.extend({
       initialize(src, geo, opts) { this._src = src; this._lv = levels(src); this._geo = geo; this._tiles = new Map(); L.setOptions(this, opts); },
@@ -80,9 +131,62 @@
       getEvents() { return {moveend: this._update, zoomend: this._update, resize: this._update, viewreset: this._update, zoomanim: this._anim}; },
       onAdd(map) {
         this._el = L.DomUtil.create('div', 'rim-warp leaflet-zoom-animated');
+        if (CANVAS_WARP) {   // one plain canvas, never CSS-transformed itself; the container moves it (pan, zoom animation)
+          this._cv = L.DomUtil.create('canvas', 'rim-wc', this._el);
+          this._cv.style.position = 'absolute'; this._cv.style.left = '0'; this._cv.style.top = '0'; this._cv.style.pointerEvents = 'none';
+        }
         this.getPane().appendChild(this._el); this._update();
       },
-      onRemove() { this._tiles.forEach(t => this._drop(t)); this._tiles.clear(); L.DomUtil.remove(this._el); this._el = null; },
+      onRemove() {
+        if (this._raf) { cancelAnimationFrame(this._raf); this._raf = 0; }
+        this._tiles.forEach(t => this._drop(t)); this._tiles.clear();
+        if (this._cv) { this._cv.width = 0; this._cv.height = 0; this._cv = null; }
+        L.DomUtil.remove(this._el); this._el = null;
+      },
+      _schedule() { if (!this._cv || this._raf || !this._el) return; this._raf = requestAnimationFrame(() => { this._raf = 0; if (this._cv) this._paint(); }); },
+      // Paint every loaded tile onto the canvas: each tile quad split into n×n pieces, each piece into two triangles drawn
+      // with an affine transform and clipped to the triangle grown by ~0.75 px.
+      _paint() {
+        const cv = this._cv, map = this._map; if (!cv || !map || !this._el) return;
+        const size = map.getSize(), M = this._M || 0, dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+        const cw = size.x + 2 * M, ch = size.y + 2 * M, pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+        if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+        cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+        const ctx = cv.getContext('2d'); if (!ctx) return;
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, pw, ph);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        const kx = pw / cw, ky = ph / ch;
+        let painted = 0;
+        this._tiles.forEach(t => {
+          const im = t.el; if (!t.q) return;
+          let iw, ih;
+          if (im.tagName === 'IMG') { if (!im.complete || !im.naturalWidth) return; iw = im.naturalWidth; ih = im.naturalHeight; }
+          else if (im.tagName === 'CANVAS') { if (!im.width || !im.height) return; iw = im.width; ih = im.height; }
+          else { const i = im.querySelector('img'); if (!i || !i.complete || !i.naturalWidth) return; }
+          const src = im.tagName === 'DIV' ? im.querySelector('img') : im;
+          if (im.tagName === 'DIV') { iw = src.naturalWidth; ih = src.naturalHeight; }
+          const q = t.q.map(p => [p[0] + M, p[1] + M]);
+          // source pixels of the image ↔ tile pixels (tw × th)
+          const fx = iw / t.tw, fy = ih / t.th;
+          const H = GR.homography([[0, 0], [t.tw, 0], [t.tw, t.th], [0, t.th]], q); if (!H) return;
+          const n = warpSteps(H, t.tw, t.th), sx = t.tw / n, sy = t.th / n;
+          for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+            const x = i * sx, y = j * sy;
+            const S = [[x, y], [x + sx, y], [x + sx, y + sy], [x, y + sy]], D = S.map(p => GR.hApply(H, p[0], p[1]));
+            for (const tri of [[0, 1, 2], [0, 2, 3]]) {
+              const st = tri.map(k => S[k]), dt = tri.map(k => D[k]), T = triAffine(st, dt); if (!T) continue;
+              const g = growTri(dt, 0.75);
+              ctx.save();
+              ctx.beginPath(); ctx.moveTo(g[0][0] * kx, g[0][1] * ky); ctx.lineTo(g[1][0] * kx, g[1][1] * ky); ctx.lineTo(g[2][0] * kx, g[2][1] * ky); ctx.closePath(); ctx.clip();
+              ctx.setTransform(T[0] * kx, T[1] * ky, T[2] * kx, T[3] * ky, T[4] * kx, T[5] * ky);
+              try { ctx.drawImage(src, 0, 0, iw, ih, 0, 0, iw / fx, ih / fy); } catch (e) { /* not decodable */ }
+              ctx.restore();
+            }
+          }
+          painted++;
+        });
+        cv.dataset.painted = String(painted);
+      },
       _drop(t) { if (t.el.tagName === 'CANVAS') { t.el.width = 0; t.el.height = 0; } else if (t.el.tagName === 'IMG') t.el.removeAttribute('src'); else { t.el.style.backgroundImage = ''; t.el.querySelectorAll('img').forEach(i => i.removeAttribute('src')); } t.el.remove(); },
       _anim(e) { if (!this._anchor) return; L.DomUtil.setTransform(this._el, this._map._latLngToNewLayerPoint(this._anchor, e.zoom, e.center), this._map.getZoomScale(e.zoom)); },
       _update() {
@@ -113,8 +217,13 @@
             const fx0 = tx * F, fy0 = ty * F, fx1 = fx0 + tw * lv.f, fy1 = fy0 + th * lv.f;
             const q = [V(fx0, fy0), V(fx1, fy0), V(fx1, fy1), V(fx0, fy1)], m = GR.cssQuad(tw, th, q);
             let t = this._tiles.get(id);
-            if (!t) { t = {el: this._lv.el(z, tx, ty, tw, th)}; t.el.className = 'rim-wt'; this._el.appendChild(t.el); this._tiles.set(id, t); }
-            if (m) t.el.style.transform = m;
+            if (!t) {
+              if (this._cv) { const self = this; t = {el: this._lv.el(z, tx, ty, tw, th)}; const im = t.el; if (im.tagName === 'IMG') { const done = () => self._schedule(); im.addEventListener('load', done); im.addEventListener('error', done); } }
+              else { t = {el: this._lv.el(z, tx, ty, tw, th)}; t.el.className = 'rim-wt'; this._el.appendChild(t.el); }
+              this._tiles.set(id, t);
+            }
+            t.q = q; t.tw = tw; t.th = th;
+            if (m && !this._cv) t.el.style.transform = m;
           }
         }
         this._tiles.forEach((t, id) => { if (!want.has(id)) { this._drop(t); this._tiles.delete(id); } });
@@ -127,6 +236,13 @@
         this._el.style.width = (size.x + 2 * M) + 'px'; this._el.style.height = (size.y + 2 * M) + 'px'; this._el.style.setProperty('--m', M + 'px');
         this._clip();
         this._el.dataset.tiles = String(this._tiles.size); this._el.dataset.level = String(z);
+        if (this._cv) {
+          // the tile <img>s are not in the DOM here: note where they came from (and their CORS mode) for checks
+          const ims = [...this._tiles.values()].map(t => t.el).filter(e => e.tagName === 'IMG');
+          this._el.dataset.rim = ims.length && ims.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)) ? '1' : '0';
+          this._el.dataset.cors = ims.length && ims.every(i => i.crossOrigin === 'anonymous') ? '1' : '0';
+          this._schedule();
+        }
       },
     });
   }
@@ -217,5 +333,5 @@
   // Forget marked or found corners: the next open looks for the border again.
   function clearCorners(ST, id) { const v = load(ST, id); delete v.c; delete v.w; delete v.m; delete v.nf; delete v.nfWhy; save(ST, id, v); }
 
-  G.RIM_OVERLAY = {SAT, makeLayer, sampleImage, place, goodCorners, DET, saveCorners, clearCorners, load, save, levels};
+  G.RIM_OVERLAY = {SAT, CANVAS_WARP, triAffine, warpSteps, makeLayer, sampleImage, place, goodCorners, DET, saveCorners, clearCorners, load, save, levels};
 })(typeof window !== 'undefined' ? window : globalThis);

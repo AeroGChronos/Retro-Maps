@@ -205,8 +205,8 @@ else ok('window narrower than 1100 px (small screen): single-column layout, no l
 const ovId = await d.eval(() => RIM.D.sheets.find(s => s.no === 'NG 46-11').id);
 await d.go('#/overlay/' + encodeURIComponent(ovId));
 await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
-await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
-const ov = await d.eval(() => { const imgs = [...document.querySelectorAll('.rim-warp img')]; return { how: document.body.dataset.overlay, n: imgs.length, rim: imgs.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)), bent: imgs.every(i => /matrix3d/.test(i.style.transform)), clip: /polygon/.test(document.querySelector('.rim-warp').style.clipPath), att: /OpenStreetMap.*contributors/.test(document.querySelector('.leaflet-control-attribution').textContent) && !!document.querySelector('#vMap .leaflet-gl-layer'), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; });
+await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0) || +(document.querySelector('canvas.rim-wc') || {dataset: {}}).dataset.painted > 0, null, 20000).catch(() => {});
+const ov = await d.eval(() => { const cv = document.querySelector('canvas.rim-wc'), w = document.querySelector('.rim-warp'); if (cv) { let painted = 0; try { const px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; for (let i = 3; i < px.length; i += 4) if (px[i]) { painted = 1; break; } } catch (e) { painted = -1; } return { canvas: true, how: document.body.dataset.overlay, n: +cv.dataset.painted || 0, rim: w.dataset.rim === '1', bent: painted === 1 && !cv.style.transform, clip: /polygon/.test(w.style.clipPath), att: /OpenStreetMap.*contributors/.test(document.querySelector('.leaflet-control-attribution').textContent) && !!document.querySelector('#vMap .leaflet-gl-layer'), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; } const imgs = [...document.querySelectorAll('.rim-warp img')]; return { how: document.body.dataset.overlay, n: imgs.length, rim: imgs.every(i => /^(rimfile:\/\/localhost|http:\/\/rimfile\.localhost)\/tiles\/view\//.test(i.src)), bent: imgs.every(i => /matrix3d/.test(i.style.transform)), clip: /polygon/.test(document.querySelector('.rim-warp').style.clipPath), att: /OpenStreetMap.*contributors/.test(document.querySelector('.leaflet-control-attribution').textContent) && !!document.querySelector('#vMap .leaflet-gl-layer'), saved: !!(JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c) }; });
 ok('overlay: sheet placed from its number, collar trimmed at the detected neatline (scan read from rimfile tiles via CORS)', ov.how === 'neatline' && ov.saved, JSON.stringify(ov));
 ok('overlay: the scan is drawn as rimfile tiles bent onto the map, clipped to the neatline, over the street map with its OpenStreetMap credit (1.3.2 default)', ov.n > 0 && ov.rim && ov.bent && ov.clip && ov.att, JSON.stringify(ov));
 const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.getCenter(), key = 'rim.ov.' + RIM.current().id, n = () => (JSON.parse(localStorage.getItem(key)).pins || []).length;
@@ -216,6 +216,24 @@ const pin = await d.eval(() => { const m = RIM.map(), o = RIM.overlay(), c = m.g
 ok('overlay: pin a spot saves a pin for the sheet, undo removes it; opacity and swipe work', pin.one === 1 && pin.after === 0 && +pin.op < 0.75 && pin.sw, JSON.stringify(pin));
 await sleep(800); await shot(d, '05-overlay');
 const ovSnap = await d.eval(async () => {
+  const cv = document.querySelector('canvas.rim-wc');
+  if (cv) {   // Linux: the sheet is painted into one canvas; it must be readable (tiles loaded with CORS) and Select must snapshot pixels
+    let corsOk = document.querySelector('.rim-warp').dataset.cors === '1';
+    try { cv.getContext('2d').getImageData(0, 0, 1, 1); } catch (e) { corsOk = false; }
+    document.querySelector('#vInspect').click();
+    await new Promise(ok => setTimeout(ok, 150));
+    const cap = document.querySelector('.inspect-capture');
+    const r = cap.getBoundingClientRect();
+    const x0 = r.left + r.width * 0.44, y0 = r.top + r.height * 0.44, x1 = x0 + 80, y1 = y0 + 44;
+    cap.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x0, clientY: y0, button: 0 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, button: 0 }));
+    await new Promise(ok => setTimeout(ok, 450));
+    const preview = document.querySelector('#insPreviewImg');
+    const hasPreview = !!(preview && /^data:image\//.test(preview.src));
+    document.querySelector('#insClose')?.click();
+    return { canvas: true, corsOk, hasPreview };
+  }
   const imgs = [...document.querySelectorAll('.rim-warp img')];
   const corsOk = imgs.length > 0 && imgs.every(i => i.crossOrigin === 'anonymous');
   document.querySelector('#vInspect').click();
@@ -260,8 +278,8 @@ ok('overlay (tiled): warped rimfile tiles have crossOrigin=anonymous and Select 
   const soiId = await d.eval(() => RIM.D.sheets.find(s => s.src === 'soi-1' && s.no === '78 B/6' && s.y === 1945).id);
   await d.go('#/overlay/' + encodeURIComponent(soiId));
   await d.waitFor(() => !!document.body.dataset.overlay, null, 60000).catch(() => {});
-  await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
-  const so = await d.eval(() => ({ how: document.body.dataset.overlay, c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c, n: document.querySelectorAll('.rim-warp img').length, rim: [...document.querySelectorAll('.rim-warp img')].every(i => /\/tiles\/view\//.test(i.src)) }));
+  await d.waitFor(() => [...document.querySelectorAll('.rim-warp img')].some(i => i.complete && i.naturalWidth > 0) || +(document.querySelector('canvas.rim-wc') || {dataset: {}}).dataset.painted > 0, null, 20000).catch(() => {});
+  const so = await d.eval(() => { const cv = document.querySelector('canvas.rim-wc'), w = document.querySelector('.rim-warp'); return cv ? { how: document.body.dataset.overlay, c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c, n: +cv.dataset.painted || 0, rim: w.dataset.rim === '1' } : { how: document.body.dataset.overlay, c: JSON.parse(localStorage.getItem('rim.ov.' + RIM.current().id) || '{}').c, n: document.querySelectorAll('.rim-warp img').length, rim: [...document.querySelectorAll('.rim-warp img')].every(i => /\/tiles\/view\//.test(i.src)) }; });
   const truth = [[82.21, 191.52], [1511.1, 190.77], [1507.88, 1777.68], [76.36, 1774.75]];
   const cerr = so.c ? Math.max(...so.c.map((c, i) => Math.hypot(c[0] - truth[i][0], c[1] - truth[i][1]))) : Infinity;
   ok('SoI one-inch sheet: neatline found from the rimfile tile pyramid, corners within 3 px, drawn as tiles', so.how === 'neatline' && cerr < 3 && so.n > 0 && so.rim, so.how + ' · ' + cerr.toFixed(2) + ' px · ' + so.n + ' tiles · ' + JSON.stringify(so.c));

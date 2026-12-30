@@ -54,5 +54,22 @@ const near = (a, b) => Math.abs(a - b) < 0.5;
 // 6. Georef skips damaged pins instead of turning every position into NaN
 { const g = GR.Georef(GR.soiBounds('78 B/6'), [[100, 100], [2100, 100], [2100, 2322], [100, 2322]], [{px: [NaN, 1], ll: [26.6, 88.3]}, {px: [500, 500]}, null], {datum: 'wgs84'});
   const ll = g.toLatLng(100, 100); ok('Georef ignores damaged pins', Number.isFinite(ll[0]) && Math.abs(ll[0] - 26.75) < 1e-9 && g.pins.length === 0); }
+// 7. Linux canvas warp (satellite block fix): only the Linux desktop paints the sheet into a canvas; triangle affine maps
+// corners exactly; subdivision grows with the perspective of the tile quad and keeps the error under 0.2 px
+{ ok('canvas warp is off outside the Linux desktop app (Android, web, Windows keep CSS matrix3d)', OV.CANVAS_WARP === false);
+  const T = OV.triAffine([[0, 0], [10, 0], [0, 10]], [[5, 5], [25, 9], [3, 27]]);
+  const ap = (x, y) => [T[0] * x + T[2] * y + T[4], T[1] * x + T[3] * y + T[5]];
+  ok('triAffine maps the three source corners onto the three destination corners', [[0, 0, 5, 5], [10, 0, 25, 9], [0, 10, 3, 27]].every(([x, y, u, v]) => { const p = ap(x, y); return Math.abs(p[0] - u) < 1e-9 && Math.abs(p[1] - v) < 1e-9; }), JSON.stringify(T));
+  const S = [[0, 0], [256, 0], [256, 256], [0, 256]];
+  const nAff = OV.warpSteps(GR.homography(S, [[10, 20], [266, 20], [266, 276], [10, 276]]), 256, 256);
+  const nMid = OV.warpSteps(GR.homography(S, [[0, 0], [300, 4], [296, 290], [2, 280]]), 256, 256);
+  const nBig = OV.warpSteps(GR.homography(S, [[0, 0], [1000, 10], [990, 1010], [5, 990]]), 256, 256);
+  ok('warpSteps: 1 for an affine (parallelogram) tile, more pieces as perspective grows', nAff === 1 && nMid > 1 && nBig >= nMid, [nAff, nMid, nBig].join());
+  const q = [[0, 0], [300, 4], [296, 290], [2, 280]], H = GR.homography(S, q), n = OV.warpSteps(H, 256, 256); let err = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const s = 256 / n, x = i * s, y = j * s;
+    for (const [tri, mids] of [[[[x, y], [x + s, y], [x + s, y + s]], [[x + s / 2, y], [x + s, y + s / 2], [x + s / 2, y + s / 2]]], [[[x, y], [x + s, y + s], [x, y + s]], [[x + s / 2, y + s], [x, y + s / 2]]]]) {
+      const A = OV.triAffine(tri, tri.map(p => GR.hApply(H, p[0], p[1])));
+      for (const [px, py] of mids) { const t = GR.hApply(H, px, py); err = Math.max(err, Math.hypot(A[0] * px + A[2] * py + A[4] - t[0], A[1] * px + A[3] * py + A[5] - t[1])); } } }
+  ok('warpSteps subdivision approximates the projective warp within 0.2 px', err < 0.2, 'n=' + n + ' err=' + err.toFixed(3)); }
 GR.detectSoiNeatline = realSoi;
 done();

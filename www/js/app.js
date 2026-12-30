@@ -242,7 +242,7 @@
   function updVSave(s) { if (vCur && s.id === vCur.id) { const dl = ST.isDownloaded(s.id), b = $('#vSave'); b.innerHTML = (dl ? '✓' : '⬇') + '<span class="lbl-mob-hide"> ' + (dl ? 'Saved' : 'Save') + '</span>'; b.title = dl ? 'Saved offline (tap to manage)' : 'Save this sheet for offline use'; b.setAttribute('aria-label', dl ? 'Saved offline' : 'Save this sheet for offline use'); b.classList.toggle('ok', dl); } }
   // Leaflet keeps finished tiles as <img> elements; blank them before removing the map so the web view can drop the decoded pixels.
   function dropViewer() { if (!vmap) return; vmap.getContainer().querySelectorAll('img').forEach(i => { i.removeAttribute('src'); });
-    vmap.getContainer().querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt').forEach(c => { c.width = 0; c.height = 0; }); vmap.remove(); vmap = null; }
+    vmap.getContainer().querySelectorAll('canvas.rim-sheet-tile, canvas.rim-wt, canvas.rim-wc').forEach(c => { c.width = 0; c.height = 0; }); vmap.remove(); vmap = null; }
   // Android (2.0.0-beta.2): the plain viewer draws the decoded sheet into small 256 px <canvas> tiles instead of one giant
   // (up to 4096 px) <img>. Android WebView leaves such a huge <img> inside Leaflet's transformed pane unpainted until a
   // touch-drag; small canvases paint at once, like the basemap tiles.
