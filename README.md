@@ -71,8 +71,18 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 
 ## Changelog
 
-### 2.0.0-beta.2: Qwen3-4B, auto-align, era switcher, compact viewer bars, pin export (beta)
-* Upper LLM tier switched to Qwen3-4B-Instruct-2507 (Q4_K_M, Apache-2.0).
+### 2.0.0-beta.3: Select, Reference Index, viewer controls and desktop fixes (final beta)
+* This is the final beta before the 2.0 release.
+* Removed the local AI models and the whole-sheet OCR Find. **Select** reads only the printed text inside a dragged box.
+* **Map Reference Index:** searchable abbreviations, old and current place names, and map symbols.
+* Recognized text links to India Rail Info and a web search with the district and state; sheets dated before 1947 also offer FIBIwiki (FIBIS) articles.
+* **Focus** cycles between pinned locations, the searched location and your GPS position; directional buttons switch to neighboring sheets; **Measure** uses a pencil tool to draw lines and measure distance.
+* Desktop mouse and keyboard controls with a shortcuts list (?), navigation tabs at the top of the left sidebar, and a **System** theme that follows Windows or Linux light/dark mode and accent color.
+* New squircle app icon, adaptive on Android.
+* Fixes: Linux startup crash; Linux overlay sheets breaking into misaligned blocks in Satellite view; desktop tiled viewer; sidebar contents disappearing after resizing; selection panel clearance; compact mobile viewer bars.
+* Android versionCode 29, same signing key.
+
+### 2.0.0-beta.2: auto-align, era switcher, compact viewer bars, pin export (beta)
 * Combined/coastal sheets: relaxed printed-frame detection; Auto-align reads corner degree/minute figures; OCR search pinpoints use each sheet's saved alignment.
 * Era switcher dropdown in the overlay viewer (keeps centre and zoom); compact viewer buttons; Export pins (GPX, KML, GeoJSON, with alignments).
 * Overlay and sheet viewers redraw after layout so the map appears without a touch or drag.
@@ -81,7 +91,7 @@ One self-contained file: `RetroIndiaMaps-1.2.1-portable-x64.exe` from the [Relea
 ### 2.0.0-beta.1: themes, smart search groundwork, and crash-safe OCR foundation (beta)
 * **Work in progress on `beta/2.0.0`** (1.3.3 remains the stable release for all users and the last feature release for 32-bit Android).
 * Themes: Frutiger Aero Bright (default), Frutiger Aero Dark, High Contrast (Bright/Dark), and Android 12+ Material You dynamic colors (Frutiger Aero fallback on older Android and desktop).
-* Keyless smart-search groundwork (Wikipedia, Wikidata, OSM Nominatim, DuckDuckGo Instant Answer fallback, local localhost Ollama/LM Studio, deterministic sheet resolver, saved chat with context meter).
+* Keyless smart-search groundwork (Wikipedia, Wikidata, OSM Nominatim, DuckDuckGo Instant Answer fallback, deterministic sheet resolver).
 * Crash-safe OCR index schema (SQLite + FTS5) and `.rimocr` portable index bundle validation.
 
 ### 1.3.3: Survey of India sheets on the modern map, fixes and a security audit
