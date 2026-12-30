@@ -16,7 +16,7 @@ Download the stable version, **[v1.3.3](https://github.com/AeroGChronos/Retro-Ma
 - **Windows:** [Download the app](https://github.com/AeroGChronos/Retro-Maps/releases/download/v1.3.3/RetroIndiaMaps-1.3.3-portable-x64.exe) and double-click it. No installation is needed.
 - **Linux:** [Download the app](https://github.com/AeroGChronos/Retro-Maps/releases/download/v1.3.3/RetroIndiaMaps-1.3.3-x86_64.AppImage), allow it to run as a program in its file properties, then open it. Ubuntu and Debian users can also use the [Debian installer](https://github.com/AeroGChronos/Retro-Maps/releases/download/v1.3.3/RetroIndiaMaps-1.3.3-amd64.deb).
 
-Want to try new features early? Get the [2.0 test version](https://github.com/AeroGChronos/Retro-Maps/releases/tag/v2.0.0-beta.2). It's available for Windows, Linux and 64-bit Android phones. Older 32-bit Android phones should stay on v1.3.3.
+Want to try new features early? Get the [2.0 test version](https://github.com/AeroGChronos/Retro-Maps/releases/tag/v2.0.0-beta.3). It's available for Windows, Linux and 64-bit Android phones. Older 32-bit Android phones should stay on v1.3.3.
 
 ## How to use the app
 
